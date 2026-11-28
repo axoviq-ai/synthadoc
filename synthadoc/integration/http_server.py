@@ -11,6 +11,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Query, Request, Response
+from synthadoc.auth.authenticator import ApiKeyAuthenticator
+from synthadoc.auth.middleware import AuthMiddleware
 from synthadoc.core.domain_guard import load_blocked_domains
 from synthadoc.core.graph_views import cluster_detail, cluster_overview, enrich_graph
 from synthadoc.utils import load_yaml
@@ -1026,6 +1028,9 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
     # init() is called inside the lifespan (requires event loop).
     orch = Orchestrator(wiki_root=wiki_root, config=cfg)
 
+    # Read once: changing [auth] enforce needs a restart. Off means no auth state is touched.
+    authenticator = ApiKeyAuthenticator(wiki_root) if cfg.auth.enforce else None
+
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         if sys.platform == "win32":
@@ -1070,10 +1075,16 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
                 )
             except asyncio.TimeoutError:  # pragma: no cover
                 pass  # tasks didn't cancel in 5 s — proceed anyway
+            if authenticator is not None:
+                authenticator.close()
             await orch.close()
 
     app = FastAPI(title="synthadoc", version=synthadoc.__version__, lifespan=lifespan)
     app.add_middleware(ContentSizeLimitMiddleware, max_bytes=max_body_bytes)
+    # The last add_middleware call is outermost, so this one stays between the size limit and
+    # CORS: preflights need no key, 401s carry CORS headers, and an unauthenticated body is
+    # never read. It also covers the /mcp mount below.
+    app.add_middleware(AuthMiddleware, authenticator=authenticator, enforce=cfg.auth.enforce)
 
     # Per-session state: mode + hint rotation cursor
     _session_state: dict[str, dict] = {}  # session_id -> {"mode": str, "cursor": int}
@@ -1088,7 +1099,7 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
             "http://127.0.0.1", "http://127.0.0.1:3000", "http://127.0.0.1:5173", f"http://127.0.0.1:{_port}",
         ],
         allow_methods=["GET", "POST", "DELETE"],
-        allow_headers=["Content-Type"],
+        allow_headers=["Content-Type", "Authorization"],
     )
 
     if enable_mcp:
