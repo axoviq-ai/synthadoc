@@ -24,6 +24,7 @@ from synthadoc.agents.content_health_scanner import (
 from synthadoc.agents.search_decompose_agent import SearchDecomposeAgent
 from synthadoc.agents.skill_agent import SkillAgent
 from synthadoc.core.cache import CACHE_VERSION, CacheManager, make_cache_key
+from synthadoc.core.source_guard import REFUSAL as _PROTECTED_REFUSAL, is_protected_source
 from synthadoc.core.url_policy import url_policy_from_config
 from synthadoc.providers.base import LLMProvider, Message
 from synthadoc.security.ssrf import UrlPolicy, make_fetcher
@@ -1106,6 +1107,10 @@ class IngestAgent(BaseAgent):
                 raise FileNotFoundError(f"Source not found: {source}")
             if p.stat().st_size == 0:
                 raise ValueError(f"Source file is empty: {source}")
+
+            # Synthadoc's own state and secrets, wherever they are and whatever the settings.
+            if is_protected_source(p, self._wiki_root):
+                raise PermissionError(_PROTECTED_REFUSAL)
 
             # Security: reject sources outside wiki_root unless the operator has set
             # [server] allow_external_paths = true in config.toml (or the env var

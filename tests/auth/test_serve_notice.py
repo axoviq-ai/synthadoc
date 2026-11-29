@@ -44,7 +44,7 @@ def test_off_on_an_external_address_keeps_the_warning(capsys, wiki):
 def test_on_lists_the_limits(capsys, wiki):
     AuthStore.open(wiki).create_key("ci", ("read",))
     err = _say(capsys, wiki, True)
-    assert "full access" in err and "401" in err
+    assert "401" in err and "chat session" in err and "full access" not in err
     assert "no active API key" not in err and "reachable from the network" not in err
 
 
@@ -53,6 +53,16 @@ def test_on_without_a_key_says_how_to_make_one(capsys, wiki, tmp_path):
     assert "no active API key" in err
     assert "synthadoc key create --name <name> --role admin -w my-wiki" in err
     assert not (tmp_path / "home").exists()
+
+
+def test_external_paths_with_enforcement_on_are_called_out(capsys, wiki):
+    AuthStore.open(wiki).create_key("ci", ("read",))
+    cfg = _cfg(True)
+    cfg.server.allow_external_paths = True
+    _auth_startup_notice(cfg, wiki, "my-wiki", False)
+    err = capsys.readouterr().err
+    assert "allow_external_paths" in err and "write" in err
+    assert "allow_external_paths" not in _say(capsys, wiki, True)
 
 
 def test_the_hint_quotes_a_path_with_spaces(capsys, wiki):

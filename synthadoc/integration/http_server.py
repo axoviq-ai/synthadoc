@@ -16,6 +16,7 @@ from synthadoc.auth.middleware import AuthMiddleware
 from synthadoc.auth.path_view import hide_server_paths
 from synthadoc.auth.principal import principal_of
 from synthadoc.core.domain_guard import load_blocked_domains
+from synthadoc.core.source_guard import REFUSAL as PROTECTED_REFUSAL, is_protected_source
 from synthadoc.core.graph_views import cluster_detail, cluster_overview, enrich_graph
 from synthadoc.utils import load_yaml
 from synthadoc.agents.content_health_scanner import REPORT_ONLY_ISSUE_TYPES
@@ -1871,6 +1872,8 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
             inside_root = real_p == real_root or real_p.startswith(real_root + os.sep)
             if not inside_root and not orch._cfg.server.allow_external_paths:
                 raise HTTPException(status_code=403, detail="source is outside wiki root")
+            if is_protected_source(Path(real_p), wiki_root):
+                raise HTTPException(status_code=403, detail=PROTECTED_REFUSAL)
             source_arg = real_p
         try:
             extracted = await skill.extract(source_arg)

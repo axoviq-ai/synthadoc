@@ -195,11 +195,17 @@ def _auth_startup_notice(cfg, root: Path, wiki: str, mcp_only: bool) -> None:
 
     typer.echo(
         "Authentication is ON for this wiki (in progress, v1.6.0):\n"
-        "  - every valid key has full access;\n"
+        "  - any key that can read can also see every chat session;\n"
         "  - CLI commands, the web UI, the Obsidian plugin, scheduled jobs and cross-wiki\n"
         "    queries send no key yet, so they get 401.",
         err=True,
     )
+    if cfg.server.allow_external_paths:
+        typer.echo(
+            "Warning: [server] allow_external_paths is on, so a key with the write scope can\n"
+            "ingest, and then read, any supported file this server can read.",
+            err=True,
+        )
     if not active:
         # Names a command hidden from --help on purpose: only someone who turned
         # enforcement on sees this, and they need it.

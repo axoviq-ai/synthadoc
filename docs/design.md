@@ -1051,12 +1051,31 @@ With enforcement on, every HTTP request needs an API key; with it off, requests 
 - **One layer.** `auth/middleware.py` is a pure ASGI middleware over the whole app, so it covers the mounted `/mcp` app, `/docs`, unknown paths and routes added later, and does not buffer streamed responses. It sits between CORS and the body-size limit: browser preflights need no key, refusals carry CORS headers, and an unauthenticated body is never read.
 - **Public:** `GET /health` (returns only `{"status":"ok"}`; the Docker health check, `serve` and the CLI port probe call it with no credential) and `GET /app`, `/app/...` (the console's static files, which must load before a key can be entered). Paths are compared as the router sees them, with `root_path` stripped.
 - **Credential:** exactly one `Authorization: Bearer <key>` header. Query strings, cookies and `Proxy-Authorization` are ignored, and no source address is trusted.
-- **Answers:** every refused credential gets the same `401` with `WWW-Authenticate: Bearer`; `503` when keys cannot be checked (nothing falls open); `403` is reserved for scope checks. Any principal already on the request is removed first. Refusals and `503`s are each logged at most once a minute, with a count of those left out, because a caller controls their rate and path.
+- **Answers:** every refused credential gets the same `401` with `WWW-Authenticate: Bearer`; `503` when keys cannot be checked (nothing falls open); `403` means the key is valid but may not do this. Any principal already on the request is removed first. Refusals and `503`s are each logged at most once a minute, with a count of those left out, because a caller controls their rate and path.
 - **Identity:** a `Principal` (id, type, name, role, scopes, wiki id) is put on the request. Code that finds none must deny.
 - **Store access:** SQLite work runs on a dedicated four-thread executor with a bounded wait (then `503`). The store is opened once; each request re-checks only that the wiki id is unchanged and `auth.db` exists. Owner, permission and binding checks run only at open, so **restart the server after `wiki rebind`**. Revocation and expiry apply from the next request; a stream already open stays open. Last use is recorded off the response path, at most once a minute per key.
-- **MCP.** The SSE connection and every message POST are checked. A tool runs in the task of the SSE connection, so the sender must be read from the message's own request, not a context variable. `mcp` does not bind `session_id` to a caller: any key holder who learns another session's id can inject requests into that stream (to be bound with the scope checks). MCP over stdio has no HTTP surface and is unchanged.
-- **Not yet covered:** scope checks (any valid key has full access); keys sent by the CLI, web console, Obsidian plugin, scheduled jobs and cross-wiki queries, which therefore get `401`. A cross-wiki query also fetches the coordinator's own wiki over HTTP, so a wiki with enforcement on is missing from results, including its own.
+- **MCP.** The SSE connection and every message POST are checked. A tool runs in the task of the SSE connection, so the sender is read from the message's own request, not a context variable. MCP over stdio has no HTTP surface and is unchanged.
+- **Not yet covered:** chat sessions have no owner (any key that can read sees all of them); keys sent by the CLI, web console, Obsidian plugin, scheduled jobs and cross-wiki queries, which therefore get `401`. A cross-wiki query also fetches the coordinator's own wiki over HTTP, so a wiki with enforcement on is missing from results, including its own.
 - **Startup:** read once; a change needs a restart. `serve` lists these limits, and says how to create a key when there is none. `synthadoc stop` sends no key either: it stops a background server through its PID file, and for a foreground one says to press Ctrl+C. The connection is plain HTTP, so exposure beyond loopback needs a TLS proxy.
+
+### Authorization: scopes
+
+> 🚧 **In progress (v1.6.0):** not yet available; may change before release.
+
+`auth/scope_map.py` is the whole policy: each route, MCP tool and mounted path names one scope, and **anything not listed is refused to every role**. A test keeps table and app matched both ways. The route is chosen with the app's own router, as it will be when it runs. A scope does not imply another.
+
+| Role | Scopes | Adds |
+|---|---|---|
+| viewer | `read` | queries, search, pages, lint report, jobs, lifecycle and provenance views |
+| contributor | `read write` | ingest, analyse, MCP page writes |
+| operator | `read write operate` | lint, scaffold, workflows and confirmations, job control, staged pages (viewing, promoting, discarding), page lifecycle, rollback, export |
+| admin | all | shutdown, registry, audit views, staging policy, routing, purges, API documentation pages |
+
+- **Chat.** The query endpoints pass actions to the action agent, so the permission check sits where an action **runs** (`ActionAgent._dispatch` and the workflow runner), not where it is detected. `allow_actions` is off unless a caller sets it; the endpoints set it for `operate`. `lint_report`, `wiki_status`, `job_list` and `job_status` need only `read`; every other action, including any added later, is gated. A refusal is not cached.
+- **Server paths** are shown only to `admin`: `/status` gives the folder name, and job listings, chat job answers, MCP `synthadoc_jobs` and the live data given to the LLM show paths relative to the wiki or just the file name. Cached answers are kept apart for the two. Page content and audit-derived views can still carry source paths.
+- **MCP.** Connecting needs `read`; each tool call is checked against the sender's key. A session belongs to the key that opened it: a message POST from another key, or with an unknown or repeated `session_id`, is `403`. `mcp` does not do this itself.
+- **Ingest and analyse** refuse anything under a `.synthadoc` folder or the secret home, with enforcement on or off. With `[server] allow_external_paths = true`, `write` still means any supported file the server can read; `serve` warns when enforcement is on.
+- **Enforcement off:** the local principal holds every scope, so behaviour is unchanged apart from the `.synthadoc` ingest rule.
 
 ### Background worker
 
