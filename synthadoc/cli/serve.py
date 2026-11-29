@@ -203,9 +203,10 @@ def _auth_startup_notice(cfg, root: Path, wiki: str, mcp_only: bool) -> None:
     if not active:
         # Names a command hidden from --help on purpose: only someone who turned
         # enforcement on sees this, and they need it.
+        target = f'"{wiki}"' if " " in wiki else wiki
         typer.echo(
             "Warning: no active API key, so every request will be refused. Create one:\n"
-            f"  synthadoc key create --name <name> --role admin -w {wiki}",
+            f"  synthadoc key create --name <name> --role admin -w {target}",
             err=True,
         )
 

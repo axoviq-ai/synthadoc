@@ -55,6 +55,11 @@ def test_on_without_a_key_says_how_to_make_one(capsys, wiki, tmp_path):
     assert not (tmp_path / "home").exists()
 
 
+def test_the_hint_quotes_a_path_with_spaces(capsys, wiki):
+    _auth_startup_notice(_cfg(True), wiki, "C:/my wikis/a", False)
+    assert '-w "C:/my wikis/a"' in capsys.readouterr().err
+
+
 def test_on_external_warns_of_plain_http(capsys, wiki):
     err = _say(capsys, wiki, True, "0.0.0.0")
     assert "plain HTTP" in err and "TLS" in err
