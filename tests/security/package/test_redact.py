@@ -105,6 +105,41 @@ def test_log_masking_uses_the_broad_parameter_list():
     assert redact_text("https://example.com/p?code=US&page=2") == f"https://example.com/p?code={MASK}&page=2"
 
 
+@pytest.mark.parametrize("text, secret", [
+    # A passphrase is the normal case under a 12-character minimum: the whole quoted
+    # value goes, not just its first word.
+    ('{"username":"bob","password":"correct horse battery staple"}', "horse"),
+    ('{"password":"correct horse battery staple"}', "staple"),
+    ('{"password":"abc,def;ghi&jkl"}', "def"),
+    ('{"password":"abc,def;ghi&jkl"}', "jkl"),
+    ('{"password": "it\'s a \\"quoted\\" secret"}', "secret"),
+    ("{'password': 'two words here'}", "words"),
+    ('{"client_secret": "has a space"}', "space"),
+    ('login body {"password":"p\\"q rest"} more', "rest"),
+    ('{"password":"never closed and long', "long"),
+    ('password="spaced out phrase"', "phrase"),
+])
+def test_a_quoted_secret_is_masked_whole(text, secret):
+    out = redact_text(text)
+    assert secret not in out and MASK in out
+
+
+def test_quotes_and_the_rest_of_the_line_survive():
+    assert redact_text('{"user":"bob","password":"a b c","ok":1}') == \
+        f'{{"user":"bob","password":"{MASK}","ok":1}}'
+    assert redact_text("password='a b' and next") == f"password='{MASK}' and next"
+
+
+@pytest.mark.parametrize("text", [
+    '{"password":"correct horse battery staple"}',
+    '{"password":"never closed and long',
+    "{'password': 'two words here'}",
+])
+def test_quoted_masking_is_idempotent(text):
+    once = redact_text(text)
+    assert redact_text(once) == once
+
+
 @pytest.mark.parametrize("text", [
     "Authorization: Bearer abc.DEF-123_xyz",
     "password=hunter2 api_key=abcd1234 https://u:p@h/x?token=t&a=1",
@@ -149,6 +184,15 @@ def test_patterns_run_in_linear_time(prefix):
         start = time.perf_counter()
         redact_text(prefix + filler)
         assert time.perf_counter() - start < 2.0, (prefix, filler[:4])
+
+
+@pytest.mark.parametrize("unit", ['password="', "password='", 'password="a\\', 'secret": "x y '])
+def test_quoted_values_run_in_linear_time(unit):
+    start = time.perf_counter()
+    redact_text(unit * 30_000)
+    redact_text(unit + "a" * 200_000)
+    redact_text(unit + "\\" * 100_000)
+    assert time.perf_counter() - start < 3.0, unit
 
 
 def test_repeated_prefixes_run_in_linear_time():

@@ -43,9 +43,14 @@ _TOKEN_PATTERNS = tuple(re.compile(p) for p in (
     r"(?<![A-Za-z0-9])sd_[A-Za-z0-9]+_[A-Za-z0-9_\-]{16,}",   # not \b: "MY_KEY_sd_..." must match
 ))
 _PARAM_RE = re.compile(r"""([?&;#])([A-Za-z0-9_.\-]{1,40})=([^&#\s"'<>]*)""")
+# A quoted value is masked whole, spaces and punctuation included: a passphrase such as
+# {"password": "correct horse battery"} must not leave its later words behind. A quote that
+# is never closed masks to the end of the line. An unquoted value stops at a delimiter.
 _KV_RE = re.compile(
     r"""(?i)\b(password|passwd|pwd|secret|client_secret|api[_-]?key|apikey|access_token|"""
-    r"""refresh_token|auth_token|token)(["']?\s*[=:]\s*)(["']?)""" + _NOT_MASKED + r"""[^\s,;&"'}\]]+""")
+    r"""refresh_token|auth_token|token)(["']?\s*[=:]\s*)("""
+    r"""(?P<q>["'])""" + _NOT_MASKED + r"""(?:(?!(?P=q))[^\\\r\n]|\\.)*(?P=q)?"""
+    r"""|""" + _NOT_MASKED + r"""[^\s,;&"'}\]]+)""")
 
 # Display/log masking: broad on purpose, over-redacting a log line is harmless.
 _BROAD_PARAMS = frozenset({
@@ -111,6 +116,15 @@ def _mask_param(match: "re.Match[str]") -> str:
     return match.group(0)
 
 
+def _mask_kv(match: "re.Match[str]") -> str:
+    head = match.group(1) + match.group(2)
+    quote, value = match.group("q"), match.group(3)
+    if quote is None:
+        return head + _MASK
+    closed = len(value) > 1 and value.endswith(quote)
+    return head + quote + _MASK + (quote if closed else "")
+
+
 def redact_text(text: Any) -> Any:
     """Return ``text`` with secrets masked; non-strings pass through unchanged."""
     if not isinstance(text, str) or not text:
@@ -121,7 +135,7 @@ def redact_text(text: Any) -> Any:
     for pattern in _TOKEN_PATTERNS:
         out = pattern.sub(_MASK, out)
     out = _PARAM_RE.sub(_mask_param, out)
-    out = _KV_RE.sub(lambda m: m.group(1) + m.group(2) + m.group(3) + _MASK, out)
+    out = _KV_RE.sub(_mask_kv, out)
     for secret in _snapshot:
         if secret in out:
             out = out.replace(secret, _MASK)
