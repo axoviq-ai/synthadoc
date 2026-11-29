@@ -213,7 +213,7 @@ async def test_action_agent_run_gen_yields_sse_for_orchestrate():
     orch._confirm_registry = {}
     orch._confirm_result_registry = {}
 
-    agent = ActionAgent(provider, orch, Path("/wiki"))
+    agent = ActionAgent(provider, orch, Path("/wiki"), allow_actions=True, show_server_paths=True)
     events = [e async for e in agent.run_gen("re-ingest stale pages")]
 
     assert len(events) > 0
@@ -234,7 +234,7 @@ async def test_action_agent_run_gen_returns_none_action_silently():
     orch = MagicMock()
     orch._confirm_registry = {}
     orch._confirm_result_registry = {}
-    agent = ActionAgent(provider, orch, Path("/wiki"))
+    agent = ActionAgent(provider, orch, Path("/wiki"), allow_actions=True, show_server_paths=True)
     events = [e async for e in agent.run_gen("hello world")]
     # Only the initial "Analyzing your request..." tool_progress fires before _extract()
     assert all(e["event"] == "tool_progress" for e in events)
@@ -255,7 +255,7 @@ async def test_action_agent_run_gen_non_orchestrate_yields_token_and_done():
     orch = MagicMock()
     orch._confirm_registry = {}
     orch._confirm_result_registry = {}
-    agent = ActionAgent(provider, orch, Path("/wiki"))
+    agent = ActionAgent(provider, orch, Path("/wiki"), allow_actions=True, show_server_paths=True)
 
     lint_result = ActionResult(
         action_type="lint", success=True,

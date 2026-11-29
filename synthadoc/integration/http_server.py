@@ -13,7 +13,10 @@ from pathlib import Path
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Query, Request, Response
 from synthadoc.auth.authenticator import ApiKeyAuthenticator
 from synthadoc.auth.middleware import AuthMiddleware
+from synthadoc.auth.path_view import hide_server_paths
+from synthadoc.auth.principal import principal_of
 from synthadoc.core.domain_guard import load_blocked_domains
+from synthadoc.core.source_guard import REFUSAL as PROTECTED_REFUSAL, is_protected_source
 from synthadoc.core.graph_views import cluster_detail, cluster_overview, enrich_graph
 from synthadoc.utils import load_yaml
 from synthadoc.agents.content_health_scanner import REPORT_ONLY_ISSUE_TYPES
@@ -1146,15 +1149,24 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
         _asyncio.create_task(_stop())
         return {"status": "stopping"}
 
+    def _may(request: Request, scope: str) -> bool:
+        """No principal means the request did not pass the middleware: refuse."""
+        principal = principal_of(request.scope)
+        return principal is not None and principal.has_scope(scope)
+
+    def _visible(request: Request, value):
+        """Server paths are for admins (and the local principal) only."""
+        return value if _may(request, "admin") else hide_server_paths(value, wiki_root)
+
     @app.get("/status")
-    async def status():
+    async def status(request: Request):
         from synthadoc.agents.lint_agent import LINT_SKIP_SLUGS
         orch = app.state.orch
         jobs = await orch.queue.list_jobs()
         pending = sum(1 for j in jobs if j.status == JobStatus.PENDING)
         pages = [s for s in orch._store.list_pages() if s not in LINT_SKIP_SLUGS]
         return {
-            "wiki": str(wiki_root),
+            "wiki": str(wiki_root) if _may(request, "admin") else wiki_root.name,
             "pages": len(pages),
             "jobs_pending": pending,
             "jobs_total": len(jobs),
@@ -1178,9 +1190,21 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
             "check_url_availability": cfg.lint.check_url_availability,
         }
 
-    async def _run_query(question: str, timeout_seconds: int = 60) -> dict:
+    def _query_rights(request: Request) -> dict:
+        """What the query agent may do for this caller."""
+        principal = principal_of(request.scope)
+        has = principal.has_scope if principal is not None else (lambda _scope: False)
+        return {"allow_actions": has("operate"), "show_server_paths": has("admin")}
+
+    def _cache_model(model: str, rights: dict) -> str:
+        """An answer that may name server paths must not be served from the cache to a
+        caller who may not see them."""
+        return model if rights["show_server_paths"] else f"{model}|no-paths"
+
+    async def _run_query(question: str, rights: dict, timeout_seconds: int = 60) -> dict:
         try:
-            result = await app.state.orch.query(question, timeout_seconds=timeout_seconds)
+            result = await app.state.orch.query(question, timeout_seconds=timeout_seconds,
+                                                **rights)
         except TimeoutError as exc:
             raise HTTPException(status_code=504, detail=f"Query timed out after {timeout_seconds}s") from exc
         except Exception as exc:
@@ -1205,35 +1229,39 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
     _NO_STORE = {"Cache-Control": "no-store"}
 
     @app.get("/query")
-    async def query(q: str, timeout_seconds: int = 60, no_cache: bool = False):
+    async def query(request: Request, q: str, timeout_seconds: int = 60,
+                    no_cache: bool = False):
         if not q.strip():
             raise HTTPException(status_code=400, detail="q must not be empty")
         orch = app.state.orch
         from synthadoc.core.cache import make_query_cache_key
         _qcfg = orch._cfg.agents.resolve("query")
         _query_model = f"{_qcfg.provider}/{_qcfg.model}"
-        cache_key = make_query_cache_key(q, orch._wiki_epoch, _query_model)
+        rights = _query_rights(request)
+        cache_key = make_query_cache_key(q, orch._wiki_epoch, _cache_model(_query_model, rights))
         if not no_cache:
             cached = await orch._cache.get_query(cache_key)
             if cached is not None:
                 return JSONResponse(content=cached, headers=_NO_STORE)
-        result = await _run_query(q, timeout_seconds=timeout_seconds)
+        result = await _run_query(q, rights, timeout_seconds=timeout_seconds)
         if result.get("cacheable", True):
             await orch._cache.set_query(cache_key, orch._wiki_epoch, result)
         return JSONResponse(content=result, headers=_NO_STORE)
 
     @app.post("/query")
-    async def query_post(req: QueryRequest):
+    async def query_post(req: QueryRequest, request: Request):
         orch = app.state.orch
         from synthadoc.core.cache import make_query_cache_key
         _qcfg = orch._cfg.agents.resolve("query")
         _query_model = f"{_qcfg.provider}/{_qcfg.model}"
-        cache_key = make_query_cache_key(req.question, orch._wiki_epoch, _query_model)
+        rights = _query_rights(request)
+        cache_key = make_query_cache_key(req.question, orch._wiki_epoch,
+                                         _cache_model(_query_model, rights))
         if not req.no_cache:
             cached = await orch._cache.get_query(cache_key)
             if cached is not None:
                 return JSONResponse(content=cached, headers=_NO_STORE)
-        result = await _run_query(req.question, timeout_seconds=req.timeout_seconds)
+        result = await _run_query(req.question, rights, timeout_seconds=req.timeout_seconds)
         if result.get("cacheable", True):
             await orch._cache.set_query(cache_key, orch._wiki_epoch, result)
         return JSONResponse(content=result, headers=_NO_STORE)
@@ -1445,7 +1473,8 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
         return StreamingResponse(generate(), media_type="text/event-stream", headers={"Cache-Control": "no-store"})
 
     @app.get("/query/stream")
-    async def query_stream(q: str, session_id: str | None = None, no_cache: bool = False, timeout_seconds: int = 60):
+    async def query_stream(request: Request, q: str, session_id: str | None = None,
+                           no_cache: bool = False, timeout_seconds: int = 60):
         import asyncio as _asyncio
         import json as _json
         from fastapi.responses import StreamingResponse
@@ -1454,6 +1483,7 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
         orch = app.state.orch
         _audit = orch._audit
         _chat_cfg = cfg.chat  # ChatConfig instance
+        rights = _query_rights(request)
 
         _sstate = _session_state.get(session_id or "", {"mode": "POWER_USER", "cursor": 0})
         session_mode: str = _sstate["mode"]
@@ -1499,7 +1529,8 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
             from synthadoc.core.cache import make_query_cache_key
             _qcfg = orch._cfg.agents.resolve("query")
             _query_model = f"{_qcfg.provider}/{_qcfg.model}"
-            cache_key = make_query_cache_key(q, orch._wiki_epoch, _query_model)
+            cache_key = make_query_cache_key(q, orch._wiki_epoch,
+                                                 _cache_model(_query_model, rights))
             cached = await orch._cache.get_query(cache_key)
             if cached is not None:
                 async def _cached_stream():
@@ -1561,7 +1592,8 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
                     async for evt in orch.query_stream(q, session_id=session_id,
                                                        session_mode=session_mode,
                                                        history=_history,
-                                                       timeout_seconds=timeout_seconds):
+                                                       timeout_seconds=timeout_seconds,
+                                                       **rights):
                         # Change 4: emit notice SSE before first token/clarify
                         if _summary_notice:
                             yield f"event: notice\ndata: {_json.dumps({'text': _summary_notice})}\n\n"
@@ -1654,7 +1686,8 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
                 from synthadoc.core.cache import make_query_cache_key
                 _qcfg = orch._cfg.agents.resolve("query")
                 _query_model = f"{_qcfg.provider}/{_qcfg.model}"
-                cache_key = make_query_cache_key(q, orch._wiki_epoch, _query_model)
+                cache_key = make_query_cache_key(q, orch._wiki_epoch,
+                                                 _cache_model(_query_model, rights))
                 await orch._cache.set_query(cache_key, orch._wiki_epoch, {
                     "answer": full_answer, "citations": citations,
                     "knowledge_gap": _knowledge_gap,
@@ -1839,6 +1872,8 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
             inside_root = real_p == real_root or real_p.startswith(real_root + os.sep)
             if not inside_root and not orch._cfg.server.allow_external_paths:
                 raise HTTPException(status_code=403, detail="source is outside wiki root")
+            if is_protected_source(Path(real_p), wiki_root):
+                raise HTTPException(status_code=403, detail=PROTECTED_REFUSAL)
             source_arg = real_p
         try:
             extracted = await skill.extract(source_arg)
@@ -2111,7 +2146,8 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
     _VALID_JOB_ORDER = {"asc", "desc"}
 
     @app.get("/jobs")
-    async def list_jobs(status: str | None = None, sort: str = "created_at", order: str = "asc"):
+    async def list_jobs(request: Request, status: str | None = None, sort: str = "created_at",
+                        order: str = "asc"):
         if sort not in _VALID_JOB_SORT:
             raise HTTPException(status_code=400, detail=f"Invalid sort {sort!r}. Valid: {sorted(_VALID_JOB_SORT)}")
         if order not in _VALID_JOB_ORDER:
@@ -2121,12 +2157,12 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
         except ValueError:
             raise HTTPException(status_code=400, detail=f"Invalid status {status!r}. Valid values: {[s.value for s in JobStatus]}")
         jobs = await app.state.orch.queue.list_jobs(status=job_status, sort_by=sort, order=order)
-        return [_job_to_dict(j) for j in jobs]
+        return _visible(request, [_job_to_dict(j) for j in jobs])
 
     @app.get("/jobs/{job_id}")
-    async def get_job(job_id: str):
+    async def get_job(job_id: str, request: Request):
         j = await _get_job_or_404(app.state.orch.queue, job_id)
-        return _job_to_dict(j)
+        return _visible(request, _job_to_dict(j))
 
     @app.delete("/jobs/{job_id}")
     async def delete_job(job_id: str):
@@ -2496,6 +2532,7 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
     # ── Provenance ────────────────────────────────────────────────────────────
     @app.get("/provenance/citations")
     async def provenance_citations(
+        request: Request,
         page: str = "",
         source: str = "",
         broken: bool = False,
@@ -2521,6 +2558,10 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
             sort=sort,
             order=order,
         )
+        # The excerpt is stored page text, which outlives an edit or a retract of the page,
+        # so it needs the same scope as page history. Source and line numbers stay readable.
+        if not _may(request, "operate"):
+            rows = [{**row, "claim_excerpt": ""} for row in rows]
         return {"total": total, "citations": rows}
 
     # ── Lifecycle ─────────────────────────────────────────────────────────────

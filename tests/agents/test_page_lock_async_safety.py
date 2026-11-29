@@ -31,7 +31,8 @@ _HANG_SECONDS = 20
 
 # Lock helpers that must never be held across an await. A module that adds a lock of
 # the same kind (for example a cross-process secret-store lock) registers its name here.
-_GUARDED_LOCKS = ("page_lock",)
+# ".lock(" is SecretStore.lock, the cross-process lock in security/secret_store.py.
+_GUARDED_LOCKS = ("page_lock", ".lock(")
 
 
 def awaits_under_locks(lock_names, paths) -> list[str]:
@@ -253,3 +254,13 @@ def test_an_update_that_never_settles_fails_the_job(tmp_wiki):
             await agent._cache.close()
 
     _run_with_watchdog(scenario)
+
+
+def test_the_secret_store_lock_is_guarded(tmp_path):
+    """The registered name matches how ``SecretStore.lock`` is written."""
+    bad = tmp_path / "bad.py"
+    source = ["async def f(store, ref, other):",
+              "    with store.lock(ref):",
+              "        await other()"]
+    bad.write_text(chr(10).join(source), encoding="utf-8")
+    assert awaits_under_locks(_GUARDED_LOCKS, [bad]) == ["bad.py:3"]

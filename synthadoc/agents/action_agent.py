@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, AsyncGenerator, Optional
 
+from synthadoc.auth.path_view import hide_server_paths
 from synthadoc.agents._base import BaseAgent
 from synthadoc.agents.hint_engine import HintEngine
 from synthadoc.agents.workflows._base import AgenticWorkflow
@@ -299,6 +300,15 @@ class ActionResult:
 
 # ── agent ─────────────────────────────────────────────────────────────────────
 
+# The only actions a caller without the operate scope may run: each is already readable
+# through a read-scope route. Everything else, including any action added later, is gated.
+READ_ONLY_ACTIONS = frozenset({"lint_report", "wiki_status", "job_list", "job_status"})
+_NOT_PERMITTED = (
+    "**Not permitted.** Your key can read this wiki but cannot run actions that change it. "
+    "Ask someone with the operator role."
+)
+
+
 class ActionAgent(BaseAgent):
     """Detects action-intent queries and dispatches them to the Synthadoc orchestrator."""
 
@@ -307,10 +317,21 @@ class ActionAgent(BaseAgent):
         provider: LLMProvider,
         orchestrator: Any,
         wiki_root: Path,
+        allow_actions: bool = False,
+        show_server_paths: bool = False,
     ) -> None:
+        """Both flags are off unless the caller says otherwise, so a new in-process user of
+        this agent cannot change anything by accident."""
         super().__init__(provider)
         self._orch = orchestrator
         self._wiki_root = wiki_root
+        self._allow_actions = allow_actions
+        self._show_server_paths = show_server_paths
+
+    def _shown(self, text: str) -> str:
+        if self._show_server_paths:
+            return text
+        return hide_server_paths(text, self._wiki_root)
 
     # ── public ────────────────────────────────────────────────────────────────
 
@@ -398,7 +419,7 @@ class ActionAgent(BaseAgent):
             return ActionResult(
                 action_type=action,
                 success=False,
-                message=f"Could not complete the action: {exc}",
+                message=self._shown(f"Could not complete the action: {exc}"),
             )
 
     def _safe_default(self) -> None:  # type: ignore[override]
@@ -474,7 +495,7 @@ class ActionAgent(BaseAgent):
             logger.warning("action dispatch failed in run_gen (%s): %s", action, exc)
             result = ActionResult(
                 action_type=action, success=False,
-                message=f"Could not complete the action: {exc}",
+                message=self._shown(f"Could not complete the action: {exc}"),
             )
         if result is None:
             return
@@ -517,6 +538,13 @@ class ActionAgent(BaseAgent):
         ``run_for_cli_provider`` method when the workflow opts in via
         ``SUPPORTS_CLI_PROVIDER = True``.  Otherwise a clear error is shown.
         """
+        # Every workflow, fast paths included, comes through here and changes pages.
+        if not self._allow_actions:
+            yield {"event": "token", "data": {"text": _NOT_PERMITTED}}
+            yield {"event": "citations", "data": {"citations": []}}
+            yield {"event": "done", "data": {"citations": [], "gap": False, "cacheable": False}}
+            return
+
         import asyncio as _asyncio
         from synthadoc.agents.workflows._base import AgenticWorkflow, WorkflowContext
         from synthadoc.agents.workflows._loop import run_tool_call_loop
@@ -784,6 +812,16 @@ class ActionAgent(BaseAgent):
             return None
 
     async def _dispatch(self, action: str, params: dict) -> ActionResult:
+        """The one place a (non-workflow) action runs, so the one place it is permitted."""
+        if not self._allow_actions and action not in READ_ONLY_ACTIONS:
+            # success=True: a refusal is not a knowledge gap, which a failure would signal.
+            return ActionResult(action_type=action, success=True, message=_NOT_PERMITTED)
+        result = await self._perform(action, params)
+        if not self._show_server_paths:
+            result.message = self._shown(result.message)
+        return result
+
+    async def _perform(self, action: str, params: dict) -> ActionResult:
         if action == "lint":
             return await self._do_lint(params)
         if action == "lint_report":

@@ -9,11 +9,15 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import time
-from typing import Optional
+import uuid
+from typing import Callable, Optional
+from urllib.parse import parse_qsl
 
 from synthadoc.auth.authenticator import Authenticator
 from synthadoc.auth.principal import LOCAL
+from synthadoc.auth.scope_map import is_allowed
 
 logger = logging.getLogger(__name__)
 
@@ -22,6 +26,11 @@ _MAX_HEADER_BYTES = 256
 
 UNAUTHENTICATED_DETAIL = "Authentication required"
 UNAVAILABLE_DETAIL = "Authentication unavailable"
+
+# The first event of an MCP SSE stream names the session; it is complete at the blank line.
+_ENDPOINT_EVENT_RE = re.compile(
+    rb"event: endpoint\r?\ndata: [^\r\n]*?[?&]session_id=([0-9a-fA-F-]{32,36})[^\r\n]*\r?\n\r?\n")
+_ENDPOINT_BUFFER_BYTES = 4096
 
 _LOGGED_PATH_CHARS = 200
 _LOG_INTERVAL_SECONDS = 60.0
@@ -85,6 +94,21 @@ def _bearer(scope) -> Optional[str]:
     return token if scheme.lower() == "bearer" and token else None
 
 
+def _canonical_session(value: str) -> Optional[str]:
+    """One spelling per session, as ``mcp`` reads it (it accepts dashes and upper case)."""
+    try:
+        return uuid.UUID(hex=value).hex
+    except ValueError:
+        return None
+
+
+def _posted_session(scope) -> Optional[str]:
+    """The ``session_id`` of a message POST; ``None`` unless exactly one is given."""
+    query = scope.get("query_string", b"").decode("latin-1")
+    values = [v for k, v in parse_qsl(query, keep_blank_values=True) if k == "session_id"]
+    return _canonical_session(values[0]) if len(values) == 1 else None
+
+
 async def _send_json(send, status: int, detail: str, headers: tuple = ()) -> None:
     body = json.dumps({"detail": detail}).encode("utf-8")
     await send({"type": "http.response.start", "status": status, "headers": [
@@ -110,13 +134,20 @@ async def send_unavailable(send) -> None:
 
 
 class AuthMiddleware:
-    def __init__(self, app, authenticator: Optional[Authenticator], enforce: bool) -> None:
+    def __init__(self, app, authenticator: Optional[Authenticator], enforce: bool,
+                 authorize: Callable = is_allowed) -> None:
         if enforce and authenticator is None:
             raise ValueError("enforcement needs an authenticator")
         self.app = app
         self._authenticator = authenticator
         self._enforce = enforce
+        # Defaults to the scope table, so leaving it out cannot open everything.
+        self._authorize = authorize
         self._refused = _Quiet(logging.INFO)
+        self._forbidden = _Quiet(logging.INFO)
+        # MCP session id -> id of the key that opened the stream. ``mcp`` does not tie the
+        # two together, so any key holder who learnt an id could inject into that stream.
+        self._sessions: dict[str, str] = {}
         self._unavailable = _Quiet(logging.ERROR)
 
     async def __call__(self, scope, receive, send):
@@ -152,5 +183,40 @@ class AuthMiddleware:
             self._refused("refused %s %r from %s: authentication required",
                           method, path[:_LOGGED_PATH_CHARS], client_ip)
             return await send_unauthorized(send)
+        if not self._authorize(scope, principal, path):
+            self._forbidden("refused %s %r from %s: key %s lacks the scope", method,
+                            path[:_LOGGED_PATH_CHARS], client_ip, principal.id)
+            return await send_forbidden(send)
         scope["state"]["principal"] = principal
+        if method == "POST" and path == "/mcp/messages/":
+            session = _posted_session(scope)
+            if session is None or self._sessions.get(session) != principal.id:
+                self._forbidden("refused %s %r from %s: key %s did not open that session",
+                                method, path, client_ip, principal.id)
+                return await send_forbidden(send)
+        if method == "GET" and path == "/mcp/sse":
+            return await self._serve_stream(scope, receive, send, principal.id)
         await self.app(scope, receive, send)
+
+    async def _serve_stream(self, scope, receive, send, owner: str) -> None:
+        """Pass the SSE stream through, noting which session it opened."""
+        seen = bytearray()
+        session: Optional[str] = None
+
+        async def noting(message):
+            nonlocal session
+            if (session is None and message["type"] == "http.response.body"
+                    and len(seen) < _ENDPOINT_BUFFER_BYTES):
+                seen.extend(message.get("body", b""))
+                found = _ENDPOINT_EVENT_RE.search(seen)
+                if found:
+                    session = _canonical_session(found.group(1).decode("ascii"))
+                    if session is not None:
+                        self._sessions[session] = owner
+            await send(message)          # recorded before the client can see the whole event
+
+        try:
+            await self.app(scope, receive, noting)
+        finally:
+            if session is not None:
+                self._sessions.pop(session, None)
