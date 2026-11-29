@@ -184,6 +184,26 @@ def test_secret_dir_is_idempotent(home, wiki):
     assert P.secret_dir("peers", wid, wiki_root=wiki) == P.secret_dir("peers", wid, wiki_root=wiki)
 
 
+def test_secret_dir_can_use_an_explicit_home_instead_of_the_environment(home, wiki, tmp_path):
+    other = tmp_path / "elsewhere"
+    wid = P.ensure_wiki_id(wiki)
+    d = P.secret_dir("auth", wid, wiki_root=wiki, home=other)
+    assert d == other / "auth" / wid and d.is_dir()
+    assert not (home / "auth").exists()
+
+
+def test_an_explicit_home_gets_every_check_the_default_one_does(home, wiki, tmp_path):
+    wid = P.ensure_wiki_id(wiki)
+    with pytest.raises(P.SecretPathError):                      # inside the wiki folder
+        P.secret_dir("auth", wid, wiki_root=wiki, home=wiki / "secrets")
+    with pytest.raises(P.SecretPathError):                      # not absolute
+        P.secret_dir("auth", wid, wiki_root=wiki, home=Path("relative"))
+    repo = tmp_path / "repo"
+    (repo / ".git").mkdir(parents=True)
+    with pytest.raises(P.SecretPathError):                      # inside a git work tree
+        P.secret_dir("auth", wid, wiki_root=wiki, home=repo / "h")
+
+
 def test_binding_records_the_wiki_id_and_last_path(home, wiki):
     import json
     wid = P.ensure_wiki_id(wiki)
