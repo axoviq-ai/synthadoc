@@ -21,7 +21,7 @@ _BY_SCOPE: dict[str, tuple[str, ...]] = {
         "POST /sessions", "GET /sessions", "GET /sessions/{session_id}/messages",
         "GET /hints", "GET /graph", "GET /lint/report",
         "GET /jobs", "GET /jobs/{job_id}",
-        "GET /audit/citations/faithfulness/cache", "GET /provenance/citations",
+        "GET /provenance/citations",
         "GET /lifecycle/pages", "GET /lifecycle/status", "GET /lifecycle/events",
         "GET /snapshots", "POST /context/build",
     ),
@@ -38,6 +38,8 @@ _BY_SCOPE: dict[str, tuple[str, ...]] = {
         "POST /candidates/discard-all",
         # Returns old page text, including what retract or an edit has since removed.
         "GET /pages/{slug}/history",
+        # The model's "reason" can quote a claim, and stale entries are still returned.
+        "GET /audit/citations/faithfulness/cache",
         "POST /lifecycle/transition", "POST /pages/{slug}/rollback",
         "POST /pages/{slug}/snapshot", "POST /audit/citations/faithfulness", "POST /export",
     ),
