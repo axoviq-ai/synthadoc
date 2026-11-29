@@ -2532,6 +2532,7 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
     # ── Provenance ────────────────────────────────────────────────────────────
     @app.get("/provenance/citations")
     async def provenance_citations(
+        request: Request,
         page: str = "",
         source: str = "",
         broken: bool = False,
@@ -2557,6 +2558,10 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
             sort=sort,
             order=order,
         )
+        # The excerpt is stored page text, which outlives an edit or a retract of the page,
+        # so it needs the same scope as page history. Source and line numbers stay readable.
+        if not _may(request, "operate"):
+            rows = [{**row, "claim_excerpt": ""} for row in rows]
         return {"total": total, "citations": rows}
 
     # ── Lifecycle ─────────────────────────────────────────────────────────────

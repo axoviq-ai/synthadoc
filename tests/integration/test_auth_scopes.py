@@ -197,3 +197,47 @@ def test_a_viewer_cannot_read_old_page_text_through_history(enforced):
         for listing in ("/snapshots", "/lifecycle/events"):
             response = client.get(listing, headers=_bearer(made["viewer"]))
             assert response.status_code == 200 and "removed@example.com" not in response.text
+
+
+def test_citation_excerpts_need_operate(enforced):
+    """The excerpt is stored page text: it survives a later edit or retract of the page."""
+    import asyncio
+
+    from synthadoc.storage.log import AuditDB
+
+    wiki, made, _ = enforced
+
+    async def seed():
+        db = AuditDB(wiki / ".synthadoc" / "audit.db")
+        await db.init()
+        await db.record_claim_citations("p", [{
+            "source_file": "a.txt", "line_start": 3, "line_end": 4,
+            "claim_excerpt": "Contact removed@example.com"}])
+
+    asyncio.run(seed())
+    with TestClient(create_app(wiki_root=wiki), base_url=BASE) as client:
+        for role in ("viewer", "contributor"):
+            response = client.get("/provenance/citations", headers=_bearer(made[role]))
+            assert response.status_code == 200
+            assert "removed@example.com" not in response.text
+            row = response.json()["citations"][0]           # which source and lines, still
+            assert (row["source_file"], row["line_start"], row["line_end"]) == ("a.txt", 3, 4)
+            assert row["claim_excerpt"] == "" and response.json()["total"] == 1
+        seen = client.get("/provenance/citations", headers=_bearer(made["operator"]))
+        assert seen.json()["citations"][0]["claim_excerpt"] == "Contact removed@example.com"
+
+
+def test_citation_excerpts_are_unchanged_with_enforcement_off(tmp_wiki, home):
+    import asyncio
+
+    from synthadoc.storage.log import AuditDB
+
+    async def seed():
+        db = AuditDB(tmp_wiki / ".synthadoc" / "audit.db")
+        await db.init()
+        await db.record_claim_citations("p", [{
+            "source_file": "a.txt", "line_start": 1, "line_end": 1, "claim_excerpt": "text"}])
+
+    asyncio.run(seed())
+    with TestClient(create_app(wiki_root=tmp_wiki), base_url=BASE) as client:
+        assert client.get("/provenance/citations").json()["citations"][0]["claim_excerpt"] == "text"
