@@ -217,3 +217,39 @@ async def test_logs_never_carry_the_header(caplog):
         await call(failing, headers=bearer(secret))
     assert "/status" in caplog.text and "10.0.0.9" in caplog.text
     assert "d" * 20 not in caplog.text and "Bearer" not in caplog.text
+
+
+async def test_a_principal_left_on_a_shared_state_is_removed():
+    """A transport that reused one state dict must not lend a principal to the next request."""
+    app, _, inner = build()
+    state: dict = {}
+    assert status(await call(app, headers=bearer(), state=state)) == 200
+    assert state["principal"] is ALICE
+    assert status(await call(app, "/health", state=state)) == 200
+    assert "principal" not in inner.scopes[-1]["state"]
+    state["principal"] = ALICE
+    assert status(await call(app, state=state)) == 401
+    assert "principal" not in state
+
+
+@pytest.mark.parametrize("error,level", [(None, "INFO"), (OSError("disk"), "ERROR")])
+async def test_a_flood_of_refusals_does_not_flood_the_log(caplog, error, level):
+    app, _, _ = build(error)
+    with caplog.at_level(logging.INFO, logger="synthadoc.auth.middleware"):
+        for _ in range(50):
+            await call(app, "/" + "p" * 5000, headers=bearer() if error else ())
+    lines = [r for r in caplog.records if r.levelname == level]
+    assert len(lines) == 1
+    assert len(lines[0].getMessage()) < 500
+
+
+async def test_the_next_line_says_how_many_were_left_out(caplog):
+    app, _, _ = build()
+    now = [0.0]
+    app._refused._clock = lambda: now[0]
+    with caplog.at_level(logging.INFO, logger="synthadoc.auth.middleware"):
+        for _ in range(4):
+            await call(app)
+        now[0] = 61.0
+        await call(app)
+    assert "3 more" in caplog.records[-1].getMessage()

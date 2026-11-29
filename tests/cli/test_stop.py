@@ -82,16 +82,34 @@ def test_stop_wiki_pid_oserror(tmp_path):
     assert result is False or result is True  # no crash
 
 
-@pytest.mark.parametrize("status_code", [401, 503])
-def test_stop_does_not_call_a_server_that_refused_it_not_running(tmp_path, capsys, status_code):
+@pytest.mark.parametrize("status_code,detail", [
+    (401, "Authentication required"), (503, "Authentication unavailable")])
+def test_stop_does_not_call_a_server_that_refused_it_not_running(tmp_path, capsys, status_code,
+                                                                  detail):
     """With authentication on, /shutdown is refused and a foreground server has no PID file."""
     from synthadoc.cli.stop import _stop_wiki
     (tmp_path / ".synthadoc").mkdir()
     (tmp_path / ".synthadoc" / "config.toml").write_text(
         '[agents]\ndefault = { provider = "gemini", model = "m" }\n')
     with patch("synthadoc.cli.stop.resolve_wiki_path", return_value=tmp_path), \
-         patch("synthadoc.cli.stop.httpx.post", return_value=MagicMock(status_code=status_code)):
+         patch("synthadoc.cli.stop.httpx.post", return_value=MagicMock(
+             status_code=status_code, json=MagicMock(return_value={"detail": detail}))):
         assert _stop_wiki("finance-wiki") is False
     out = capsys.readouterr().out
     assert "not running" not in out
     assert "refused" in out and "Ctrl+C" in out
+
+
+@pytest.mark.parametrize("body", [{"detail": "Unauthorized"}, ["x"], ValueError("not json")])
+def test_stop_does_not_take_another_service_on_the_port_for_a_refusal(tmp_path, capsys, body):
+    from synthadoc.cli.stop import _stop_wiki
+    (tmp_path / ".synthadoc").mkdir()
+    (tmp_path / ".synthadoc" / "config.toml").write_text(
+        '[agents]\ndefault = { provider = "gemini", model = "m" }\n')
+    reply = MagicMock(status_code=401)
+    reply.json = MagicMock(side_effect=body) if isinstance(body, Exception) else MagicMock(
+        return_value=body)
+    with patch("synthadoc.cli.stop.resolve_wiki_path", return_value=tmp_path), \
+         patch("synthadoc.cli.stop.httpx.post", return_value=reply):
+        assert _stop_wiki("finance-wiki") is False
+    assert "not running" in capsys.readouterr().out

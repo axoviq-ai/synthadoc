@@ -10,6 +10,7 @@ from typing import Optional
 import httpx
 import typer
 
+from synthadoc.auth.middleware import UNAUTHENTICATED_DETAIL, UNAVAILABLE_DETAIL
 from synthadoc.cli.main import app
 from synthadoc.cli._wiki import read_registry_all, resolve_wiki_path, LOOPBACK_HOST
 
@@ -36,8 +37,11 @@ def _stop_wiki(wiki_name: str) -> bool:
                 if pid_file.exists():
                     pid_file.unlink(missing_ok=True)
                 return True
-            # Something answered and said no (authentication): it is running.
-            refused = resp.status_code in (401, 503)
+            # Our own authentication refusal means it is running. Another service on the
+            # port can answer 401 or 503 too, so the message has to match.
+            refused = (resp.status_code in (401, 503)
+                       and resp.json().get("detail") in (UNAUTHENTICATED_DETAIL,
+                                                         UNAVAILABLE_DETAIL))
         except Exception:
             pass
 

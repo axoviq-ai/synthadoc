@@ -52,6 +52,9 @@ class ApiKeyAuthenticator:
         self._wait = wait_seconds
         self._touch_interval = touch_interval
         self._clock = clock
+        # Read and replaced by the verification threads without a lock, on purpose: each
+        # assignment swaps a whole tuple (or None), and every reader works on its own local
+        # copy. The worst a race does is open the store twice.
         self._cached: Optional[tuple[str, AuthStore]] = None
         self._touched: dict[str, float] = {}
         self._pool: Optional[ThreadPoolExecutor] = None
@@ -113,9 +116,12 @@ class ApiKeyAuthenticator:
         if self._pool is None:
             self._pool = ThreadPoolExecutor(self._workers, thread_name_prefix="auth")
         slots = self._slots
+        # asyncio.timeout, not wait_for: no second task between a grant and this caller, so
+        # a cancellation cannot strand a permit.
         try:
-            await asyncio.wait_for(slots.acquire(), self._wait)
-        except asyncio.TimeoutError:
+            async with asyncio.timeout(self._wait):
+                await slots.acquire()
+        except TimeoutError:
             raise AuthUnavailable("every authentication thread is busy") from None
 
         def release(_done) -> None:

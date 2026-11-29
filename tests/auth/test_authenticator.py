@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import threading
 import time
 from datetime import datetime, timedelta, timezone
@@ -227,3 +228,26 @@ def test_active_key_count(env, clock, make_auth):
     assert auth.active_key_count() == 1
     store.revoke_key("ci")
     assert auth.active_key_count() == 0
+
+
+async def test_cancel_races_never_lose_a_thread_slot(env, clock, make_auth):
+    """A caller cancelled just as it is granted a slot must give it back, or after
+    ``workers`` of those every request would get 503 until restart. Guards the waiting
+    code on every supported Python (3.11 on)."""
+    auth = make_auth(workers=1, wait_seconds=1.0)
+    for release_at in range(6):
+        for cancel_at in range(6):
+            gate = threading.Event()
+            first = asyncio.ensure_future(auth._run_bounded(lambda: gate.wait(5)))
+            await asyncio.sleep(0)
+            waiting = asyncio.ensure_future(auth._run_bounded(lambda: None))
+            for step in range(8):
+                if step == release_at:
+                    gate.set()
+                    await first
+                if step == cancel_at:
+                    waiting.cancel()
+                await asyncio.sleep(0)
+            with contextlib.suppress(asyncio.CancelledError):
+                await waiting
+            assert await auth._run_bounded(lambda: "free") == "free", (release_at, cancel_at)
