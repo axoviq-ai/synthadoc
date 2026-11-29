@@ -10,6 +10,7 @@ from typing import Optional
 import httpx
 import typer
 
+from synthadoc.auth.middleware import UNAUTHENTICATED_DETAIL, UNAVAILABLE_DETAIL
 from synthadoc.cli.main import app
 from synthadoc.cli._wiki import read_registry_all, resolve_wiki_path, LOOPBACK_HOST
 
@@ -25,6 +26,7 @@ def _stop_wiki(wiki_name: str) -> bool:
     # Try POST /shutdown first
     pid_file = path / ".synthadoc" / "server.pid"
     config_path = path / ".synthadoc" / "config.toml"
+    refused = False
     if config_path.exists():
         try:
             from synthadoc.config import load_config
@@ -35,6 +37,11 @@ def _stop_wiki(wiki_name: str) -> bool:
                 if pid_file.exists():
                     pid_file.unlink(missing_ok=True)
                 return True
+            # Our own authentication refusal means it is running. Another service on the
+            # port can answer 401 or 503 too, so the message has to match.
+            refused = (resp.status_code in (401, 503)
+                       and resp.json().get("detail") in (UNAUTHENTICATED_DETAIL,
+                                                         UNAVAILABLE_DETAIL))
         except Exception:
             pass
 
@@ -49,7 +56,11 @@ def _stop_wiki(wiki_name: str) -> bool:
         except (ProcessLookupError, ValueError, OSError, PermissionError):
             pid_file.unlink(missing_ok=True)
 
-    typer.echo(f"  {wiki_name}: not running")
+    if refused:
+        typer.echo(f"  {wiki_name}: running, but the server refused the stop request. "
+                   "Press Ctrl+C in its terminal.")
+    else:
+        typer.echo(f"  {wiki_name}: not running")
     return False
 
 

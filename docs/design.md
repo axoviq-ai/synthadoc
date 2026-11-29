@@ -1004,6 +1004,8 @@ Redaction is a safety net, not a substitute for keeping secrets out of logs. It 
 
 ### Secret locations and wiki identity
 
+> 🚧 **In progress (v1.6.0):** not yet available; may change before release.
+
 Secrets (API-key hashes, the admin key, peer keys, live-source credentials) are never stored inside the wiki folder, because a wiki is routinely synced, committed to git, zipped and shared. They live under a per-user **secret home**, in `<home>/<area>/<wiki-id>/`, where `<home>` is `SYNTHADOC_HOME` if set (it must be an absolute path) and `~/.synthadoc` otherwise, and `<area>` is one of `auth`, `live` or `peers`. In Docker the default home is the container's throwaway filesystem, so set `SYNTHADOC_HOME` to a path on a mounted volume or the secrets disappear when the container is recreated.
 
 **Wiki id.** Each wiki has a random UUID in `.synthadoc/wiki_id`, created the first time it is needed (existing wikis have none). It identifies the wiki independently of its folder name or path, which change on restore, rename and in containers. If a crash leaves the file empty, it is replaced on next use once it is a few seconds old (a fresher blank file may still be being written, so that call is refused); a file with any other unexpected content is refused and never overwritten. The creation is also recorded in the audit trail, but a failure to record it is logged and does not block the wiki.
@@ -1020,7 +1022,9 @@ Error messages shown to API clients are generic and never contain paths; the ope
 
 ### API keys (`synthadoc/auth`)
 
-v1.6.0 step 1 adds the credential store; the server does not check keys yet (enforcement is a later step, `[auth] enforce` defaults to `false`). Keys are managed with `synthadoc key create | list | revoke` and `synthadoc wiki rebind`.
+> 🚧 **In progress (v1.6.0):** not yet available; may change before release.
+
+The credential store behind request authentication (next section). Keys are managed with `synthadoc key create | list | revoke` and `synthadoc wiki rebind`.
 
 - **Format.** `sd_<key_id>_<secret>`: `key_id` is 12 hex characters (not secret; names the key in lists and audit), `secret` is 64 hex characters (256 bits). Only `sha256(secret)` is stored. The key is shown once at creation; to replace it, create a new key and revoke the old one. `security/redact.py` masks the `sd_...` pattern in logs and job errors.
 - **Storage.** `auth.db` (SQLite, WAL, busy timeout) lives under `paths.secret_dir("auth", wiki_id)`, outside the wiki folder, so it is never synced, committed or included in `synthadoc backup`. `api_keys` holds one row per key (name, optional role label, **scopes**, created, expiry, revocation, last use); the stored scopes are authoritative, so redefining a role later never widens an existing key. `key_events` is an append-only trail (triggers abort `UPDATE` and `DELETE`) of `key_created`, `key_revoked` and `wiki_id_created`; it never holds a secret or hash.
@@ -1029,8 +1033,24 @@ v1.6.0 step 1 adds the credential store; the server does not check keys yet (enf
 - **Expiry.** Stored in UTC in one fixed format and compared as datetimes. `--expires 30d` or `12h` is relative; a date such as `2027-03-01` means the end of that day in the local time zone.
 - **Verification** gives one answer (`None`) for every failure (malformed, unknown id, wrong secret, revoked, expired) and still does one constant-time comparison when the id is unknown, so timing does not reveal which ids exist.
 - **Who may run the key commands.** They open `auth.db` directly; the operating system is the authority, because the secret directory is private to the current user. The first admin key is therefore created with `synthadoc key create --name admin --role admin`, with no existing credential, and a lost admin key is replaced the same way. Anyone who can act as the OS user that owns the secret home is an admin; that is the intended trust boundary.
-- **No side effects on read.** `key list` and `key revoke` never create a wiki id, a secret directory or a database; on a wiki with no keys they say so. Only `key create` (and, with enforcement on, server start) creates `auth.db`.
-- **`secret_dir` is called once** per `AuthStore.open` and the path is held. Loosening the folder's permissions while a server runs is not noticed until restart (known limit). The store uses plain `sqlite3` with short-lived connections closed by `contextlib.closing`; async callers use `asyncio.to_thread`, the same discipline as the page-lock rule.
+- **No side effects on read.** `key list` and `key revoke` never create a wiki id, a secret directory or a database; on a wiki with no keys they say so. Only `key create` creates `auth.db`; serving requests never does. All the key commands and `wiki rebind` first require an existing wiki folder (one with a `wiki/` subfolder, as `serve` does), so a mistyped `-w` is an error and not an empty key list.
+- **`secret_dir` is called once** per `AuthStore.open` and the path is held. Loosening the folder's permissions while a server runs is not noticed until restart (known limit). The store uses plain `sqlite3` with short-lived connections closed by `contextlib.closing`; async callers run it off the event loop, the same discipline as the page-lock rule.
+
+### Request authentication
+
+> 🚧 **In progress (v1.6.0):** not yet available; may change before release.
+
+With enforcement on, every HTTP request needs an API key; with it off, requests pass as before and no auth state is read or created.
+
+- **One layer.** `auth/middleware.py` is a pure ASGI middleware over the whole app, so it covers the mounted `/mcp` app, `/docs`, unknown paths and routes added later, and does not buffer streamed responses. It sits between CORS and the body-size limit: browser preflights need no key, refusals carry CORS headers, and an unauthenticated body is never read.
+- **Public:** `GET /health` (returns only `{"status":"ok"}`; the Docker health check, `serve` and the CLI port probe call it with no credential) and `GET /app`, `/app/...` (the console's static files, which must load before a key can be entered). Paths are compared as the router sees them, with `root_path` stripped.
+- **Credential:** exactly one `Authorization: Bearer <key>` header. Query strings, cookies and `Proxy-Authorization` are ignored, and no source address is trusted.
+- **Answers:** every refused credential gets the same `401` with `WWW-Authenticate: Bearer`; `503` when keys cannot be checked (nothing falls open); `403` is reserved for scope checks. Any principal already on the request is removed first. Refusals and `503`s are each logged at most once a minute, with a count of those left out, because a caller controls their rate and path.
+- **Identity:** a `Principal` (id, type, name, role, scopes, wiki id) is put on the request. Code that finds none must deny.
+- **Store access:** SQLite work runs on a dedicated four-thread executor with a bounded wait (then `503`). The store is opened once; each request re-checks only that the wiki id is unchanged and `auth.db` exists. Owner, permission and binding checks run only at open, so **restart the server after `wiki rebind`**. Revocation and expiry apply from the next request; a stream already open stays open. Last use is recorded off the response path, at most once a minute per key.
+- **MCP.** The SSE connection and every message POST are checked. A tool runs in the task of the SSE connection, so the sender must be read from the message's own request, not a context variable. `mcp` does not bind `session_id` to a caller: any key holder who learns another session's id can inject requests into that stream (to be bound with the scope checks). MCP over stdio has no HTTP surface and is unchanged.
+- **Not yet covered:** scope checks (any valid key has full access); keys sent by the CLI, web console, Obsidian plugin, scheduled jobs and cross-wiki queries, which therefore get `401`. A cross-wiki query also fetches the coordinator's own wiki over HTTP, so a wiki with enforcement on is missing from results, including its own.
+- **Startup:** read once; a change needs a restart. `serve` lists these limits, and says how to create a key when there is none. `synthadoc stop` sends no key either: it stops a background server through its PID file, and for a foreground one says to press Ctrl+C. The connection is plain HTTP, so exposure beyond loopback needs a TLS proxy.
 
 ### Background worker
 

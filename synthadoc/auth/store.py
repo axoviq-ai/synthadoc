@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Optional
+from urllib.parse import quote
 
 from synthadoc.auth import keys
 from synthadoc.security import paths
@@ -177,10 +178,17 @@ class AuthStore:
                 store._event(conn, cli_actor(), "wiki_id_created", None, {})
         return store
 
-    def _connect(self) -> sqlite3.Connection:
-        if not self._db.exists() and os.name != "nt":
-            os.close(os.open(self._db, os.O_CREAT | os.O_WRONLY, 0o600))
-        conn = sqlite3.connect(self._db, timeout=_BUSY_TIMEOUT_MS / 1000, isolation_level=None)
+    def _connect(self, *, create: bool = True) -> sqlite3.Connection:
+        """``create=False`` fails on a missing file: serving a request must never leave an
+        empty ``auth.db`` behind."""
+        if create:
+            if not self._db.exists() and os.name != "nt":
+                os.close(os.open(self._db, os.O_CREAT | os.O_WRONLY, 0o600))
+            target, uri = str(self._db), False
+        else:
+            target, uri = _existing_uri(self._db), True
+        conn = sqlite3.connect(target, timeout=_BUSY_TIMEOUT_MS / 1000, isolation_level=None,
+                               uri=uri)
         conn.row_factory = sqlite3.Row
         conn.execute(f"PRAGMA busy_timeout = {_BUSY_TIMEOUT_MS}")
         conn.execute("PRAGMA journal_mode = WAL")
@@ -280,6 +288,12 @@ class AuthStore:
             row = conn.execute("SELECT * FROM api_keys WHERE key_id = ?", (row["key_id"],)).fetchone()
             return _record(row), True
 
+    def touch(self, key_id: str, ip: Optional[str]) -> None:
+        """Record when and from where a key was last used."""
+        with closing(self._connect(create=False)) as conn:
+            conn.execute("UPDATE api_keys SET last_used_at = ?, last_used_ip = ? WHERE key_id = ?",
+                         (keys.format_utc(self._clock()), ip, key_id))
+
     # --------------------------------------------------------------------- reads
 
     def verify_key(self, presented: object) -> Optional[KeyRecord]:
@@ -289,7 +303,7 @@ class AuthStore:
         if parsed is None:
             return None
         key_id, secret = parsed
-        with closing(self._connect()) as conn:
+        with closing(self._connect(create=False)) as conn:
             row = conn.execute("SELECT * FROM api_keys WHERE key_id = ?", (key_id,)).fetchone()
         stored = row["secret_hash"] if row is not None else _DUMMY_HASH
         matched = hmac.compare_digest(stored, keys.hash_secret(secret))
@@ -312,6 +326,14 @@ class AuthStore:
             rows = conn.execute("SELECT * FROM key_events ORDER BY id").fetchall()
         return [KeyEvent(r["id"], keys.parse_utc(r["at"]), r["actor"], r["event"], r["key_id"],
                          json.loads(r["detail"] or "{}")) for r in rows]
+
+
+def _existing_uri(db: Path) -> str:
+    """A SQLite URI that opens *db* read-write and refuses to create it."""
+    path = db.absolute().as_posix()
+    if path.startswith("//"):                     # UNC: keep SQLite from reading a host name
+        path = "//" + path
+    return f"file:{quote(path, safe='/:')}?mode=rw"
 
 
 def _split_statements(script: str) -> list[str]:

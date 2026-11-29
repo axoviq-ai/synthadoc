@@ -269,9 +269,8 @@ class ChatConfig:
 
 @dataclass
 class AuthConfig:
-    # When true the server requires a valid API key on every request (v1.6.0 step 2
-    # enforces it; until then this is only read). Off by default so existing wikis and
-    # clients keep working; must be a TOML boolean, not the string "false".
+    # When true the server requires a valid API key on every request. Off by default for
+    # every install; must be a TOML boolean, not the string "false". Read at startup.
     enforce: bool = False
 
 
@@ -333,6 +332,25 @@ class Config:
 
 _VALID_THINKING_VALUES = frozenset({"", "disabled", "enabled", "adaptive"})
 _VALID_EFFORT_VALUES = frozenset({"", "low", "medium", "high", "xhigh", "max"})
+
+
+def _parse_auth(raw: object) -> AuthConfig:
+    """``[auth]``, strictly: a setting that is misspelt or mistyped must stop startup, not
+    leave the server unprotected. The message names the key and nothing else."""
+    from synthadoc.errors import CFG_INVALID_AUTH, ConfigError
+
+    if not isinstance(raw, dict):
+        raise ConfigError(CFG_INVALID_AUTH, "[auth] must be a table.",
+                          "Write it as an [auth] section.")
+    unknown = sorted(set(raw) - {"enforce"})
+    if unknown:
+        raise ConfigError(CFG_INVALID_AUTH, f"Unknown setting in [auth]: {', '.join(unknown)}",
+                          "The only setting is 'enforce'.")
+    enforce = raw.get("enforce", False)
+    if not isinstance(enforce, bool):
+        raise ConfigError(CFG_INVALID_AUTH,
+                          "[auth] enforce must be true or false (a TOML boolean, not a string).")
+    return AuthConfig(enforce=enforce)
 
 
 def _parse_agent(raw: dict) -> AgentConfig:
@@ -653,11 +671,7 @@ def _raw_to_config(raw: dict, source_has_agents: bool) -> Config:
     )
 
     # --- auth ---
-    auth_raw = raw.get("auth", {})
-    enforce = auth_raw.get("enforce", False)
-    if not isinstance(enforce, bool):
-        raise ValueError("[auth] enforce must be true or false (a TOML boolean, not a string).")
-    auth = AuthConfig(enforce=enforce)
+    auth = _parse_auth(raw.get("auth", {}))
 
     return Config(
         agents=agents,

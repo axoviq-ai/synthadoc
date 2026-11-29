@@ -11,10 +11,12 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime, tzinfo
+from pathlib import Path
 from typing import Optional
 
 import typer
 
+from synthadoc import errors as E
 from synthadoc.auth import keys
 from synthadoc.auth.store import AuthStore, AuthStoreError, KeyRecord
 from synthadoc.cli._wiki import resolve_wiki, resolve_wiki_path
@@ -22,8 +24,10 @@ from synthadoc.security import paths
 
 logger = logging.getLogger(__name__)
 
-key_app = typer.Typer(name="key", help="Manage API keys for this wiki.")
-wiki_app = typer.Typer(name="wiki", help="Wiki identity and secret-storage maintenance.")
+# Hidden from --help until authentication ships (v1.6.0). The commands still work.
+key_app = typer.Typer(name="key", help="Manage API keys for this wiki.", hidden=True)
+wiki_app = typer.Typer(name="wiki", help="Wiki identity and secret-storage maintenance.",
+                       hidden=True)
 
 
 def _when(moment: Optional[datetime], tz: Optional[tzinfo] = None) -> str:
@@ -53,8 +57,22 @@ def _secret_error(exc: paths.SecretPathError) -> None:
     _fail(f"{exc.public_message} {exc.hint}".strip())
 
 
+def _wiki_root(wiki: Optional[str]) -> Path:
+    """The folder of an existing wiki. Without this check a mistyped ``-w`` answered
+    "No keys.", as if the wiki had none."""
+    name = resolve_wiki(wiki)
+    root = resolve_wiki_path(name)
+    if not root.is_dir():
+        E.cli_error(E.WIKI_NOT_FOUND, f"No wiki found: {name}",
+                    "Check that the --wiki name matches a registered wiki, or give its folder.")
+    if not (root / "wiki").is_dir():
+        E.cli_error(E.WIKI_INVALID,
+                    f"{name} does not look like a synthadoc wiki (missing wiki/ subfolder).")
+    return root
+
+
 def _open(wiki: Optional[str], *, create: bool) -> tuple[Optional[AuthStore], object]:
-    root = resolve_wiki_path(resolve_wiki(wiki))
+    root = _wiki_root(wiki)
     try:
         return AuthStore.open(root, create=create), root
     except paths.SecretPathError as exc:
@@ -149,7 +167,7 @@ def wiki_rebind(
     wiki: Optional[str] = typer.Option(None, "--wiki", "-w"),
 ) -> None:
     """Point this wiki's secrets at its current folder after a move, rename or restore."""
-    root = resolve_wiki_path(resolve_wiki(wiki))
+    root = _wiki_root(wiki)
     known = paths.read_wiki_id(root)
     chosen = wiki_id or known
     if chosen is None:
