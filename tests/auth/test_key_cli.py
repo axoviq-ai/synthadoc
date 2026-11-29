@@ -20,7 +20,7 @@ KEY_RE = re.compile(r"sd_[0-9a-f]{12}_[0-9a-f]{64}")
 @pytest.fixture
 def env(tmp_path, monkeypatch):
     home, wiki = tmp_path / "home", tmp_path / "wiki"
-    wiki.mkdir()
+    (wiki / "wiki").mkdir(parents=True)               # what makes a folder a wiki
     monkeypatch.setenv("SYNTHADOC_HOME", str(home))
     return home, wiki
 
@@ -191,3 +191,24 @@ def test_key_and_wiki_groups_are_hidden_until_release_but_still_run():
     assert "Manage API keys" not in listing and "secret-storage" not in listing
     assert "create" in runner.invoke(app, ["key", "--help"]).output
     assert "rebind" in runner.invoke(app, ["wiki", "--help"]).output
+
+
+@pytest.mark.parametrize("command", [
+    ["key", "list"],
+    ["key", "create", "--name", "ci", "--role", "viewer"],
+    ["key", "revoke", "ci"],
+    ["wiki", "rebind"],
+], ids=["list", "create", "revoke", "rebind"])
+@pytest.mark.parametrize("made,code", [(False, "ERR-WIKI-001"), (True, "ERR-WIKI-002")],
+                         ids=["missing", "not-a-wiki"])
+def test_a_wrong_wiki_is_an_error_not_an_empty_one(env, tmp_path, command, made, code):
+    """A mistyped -w used to answer "No keys.", as if the wiki had none."""
+    home, _wiki = env
+    wrong = tmp_path / "wrong"
+    if made:
+        wrong.mkdir()
+    res = run(wrong, *command)
+    assert res.exit_code == 1, res.output
+    assert code in res.output and "No keys" not in res.output
+    assert not home.exists()
+    assert wrong.exists() is made and not (wrong / ".synthadoc").exists()
