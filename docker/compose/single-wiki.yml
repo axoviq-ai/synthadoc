@@ -20,9 +20,11 @@ services:
     container_name: synthadoc-wiki
     restart: unless-stopped
     ports:
-      # Use the wiki's [server] port from its .synthadoc/config.toml on both sides
+      # 127.0.0.1 = reachable from this machine only. There is no built-in authentication;
+      # see "Network access" in docs/docker-deploy.md before changing it.
+      # Use the wiki's [server] port from its .synthadoc/config.toml for both port numbers
       # (7070 for the first installed wiki, 7071 for the next, …).
-      - "7070:7070"
+      - "127.0.0.1:7070:7070"
     volumes:
       # Mount your wiki root to /wiki inside the container.
       # On Windows: use the WSL2 filesystem path for best performance,

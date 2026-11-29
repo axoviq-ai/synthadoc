@@ -34,8 +34,10 @@ services:
     container_name: synthadoc-wiki
     restart: unless-stopped
     ports:
-      # Use the wiki's [server] port from its .synthadoc/config.toml on both sides.
-      - "7070:7070"
+      # 127.0.0.1 = reachable from this machine only. There is no built-in authentication;
+      # see "Network access" in docs/docker-deploy.md before changing it.
+      # Use the wiki's [server] port from its .synthadoc/config.toml for both port numbers.
+      - "127.0.0.1:7070:7070"
     volumes:
       - ${WIKI_PATH:-./my-wiki}:/wiki
     # No API key needed — Ollama runs locally in the same Compose network.

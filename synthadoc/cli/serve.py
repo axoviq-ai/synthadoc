@@ -600,7 +600,7 @@ def serve_cmd(
     if Path("/.dockerenv").exists():
         typer.echo(
             f"Docker: server will listen on port {effective_port} — "
-            f"make sure your container was started with -p {effective_port}:{effective_port}",
+            f"make sure your container was started with -p 127.0.0.1:{effective_port}:{effective_port}",
             err=True,
         )
 

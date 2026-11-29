@@ -61,7 +61,9 @@ services:
     container_name: synthadoc-history-of-computing
     restart: unless-stopped
     ports:
-      - "7070:7070"
+      # 127.0.0.1 = reachable from this machine only. There is no built-in authentication;
+      # see "Network access" in docs/docker-deploy.md before changing it.
+      - "127.0.0.1:7070:7070"
     volumes:
       - ${WIKI_A_PATH:-./wiki-a}:/wiki
     configs:
@@ -82,7 +84,9 @@ services:
       start_period: 10s
       retries: 3
     ports:
-      - "7071:7071"
+      # 127.0.0.1 = reachable from this machine only. There is no built-in authentication;
+      # see "Network access" in docs/docker-deploy.md before changing it.
+      - "127.0.0.1:7071:7071"
     volumes:
       - ${WIKI_B_PATH:-./wiki-b}:/wiki
     env_file:
