@@ -204,6 +204,24 @@ def test_an_explicit_home_gets_every_check_the_default_one_does(home, wiki, tmp_
         P.secret_dir("auth", wid, wiki_root=wiki, home=repo / "h")
 
 
+def test_check_home_returns_the_home_and_creates_nothing(home, wiki, tmp_path):
+    assert P.check_home(wiki) == home
+    other = tmp_path / "elsewhere"
+    assert P.check_home(wiki, home=other) == other
+    assert not home.exists() and not other.exists()
+
+
+def test_check_home_refuses_what_secret_dir_would(home, wiki, tmp_path):
+    with pytest.raises(P.SecretPathError):
+        P.check_home(wiki, home=wiki / "secrets")
+    with pytest.raises(P.SecretPathError):
+        P.check_home(wiki, home=Path("relative"))
+    repo = tmp_path / "repo"
+    (repo / ".git").mkdir(parents=True)
+    with pytest.raises(P.SecretPathError):
+        P.check_home(wiki, home=repo / "h")
+
+
 def test_binding_records_the_wiki_id_and_last_path(home, wiki):
     import json
     wid = P.ensure_wiki_id(wiki)
@@ -222,10 +240,21 @@ def test_unknown_or_unsafe_areas_are_refused(home, wiki, area):
 
 
 @pytest.mark.parametrize("bad", ["", "..", "../x", "a/b", "a\\b", "not-a-uuid",
-                                 "12345678-1234-1234-1234-123456789012/.."])
+                                 "12345678-1234-1234-1234-123456789012/..",
+                                 "12345678-1234-1234-1234-123456789012\n",    # `$` matches before it
+                                 "12345678-1234-1234-1234-123456789012\r\n"])
 def test_unsafe_wiki_ids_are_refused(home, wiki, bad):
     with pytest.raises(P.SecretPathError):
         P.secret_dir("auth", bad, wiki_root=wiki)
+
+
+@pytest.mark.parametrize("tail", ["\n", "\r\n", " ", "\x00"])
+def test_an_id_with_trailing_characters_is_not_valid(tail):
+    """`$` also matches before a final newline; on POSIX that id would become a folder name
+    (Windows refuses the folder for another reason, so this checks the rule itself)."""
+    good = "12345678-1234-1234-1234-123456789012"
+    assert P._valid_id(good)
+    assert not P._valid_id(good + tail)
 
 
 def test_a_copied_folder_with_the_same_id_is_refused(home, tmp_path, wiki):
