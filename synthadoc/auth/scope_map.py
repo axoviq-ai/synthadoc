@@ -1,0 +1,99 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 Peter White / axoviq.com
+"""The whole authorization policy: which scope each route and MCP tool needs.
+
+**Anything not listed here is refused**, to every role. A test keeps the table and the app
+matched both ways. A scope does not imply another: a role simply holds several.
+"""
+from __future__ import annotations
+
+from typing import Optional
+
+from starlette.routing import Match, Mount
+
+from synthadoc.auth.principal import Principal
+
+_BY_SCOPE: dict[str, tuple[str, ...]] = {
+    "read": (
+        "GET /", "GET /status", "GET /config", "GET /epoch",
+        "GET /query", "POST /query", "GET /query/stream", "POST /retrieve",
+        "POST /cross-wiki/query", "GET /cross-wiki/query/stream",
+        "POST /sessions", "GET /sessions", "GET /sessions/{session_id}/messages",
+        "GET /hints", "GET /graph", "GET /lint/report",
+        "GET /jobs", "GET /jobs/{job_id}",
+        "GET /audit/citations/faithfulness/cache", "GET /provenance/citations",
+        "GET /lifecycle/pages", "GET /lifecycle/status", "GET /lifecycle/events",
+        "GET /pages/{slug}/history", "GET /snapshots", "POST /context/build",
+    ),
+    "write": (
+        "POST /analyse", "POST /jobs/ingest", "POST /ingest",
+    ),
+    "operate": (
+        "POST /jobs/lint", "POST /jobs/scaffold", "POST /jobs/{job_id}/retry",
+        "DELETE /jobs/{job_id}", "POST /jobs/cancel-pending",
+        "POST /action/confirm", "POST /action/confirm-scoped",
+        # Staged pages nobody has reviewed; who created one is not recorded yet (step 8).
+        "GET /candidates", "POST /candidates/{slug}/promote",
+        "POST /candidates/{slug}/discard", "POST /candidates/promote-all",
+        "POST /candidates/discard-all",
+        "POST /lifecycle/transition", "POST /pages/{slug}/rollback",
+        "POST /pages/{slug}/snapshot", "POST /audit/citations/faithfulness", "POST /export",
+    ),
+    "admin": (
+        "POST /shutdown", "GET /registry",
+        "GET /audit/history", "GET /audit/costs", "GET /audit/queries", "GET /audit/events",
+        "GET /staging/policy", "POST /staging/policy",
+        "GET /routing/status", "POST /routing/init", "POST /routing/validate",
+        "POST /routing/clean",
+        "DELETE /jobs", "POST /lifecycle/events/purge", "DELETE /pages/{slug}/history",
+        "GET /docs", "GET /docs/oauth2-redirect", "GET /redoc", "GET /openapi.json",
+    ),
+}
+
+
+def _rows(by_scope: dict[str, tuple[str, ...]]) -> dict[tuple[str, str], str]:
+    table: dict[tuple[str, str], str] = {}
+    for scope, entries in by_scope.items():
+        for entry in entries:
+            method, path = entry.split(" ", 1)
+            assert (method, path) not in table, f"{entry} is listed twice"
+            table[(method, path)] = scope
+    return table
+
+
+ROUTE_SCOPES = _rows(_BY_SCOPE)
+
+# A mounted app is not a route, so it is listed by exact sub-path. Each MCP tool call is
+# checked again against TOOL_SCOPES.
+MOUNT_SCOPES = _rows({"read": ("GET /mcp/sse", "POST /mcp/messages/")})
+
+TOOL_SCOPES: dict[str, str] = {
+    **dict.fromkeys((
+        "synthadoc_search", "synthadoc_context", "synthadoc_status", "synthadoc_list_pages",
+        "synthadoc_read_page", "synthadoc_lint_report", "synthadoc_jobs"), "read"),
+    **dict.fromkeys(("synthadoc_ingest", "synthadoc_write_page"), "write"),
+    **dict.fromkeys(("synthadoc_lint", "synthadoc_lifecycle", "synthadoc_export"), "operate"),
+}
+
+
+def required_scope(scope, path: str) -> Optional[str]:
+    """The scope this ASGI request needs, or ``None`` when it is not listed.
+
+    The route is chosen the way Starlette chooses it, with the app's own routes, so the
+    policy cannot disagree with what would run: the first full match wins; a partial
+    match (right path, wrong method) is a refusal. *path* is the route path, for mounts.
+    """
+    app = scope.get("app")
+    for route in getattr(app, "routes", ()):
+        match, _ = route.matches(scope)
+        if match != Match.FULL:
+            continue
+        if isinstance(route, Mount):
+            return MOUNT_SCOPES.get((scope.get("method", ""), path))
+        return ROUTE_SCOPES.get((scope.get("method", ""), route.path))
+    return None
+
+
+def is_allowed(scope, principal: Principal, path: Optional[str] = None) -> bool:
+    needed = required_scope(scope, scope["path"] if path is None else path)
+    return needed is not None and principal.has_scope(needed)

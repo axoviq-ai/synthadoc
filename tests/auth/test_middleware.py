@@ -66,7 +66,8 @@ def status(sent):
 
 def build(error=None, enforce=True):
     auth, inner = FakeAuth(error), Inner()
-    return AuthMiddleware(inner, authenticator=auth, enforce=enforce), auth, inner
+    return AuthMiddleware(inner, authenticator=auth, enforce=enforce,
+                          authorize=lambda *_: True), auth, inner
 
 
 def bearer(value=KEY, scheme="Bearer"):

@@ -10,10 +10,11 @@ from __future__ import annotations
 import json
 import logging
 import time
-from typing import Optional
+from typing import Callable, Optional
 
 from synthadoc.auth.authenticator import Authenticator
 from synthadoc.auth.principal import LOCAL
+from synthadoc.auth.scope_map import is_allowed
 
 logger = logging.getLogger(__name__)
 
@@ -110,13 +111,17 @@ async def send_unavailable(send) -> None:
 
 
 class AuthMiddleware:
-    def __init__(self, app, authenticator: Optional[Authenticator], enforce: bool) -> None:
+    def __init__(self, app, authenticator: Optional[Authenticator], enforce: bool,
+                 authorize: Callable = is_allowed) -> None:
         if enforce and authenticator is None:
             raise ValueError("enforcement needs an authenticator")
         self.app = app
         self._authenticator = authenticator
         self._enforce = enforce
+        # Defaults to the scope table, so leaving it out cannot open everything.
+        self._authorize = authorize
         self._refused = _Quiet(logging.INFO)
+        self._forbidden = _Quiet(logging.INFO)
         self._unavailable = _Quiet(logging.ERROR)
 
     async def __call__(self, scope, receive, send):
@@ -152,5 +157,9 @@ class AuthMiddleware:
             self._refused("refused %s %r from %s: authentication required",
                           method, path[:_LOGGED_PATH_CHARS], client_ip)
             return await send_unauthorized(send)
+        if not self._authorize(scope, principal, path):
+            self._forbidden("refused %s %r from %s: key %s lacks the scope", method,
+                            path[:_LOGGED_PATH_CHARS], client_ip, principal.id)
+            return await send_forbidden(send)
         scope["state"]["principal"] = principal
         await self.app(scope, receive, send)

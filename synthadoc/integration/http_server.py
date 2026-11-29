@@ -13,6 +13,8 @@ from pathlib import Path
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Query, Request, Response
 from synthadoc.auth.authenticator import ApiKeyAuthenticator
 from synthadoc.auth.middleware import AuthMiddleware
+from synthadoc.auth.path_view import hide_server_paths
+from synthadoc.auth.principal import principal_of
 from synthadoc.core.domain_guard import load_blocked_domains
 from synthadoc.core.graph_views import cluster_detail, cluster_overview, enrich_graph
 from synthadoc.utils import load_yaml
@@ -1146,15 +1148,24 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
         _asyncio.create_task(_stop())
         return {"status": "stopping"}
 
+    def _may(request: Request, scope: str) -> bool:
+        """No principal means the request did not pass the middleware: refuse."""
+        principal = principal_of(request.scope)
+        return principal is not None and principal.has_scope(scope)
+
+    def _visible(request: Request, value):
+        """Server paths are for admins (and the local principal) only."""
+        return value if _may(request, "admin") else hide_server_paths(value, wiki_root)
+
     @app.get("/status")
-    async def status():
+    async def status(request: Request):
         from synthadoc.agents.lint_agent import LINT_SKIP_SLUGS
         orch = app.state.orch
         jobs = await orch.queue.list_jobs()
         pending = sum(1 for j in jobs if j.status == JobStatus.PENDING)
         pages = [s for s in orch._store.list_pages() if s not in LINT_SKIP_SLUGS]
         return {
-            "wiki": str(wiki_root),
+            "wiki": str(wiki_root) if _may(request, "admin") else wiki_root.name,
             "pages": len(pages),
             "jobs_pending": pending,
             "jobs_total": len(jobs),
@@ -2111,7 +2122,8 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
     _VALID_JOB_ORDER = {"asc", "desc"}
 
     @app.get("/jobs")
-    async def list_jobs(status: str | None = None, sort: str = "created_at", order: str = "asc"):
+    async def list_jobs(request: Request, status: str | None = None, sort: str = "created_at",
+                        order: str = "asc"):
         if sort not in _VALID_JOB_SORT:
             raise HTTPException(status_code=400, detail=f"Invalid sort {sort!r}. Valid: {sorted(_VALID_JOB_SORT)}")
         if order not in _VALID_JOB_ORDER:
@@ -2121,12 +2133,12 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
         except ValueError:
             raise HTTPException(status_code=400, detail=f"Invalid status {status!r}. Valid values: {[s.value for s in JobStatus]}")
         jobs = await app.state.orch.queue.list_jobs(status=job_status, sort_by=sort, order=order)
-        return [_job_to_dict(j) for j in jobs]
+        return _visible(request, [_job_to_dict(j) for j in jobs])
 
     @app.get("/jobs/{job_id}")
-    async def get_job(job_id: str):
+    async def get_job(job_id: str, request: Request):
         j = await _get_job_or_404(app.state.orch.queue, job_id)
-        return _job_to_dict(j)
+        return _visible(request, _job_to_dict(j))
 
     @app.delete("/jobs/{job_id}")
     async def delete_job(job_id: str):

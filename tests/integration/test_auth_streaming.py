@@ -57,7 +57,9 @@ async def serving(app):
 
 
 def guarded(app, wiki):
-    return AuthMiddleware(app, authenticator=ApiKeyAuthenticator(wiki), enforce=True)
+    # Added to the app, as create_app does: the scope check reads the app's own routes.
+    app.add_middleware(AuthMiddleware, authenticator=ApiKeyAuthenticator(wiki), enforce=True)
+    return app
 
 
 def probe_app(wiki):
