@@ -1084,6 +1084,10 @@ With enforcement on, every HTTP request needs an API key; with it off, requests 
 - **Ingest and analyse** refuse anything under a `.synthadoc` folder or the secret home, with enforcement on or off. With `[server] allow_external_paths = true`, `write` still means any supported file the server can read; `serve` warns when enforcement is on.
 - **Enforcement off:** the local principal holds every scope, so behaviour is unchanged apart from the `.synthadoc` ingest rule.
 
+### Scheduling from chat
+
+Chat can schedule routine maintenance of the current wiki only: `lint run`, `scaffold`, and `ingest` of a URL, a search or a path inside the wiki, each with its own options (`agents/chat_schedule.py`). `-w`, `--wiki` and `--file` are not accepted. Any other command is added on the host with `synthadoc schedule add`.
+
 ### Background worker
 
 The HTTP server runs a background task that polls `jobs.db` every 2 seconds and dispatches pending jobs. The worker processes one job at a time (sequential `await`). `queue.max_parallel_ingest` is reserved for a future parallel implementation but has no runtime effect today — see the config reference for details.
