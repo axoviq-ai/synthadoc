@@ -56,7 +56,7 @@ _KV_RE = re.compile(
 _BROAD_PARAMS = frozenset({
     "token", "access_token", "refresh_token", "id_token", "api_key", "apikey", "api-key",
     "key", "secret", "client_secret", "password", "passwd", "pwd", "sig", "signature",
-    "auth", "code", "session", "sessionid", "credential", "x-amz-signature",
+    "auth", "code", "session", "sessionid", "session_id", "credential", "x-amz-signature",
     "x-amz-credential", "x-amz-security-token", "x-goog-signature", "x-goog-credential",
 })
 # Refusal/warning: narrow and high-confidence, `?code=US` and `?key=<doc-id>` are identifiers.
