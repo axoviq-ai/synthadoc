@@ -1066,9 +1066,9 @@ With enforcement on, every HTTP request needs an API key; with it off, requests 
 
 | Role | Scopes | Adds |
 |---|---|---|
-| viewer | `read` | queries, search, pages, lint report, jobs, lifecycle and provenance views |
+| viewer | `read` | queries, search, pages, lint report, jobs, lifecycle and provenance views, snapshot listings |
 | contributor | `read write` | ingest, analyse, MCP page writes |
-| operator | `read write operate` | lint, scaffold, workflows and confirmations, job control, staged pages (viewing, promoting, discarding), page lifecycle, rollback, export |
+| operator | `read write operate` | lint, scaffold, workflows and confirmations, job control, staged pages (viewing, promoting, discarding), page lifecycle, page history (old page text), rollback, export |
 | admin | all | shutdown, registry, audit views, staging policy, routing, purges, API documentation pages |
 
 - **Chat.** The query endpoints pass actions to the action agent, so the permission check sits where an action **runs** (`ActionAgent._dispatch` and the workflow runner), not where it is detected. `allow_actions` is off unless a caller sets it; the endpoints set it for `operate`. `lint_report`, `wiki_status`, `job_list` and `job_status` need only `read`; every other action, including any added later, is gated. A refusal is not cached.

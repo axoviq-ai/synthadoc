@@ -64,3 +64,18 @@ def test_analyse_refuses_it(tmp_wiki, home):
     with no_llm, TestClient(create_app(wiki_root=tmp_wiki)) as client:
         response = client.post("/analyse", json={"source": ".synthadoc/extracted/a.txt"})
     assert response.status_code == 403
+
+
+def test_a_url_sourced_page_is_re_ingested_from_its_url(tmp_path, home):
+    """Lint re-ingests from the recorded source, never from the copy under .synthadoc, so
+    the guard does not get in the way."""
+    from synthadoc.agents.skill_agent import SkillAgent
+    from synthadoc.agents.workflows._tools import _resolve_source_path
+    from synthadoc.storage.wiki import portable_source_path
+
+    wiki = tmp_path / "wiki-root"
+    url = "https://example.com/articles/turing.html"
+    recorded = portable_source_path(url, wiki)
+    again = _resolve_source_path(wiki, recorded)
+    assert recorded == again == url
+    assert SkillAgent().needs_path_resolution(again) is False     # no file check, no guard

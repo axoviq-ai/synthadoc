@@ -87,6 +87,7 @@ def _principal(role, scopes=None):
 def test_the_decided_rows(enforced):
     table = scope_map.ROUTE_SCOPES
     assert table[("GET", "/candidates")] == "operate"
+    assert table[("GET", "/pages/{slug}/history")] == "operate"
     assert table[("POST", "/candidates/{slug}/promote")] == "operate"
     assert table[("GET", "/docs")] == table[("GET", "/openapi.json")] == "admin"
     assert table[("POST", "/shutdown")] == "admin"
@@ -169,3 +170,30 @@ def test_without_the_apps_routes_everything_is_refused():
     """Middleware wrapped outside the app cannot know the route, so it must not guess."""
     scope = {"type": "http", "method": "GET", "path": "/status", "root_path": ""}
     assert scope_map.is_allowed(scope, _principal("admin")) is False
+
+
+def test_a_viewer_cannot_read_old_page_text_through_history(enforced):
+    """Snapshots keep what a page used to say, including what retract has since removed."""
+    import asyncio
+
+    from synthadoc.storage.log import AuditDB
+
+    wiki, made, _ = enforced
+
+    async def seed():
+        db = AuditDB(wiki / ".synthadoc" / "audit.db")
+        await db.init()
+        await db.record_lifecycle_event("p", "draft", "active", "lint", "lint",
+                                        content_snapshot="# P\n\nremoved@example.com", force=True)
+
+    asyncio.run(seed())
+    url = "/pages/p/history?index=1&include_content=true"
+    with TestClient(create_app(wiki_root=wiki), base_url=BASE) as client:
+        for role in ("viewer", "contributor"):
+            assert client.get(url, headers=_bearer(made[role])).status_code == 403
+        seen = client.get(url, headers=_bearer(made["operator"]))
+        assert seen.status_code == 200 and "removed@example.com" in seen.text
+        # the listings carry no page text, so they stay readable
+        for listing in ("/snapshots", "/lifecycle/events"):
+            response = client.get(listing, headers=_bearer(made["viewer"]))
+            assert response.status_code == 200 and "removed@example.com" not in response.text

@@ -138,3 +138,26 @@ def test_a_viewer_cannot_act_by_asking_and_an_operator_can(served, how, question
         assert "tool_progress" in done.text or "workflow" in done.text.lower()
     else:
         lint.assert_awaited()
+
+
+def test_every_action_method_is_reachable_only_through_the_gate():
+    """A new action called from anywhere but ``_perform`` would skip the permission check."""
+    import ast
+
+    package = Path(__file__).resolve().parents[2] / "synthadoc"
+    callers: dict[str, set[str]] = {}
+    for source in package.rglob("*.py"):
+        tree = ast.parse(source.read_text(encoding="utf-8"))
+        for function in ast.walk(tree):
+            if not isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            for node in ast.walk(function):
+                # any mention, not only calls: passing a method on would skip the gate too
+                if isinstance(node, ast.Attribute) and (
+                        node.attr.startswith("_do_") or node.attr == "_perform"):
+                    callers.setdefault(node.attr, set()).add(f"{source.name}:{function.name}")
+    methods = {name for name in vars(ActionAgent) if name.startswith("_do_")}
+    assert methods and methods <= set(callers), "an action method nothing calls"
+    for name in methods:
+        assert callers[name] == {"action_agent.py:_perform"}, name
+    assert callers["_perform"] == {"action_agent.py:_dispatch"}

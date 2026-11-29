@@ -23,7 +23,7 @@ _BY_SCOPE: dict[str, tuple[str, ...]] = {
         "GET /jobs", "GET /jobs/{job_id}",
         "GET /audit/citations/faithfulness/cache", "GET /provenance/citations",
         "GET /lifecycle/pages", "GET /lifecycle/status", "GET /lifecycle/events",
-        "GET /pages/{slug}/history", "GET /snapshots", "POST /context/build",
+        "GET /snapshots", "POST /context/build",
     ),
     "write": (
         "POST /analyse", "POST /jobs/ingest", "POST /ingest",
@@ -36,6 +36,8 @@ _BY_SCOPE: dict[str, tuple[str, ...]] = {
         "GET /candidates", "POST /candidates/{slug}/promote",
         "POST /candidates/{slug}/discard", "POST /candidates/promote-all",
         "POST /candidates/discard-all",
+        # Returns old page text, including what retract or an edit has since removed.
+        "GET /pages/{slug}/history",
         "POST /lifecycle/transition", "POST /pages/{slug}/rollback",
         "POST /pages/{slug}/snapshot", "POST /audit/citations/faithfulness", "POST /export",
     ),
