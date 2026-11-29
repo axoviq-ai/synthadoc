@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -27,6 +28,20 @@ def env(tmp_path, monkeypatch):
     orch._root = root
     orch._store = WikiStorage(root / "wiki")
     return root, create_mcp_server(orch)
+
+
+def _link_folder(target: Path, link: Path) -> None:
+    """Make *link* lead to *target*: a symbolic link, or on Windows a junction, which needs
+    no special permission and redirects writes the same way."""
+    if sys.platform == "win32":
+        import _winapi
+        _winapi.CreateJunction(str(target), str(link))
+    else:
+        os.symlink(target, link, target_is_directory=True)
+    probe = link / "probe"
+    probe.write_text("x")
+    assert (target / "probe").exists(), "the link does not redirect, so the test proves nothing"
+    probe.unlink()
 
 
 async def _export(mcp, fmt, output_path):
@@ -82,11 +97,19 @@ async def test_a_link_out_of_exports_is_not_followed(env, tmp_path):
     target = tmp_path / "linked-away"
     target.mkdir()
     (root / "exports").mkdir()
-    try:
-        os.symlink(target, root / "exports" / "link", target_is_directory=True)
-    except OSError:
-        pytest.skip("creating symbolic links is not permitted here")
+    _link_folder(target, root / "exports" / "link")
     assert "error" in await _export(mcp, "json", "link/out.json")
+    assert list(target.iterdir()) == []
+
+
+async def test_an_okf_export_does_not_follow_a_link_already_in_its_folder(env, tmp_path):
+    root, mcp = env
+    target = tmp_path / "linked-away"
+    target.mkdir()
+    out = root / "exports" / "mine"
+    out.mkdir(parents=True)
+    _link_folder(target, out / "wiki")                # the format writes under wiki/
+    assert "error" in await _export(mcp, "okf", "mine")
     assert list(target.iterdir()) == []
 
 
