@@ -23,6 +23,7 @@ from synthadoc.agents._query_utils import (
     STOPWORDS,
 )
 from synthadoc.agents.action_agent import ActionAgent
+from synthadoc.auth.path_view import hide_server_paths
 from synthadoc.agents.hint_engine import HintEngine, SessionMode
 from synthadoc.agents.lint_agent import LINT_SKIP_SLUGS
 from synthadoc.agents.rewrite_agent import RewriteAgent
@@ -641,7 +642,9 @@ class QueryAgent(BaseAgent):
                  gap_score_threshold: float = 2.0,
                  routing_path: Path | None = None,
                  orchestrator: object | None = None,
-                 max_tokens: int = 8192) -> None:
+                 max_tokens: int = 8192,
+                 allow_actions: bool = False,
+                 show_server_paths: bool = False) -> None:
         from synthadoc.config import QueryConfig
         from synthadoc.core.context_budget import compute_char_budgets
         super().__init__(provider)
@@ -650,6 +653,8 @@ class QueryAgent(BaseAgent):
         self._gap_score_threshold = gap_score_threshold
         self._orchestrator = orchestrator
         self._max_tokens = max_tokens
+        self._allow_actions = allow_actions
+        self._show_server_paths = show_server_paths
         self._model = model
         self._query_config = query_config or QueryConfig()
         self._char_budgets = compute_char_budgets(model, self._query_config)
@@ -701,6 +706,14 @@ class QueryAgent(BaseAgent):
         return warned
 
     async def _fetch_live_wiki_data(self, question: str) -> str:
+        """Live wiki data for the synthesis prompt, without server paths unless allowed:
+        job errors and source lists carry them, and the answer can repeat them."""
+        data = await self._collect_live_wiki_data(question)
+        if self._show_server_paths or not data:
+            return data
+        return hide_server_paths(data, self._store._root.parent)
+
+    async def _collect_live_wiki_data(self, question: str) -> str:
         """Return a formatted snapshot of live wiki lifecycle data if the question asks for it.
 
         Queries AuditDB directly — no HTTP round-trip. Returns empty string if the DB
@@ -1219,7 +1232,9 @@ class QueryAgent(BaseAgent):
         # Action pre-flight: if orchestrator is available and question is an action, dispatch it
         if self._orchestrator is not None:
             _action_agent = ActionAgent(self._provider, self._orchestrator,
-                                        self._store._root.parent)
+                                        self._store._root.parent,
+                                        allow_actions=self._allow_actions,
+                                        show_server_paths=self._show_server_paths)
             if _action_agent.detect(question, history=None):
                 _result = await _action_agent.run(question)
                 if _result is not None:
@@ -1597,7 +1612,9 @@ class QueryAgent(BaseAgent):
         # Action pre-flight: dispatch action requests before entering the query pipeline
         if self._orchestrator is not None:
             _action_agent = ActionAgent(self._provider, self._orchestrator,
-                                        self._store._root.parent)
+                                        self._store._root.parent,
+                                        allow_actions=self._allow_actions,
+                                        show_server_paths=self._show_server_paths)
             if _action_agent.detect(question, history=history or []):
                 # Track whether the action agent produced a done event.  run_gen()
                 # always emits a leading _init tool_progress; only a done event means

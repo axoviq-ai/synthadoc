@@ -1189,9 +1189,21 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
             "check_url_availability": cfg.lint.check_url_availability,
         }
 
-    async def _run_query(question: str, timeout_seconds: int = 60) -> dict:
+    def _query_rights(request: Request) -> dict:
+        """What the query agent may do for this caller."""
+        principal = principal_of(request.scope)
+        has = principal.has_scope if principal is not None else (lambda _scope: False)
+        return {"allow_actions": has("operate"), "show_server_paths": has("admin")}
+
+    def _cache_model(model: str, rights: dict) -> str:
+        """An answer that may name server paths must not be served from the cache to a
+        caller who may not see them."""
+        return model if rights["show_server_paths"] else f"{model}|no-paths"
+
+    async def _run_query(question: str, rights: dict, timeout_seconds: int = 60) -> dict:
         try:
-            result = await app.state.orch.query(question, timeout_seconds=timeout_seconds)
+            result = await app.state.orch.query(question, timeout_seconds=timeout_seconds,
+                                                **rights)
         except TimeoutError as exc:
             raise HTTPException(status_code=504, detail=f"Query timed out after {timeout_seconds}s") from exc
         except Exception as exc:
@@ -1216,35 +1228,39 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
     _NO_STORE = {"Cache-Control": "no-store"}
 
     @app.get("/query")
-    async def query(q: str, timeout_seconds: int = 60, no_cache: bool = False):
+    async def query(request: Request, q: str, timeout_seconds: int = 60,
+                    no_cache: bool = False):
         if not q.strip():
             raise HTTPException(status_code=400, detail="q must not be empty")
         orch = app.state.orch
         from synthadoc.core.cache import make_query_cache_key
         _qcfg = orch._cfg.agents.resolve("query")
         _query_model = f"{_qcfg.provider}/{_qcfg.model}"
-        cache_key = make_query_cache_key(q, orch._wiki_epoch, _query_model)
+        rights = _query_rights(request)
+        cache_key = make_query_cache_key(q, orch._wiki_epoch, _cache_model(_query_model, rights))
         if not no_cache:
             cached = await orch._cache.get_query(cache_key)
             if cached is not None:
                 return JSONResponse(content=cached, headers=_NO_STORE)
-        result = await _run_query(q, timeout_seconds=timeout_seconds)
+        result = await _run_query(q, rights, timeout_seconds=timeout_seconds)
         if result.get("cacheable", True):
             await orch._cache.set_query(cache_key, orch._wiki_epoch, result)
         return JSONResponse(content=result, headers=_NO_STORE)
 
     @app.post("/query")
-    async def query_post(req: QueryRequest):
+    async def query_post(req: QueryRequest, request: Request):
         orch = app.state.orch
         from synthadoc.core.cache import make_query_cache_key
         _qcfg = orch._cfg.agents.resolve("query")
         _query_model = f"{_qcfg.provider}/{_qcfg.model}"
-        cache_key = make_query_cache_key(req.question, orch._wiki_epoch, _query_model)
+        rights = _query_rights(request)
+        cache_key = make_query_cache_key(req.question, orch._wiki_epoch,
+                                         _cache_model(_query_model, rights))
         if not req.no_cache:
             cached = await orch._cache.get_query(cache_key)
             if cached is not None:
                 return JSONResponse(content=cached, headers=_NO_STORE)
-        result = await _run_query(req.question, timeout_seconds=req.timeout_seconds)
+        result = await _run_query(req.question, rights, timeout_seconds=req.timeout_seconds)
         if result.get("cacheable", True):
             await orch._cache.set_query(cache_key, orch._wiki_epoch, result)
         return JSONResponse(content=result, headers=_NO_STORE)
@@ -1456,7 +1472,8 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
         return StreamingResponse(generate(), media_type="text/event-stream", headers={"Cache-Control": "no-store"})
 
     @app.get("/query/stream")
-    async def query_stream(q: str, session_id: str | None = None, no_cache: bool = False, timeout_seconds: int = 60):
+    async def query_stream(request: Request, q: str, session_id: str | None = None,
+                           no_cache: bool = False, timeout_seconds: int = 60):
         import asyncio as _asyncio
         import json as _json
         from fastapi.responses import StreamingResponse
@@ -1465,6 +1482,7 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
         orch = app.state.orch
         _audit = orch._audit
         _chat_cfg = cfg.chat  # ChatConfig instance
+        rights = _query_rights(request)
 
         _sstate = _session_state.get(session_id or "", {"mode": "POWER_USER", "cursor": 0})
         session_mode: str = _sstate["mode"]
@@ -1510,7 +1528,8 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
             from synthadoc.core.cache import make_query_cache_key
             _qcfg = orch._cfg.agents.resolve("query")
             _query_model = f"{_qcfg.provider}/{_qcfg.model}"
-            cache_key = make_query_cache_key(q, orch._wiki_epoch, _query_model)
+            cache_key = make_query_cache_key(q, orch._wiki_epoch,
+                                                 _cache_model(_query_model, rights))
             cached = await orch._cache.get_query(cache_key)
             if cached is not None:
                 async def _cached_stream():
@@ -1572,7 +1591,8 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
                     async for evt in orch.query_stream(q, session_id=session_id,
                                                        session_mode=session_mode,
                                                        history=_history,
-                                                       timeout_seconds=timeout_seconds):
+                                                       timeout_seconds=timeout_seconds,
+                                                       **rights):
                         # Change 4: emit notice SSE before first token/clarify
                         if _summary_notice:
                             yield f"event: notice\ndata: {_json.dumps({'text': _summary_notice})}\n\n"
@@ -1665,7 +1685,8 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
                 from synthadoc.core.cache import make_query_cache_key
                 _qcfg = orch._cfg.agents.resolve("query")
                 _query_model = f"{_qcfg.provider}/{_qcfg.model}"
-                cache_key = make_query_cache_key(q, orch._wiki_epoch, _query_model)
+                cache_key = make_query_cache_key(q, orch._wiki_epoch,
+                                                 _cache_model(_query_model, rights))
                 await orch._cache.set_query(cache_key, orch._wiki_epoch, {
                     "answer": full_answer, "citations": citations,
                     "knowledge_gap": _knowledge_gap,
