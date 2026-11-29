@@ -2,6 +2,7 @@
 # Copyright (C) 2026 Paul Chen / axoviq.com
 from __future__ import annotations
 
+import os
 from contextvars import ContextVar
 from pathlib import Path
 
@@ -12,6 +13,32 @@ from synthadoc.auth.scope_map import TOOL_SCOPES
 # Whether the tool call now running may be told server paths. Set around each call, in the
 # call's own task, from the message's own request.
 _SHOW_PATHS: ContextVar[bool] = ContextVar("synthadoc_mcp_show_paths", default=True)
+
+
+_EXPORTS_ONLY = ("output_path must be inside the wiki's exports/ folder. To write elsewhere, "
+                 "run `synthadoc export --output` on the machine that hosts the wiki.")
+
+
+def _under(path: Path, folder: Path) -> bool:
+    """*path*, links resolved, is below *folder*."""
+    real, base = Path(os.path.realpath(path)), Path(os.path.realpath(folder))
+    return real != base and real.is_relative_to(base)
+
+
+def _export_target(output_path: str, wiki_root: Path, *, folder: bool) -> Path | None:
+    """Where an export may be written: below ``<wiki>/exports/`` (for a folder format, that
+    folder itself too). A relative path is taken from there; ``exports/x`` means the same as
+    ``x``. ``None`` when the path leads anywhere else."""
+    exports = wiki_root / "exports"
+    given = Path(output_path)
+    if not given.is_absolute():
+        if given.parts[:1] == ("exports",):
+            given = Path(*given.parts[1:])
+        given = exports / given
+    real = Path(os.path.realpath(given))
+    if _under(real, exports) or (folder and real == Path(os.path.realpath(exports))):
+        return real
+    return None
 
 
 def create_mcp_server(orchestrator):
@@ -95,7 +122,8 @@ def create_mcp_server(orchestrator):
         format: "okf" (Open Knowledge Format — folder of Markdown files),
                 "llms.txt" (compact LLM-ready plain text),
                 "llms-full.txt" (full content), "json", "graphml".
-        output_path: directory (for okf) or file path (for other formats).
+        output_path: directory (for okf) or file path (for other formats), inside the
+                wiki's exports/ folder; a relative path is taken from there.
                 Optional — if omitted, okf defaults to
                 <wiki_root>/exports/<wiki_name>-okf-<date>/ and other formats
                 return content inline in the response.
@@ -117,6 +145,12 @@ def create_mcp_server(orchestrator):
         if format not in EXPORT_FORMATS:
             return {"error": f"unknown format {format!r}. Valid: {sorted(EXPORT_FORMATS)}"}
 
+        target_path = None
+        if output_path:
+            target_path = _export_target(output_path, orchestrator._root, folder=format == "okf")
+            if target_path is None:
+                return {"error": _EXPORTS_ONLY}
+
         agent = ExportAgent(
             store=orchestrator._store,
             wiki_name=orchestrator._root.name,
@@ -127,10 +161,13 @@ def create_mcp_server(orchestrator):
         content = await agent.run(opts)
 
         if format == "okf":
-            if output_path:
-                out = Path(output_path)
+            if target_path is not None:
+                out = target_path
             else:
                 out = orchestrator._root / "exports" / f"{orchestrator._root.name}-okf-{date.today()}"
+            # A link already inside the folder must not carry a file out of it.
+            if not all(_under(out / rel_path, orchestrator._root / "exports") for rel_path in content):
+                return {"error": _EXPORTS_ONLY}
             out.mkdir(parents=True, exist_ok=True)
             for rel_path, text in content.items():
                 target = out / rel_path
@@ -146,8 +183,8 @@ def create_mcp_server(orchestrator):
             )
         page_count = agent.exportable_count
 
-        if output_path:
-            out = Path(output_path)
+        if target_path is not None:
+            out = target_path
             out.parent.mkdir(parents=True, exist_ok=True)
             out.write_text(content if isinstance(content, str) else str(content), encoding="utf-8")
             return {"format": format, "output_path": str(out), "pages": page_count}

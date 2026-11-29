@@ -336,7 +336,7 @@ async def test_mcp_export_tool_okf_writes_folder(mock_orch, tmp_path):
         "index.md": "# Index",
         "wiki/perceptron.md": "---\ntitle: Perceptron\n---\nContent.",
     }
-    out_dir = str(tmp_path / "okf-export")
+    out_dir = str(mock_orch._root / "exports" / "okf-export")
     # Store has extra slugs; pages must reflect the exported wiki/ count, not the store.
     extra_slugs = ["perceptron", "transistor", "archived-page", "index"]
     with patch.object(mock_orch._store, "list_pages", return_value=extra_slugs), \
@@ -349,8 +349,9 @@ async def test_mcp_export_tool_okf_writes_folder(mock_orch, tmp_path):
     assert result["format"] == "okf"
     assert result["files_written"] == 2
     assert result["pages"] == 1  # one wiki/ key
-    assert (tmp_path / "okf-export" / "index.md").exists()
-    assert (tmp_path / "okf-export" / "wiki" / "perceptron.md").exists()
+    written = mock_orch._root / "exports" / "okf-export"
+    assert (written / "index.md").exists()
+    assert (written / "wiki" / "perceptron.md").exists()
 
 
 @pytest.mark.asyncio

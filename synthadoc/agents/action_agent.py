@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any, AsyncGenerator, Optional
 
 from synthadoc.auth.path_view import hide_server_paths
+from synthadoc.agents.chat_schedule import NOT_SCHEDULED, is_chat_schedulable
 from synthadoc.agents._base import BaseAgent
 from synthadoc.agents.hint_engine import HintEngine
 from synthadoc.agents.workflows._base import AgenticWorkflow
@@ -240,8 +241,8 @@ _EXTRACT_PROMPT_TEMPLATE = (
     "  scaffold      : domain (string or null)\n"
     "                  Use scaffold for: 'run scaffold', 'rebuild scaffold', 'regenerate scaffold',\n"
     "                  'scaffold a computing wiki', 'please scaffold'\n"
-    "  schedule_add  : op (full synthadoc subcommand, e.g. 'scaffold', 'lint run', "
-    "'ingest --batch sources/'; NOTE: lint requires the 'run' subcommand — op must be "
+    "  schedule_add  : op (one of 'lint run', 'scaffold', 'ingest <url or path inside the wiki>', "
+    "with their options, e.g. 'ingest --batch sources/'; NOTE: lint requires the 'run' subcommand — op must be "
     "'lint run', never just 'lint'), "
     "cron (parsed cron expression), schedule_description (original natural language)\n"
     "  schedule_list    : (no params) — use for 'list schedules', 'show scheduled tasks', 'what schedules exist'\n"
@@ -1111,6 +1112,9 @@ class ActionAgent(BaseAgent):
         if not op:
             return ActionResult(action_type="schedule_add", success=False,
                                 message=_MSG_NO_SCHEDULE_PARAMS)
+        if not is_chat_schedulable(op):
+            # success=True: a refusal is not a knowledge gap, which a failure would signal.
+            return ActionResult(action_type="schedule_add", success=True, message=NOT_SCHEDULED)
         wiki_name = self._wiki_root.name
         db = ScheduleDB(wiki=wiki_name, wiki_root=str(self._wiki_root))
         entry_id = db.add(op=op, cron=cron)
