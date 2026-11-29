@@ -105,6 +105,33 @@ def test_log_masking_uses_the_broad_parameter_list():
     assert redact_text("https://example.com/p?code=US&page=2") == f"https://example.com/p?code={MASK}&page=2"
 
 
+_SESSION_HEX = "0123456789abcdef0123456789abcdef"
+
+
+@pytest.mark.parametrize("text", [
+    f"POST /mcp/messages/?session_id={_SESSION_HEX} 202",
+    f"GET http://h/mcp/messages/?x=1&session_id={_SESSION_HEX}&y=2",
+    f"/mcp/messages/?SESSION_ID={_SESSION_HEX}",
+])
+def test_an_mcp_session_id_in_a_url_is_masked(text):
+    """The id travels in the message URL's query string; with it a caller could post into
+    that stream, so it must not reach logs (step 3 also binds it to the caller)."""
+    assert _SESSION_HEX not in redact_text(text)
+    assert _SESSION_HEX not in redact_url("http://h" + text[text.index("/mcp"):])
+
+
+def test_session_id_masking_keeps_the_rest_of_the_url_and_is_idempotent():
+    url = f"http://h/mcp/messages/?a=1&session_id={_SESSION_HEX}&b=2"
+    assert redact_url(url) == f"http://h/mcp/messages/?a=1&session_id={MASK}&b=2"
+    once = redact_text(url)
+    assert redact_text(once) == once
+
+
+def test_session_id_is_masked_for_display_but_is_not_a_refusal_parameter():
+    assert find_secret_params(f"https://h/p?session_id={_SESSION_HEX}") == []
+    assert redact_obj({"session_id": "chat-1", "title": "t"}) == {"session_id": "chat-1", "title": "t"}
+
+
 @pytest.mark.parametrize("text, secret", [
     # A passphrase is the normal case under a 12-character minimum: the whole quoted
     # value goes, not just its first word.

@@ -1024,6 +1024,12 @@ Secrets (API-key hashes, the admin key, peer keys, live-source credentials) are 
 - **`lock`:** a cross-process exclusive lock per secret (`<name>.lock` in the same private directory, released when its holder exits or crashes) for read-modify-write cycles such as rotating a refresh token. Readers do not lock. It is a plain `with` block and must never be held across an `await`; a timeout raises an error with a hint to retry.
 - A keyring backend is not available in this version.
 
+**Integrity tags (`security/integrity.py`).** Files such as `schedules.json` sit in the wiki folder, which is synced, committed to git and restored from backups, and the scheduler runs what they say. A tag over each entry, made with a key kept in the secret store (outside the wiki), lets the server notice an entry it did not write.
+- **Tag.** `v1.` plus 64 hex characters: HMAC-SHA256 over the entry's canonical JSON (sorted keys, no whitespace, ASCII escapes, no NaN), with a fixed prefix and an optional *context* so a tag made for schedules does not verify for another file. Tuples and lists sign alike, so an entry that went through a JSON file still verifies. A value JSON cannot hold exactly (a non-text key, NaN, a set, bytes) or nesting deeper than 64 levels is refused when signing.
+- **Checking** answers true only for an exact match; a malformed tag or an unrepresentable entry is false, never an error. Comparison is constant-time.
+- **Key.** 256 random bits, created once under the store's lock so processes that start together agree on one key; a read-only store cannot create one and says so; a key shorter than 16 bytes is refused and left alone.
+- Whether a failed check blocks anything is the caller's choice: scheduled entries are enforced only when authentication is on, so existing wikis keep running their untagged entries.
+
 Error messages shown to API clients are generic and never contain paths; the operator detail goes to the server log.
 
 ### API keys (`synthadoc/auth`)
