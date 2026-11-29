@@ -268,3 +268,68 @@ def restore_wiki(snap: Path, wiki_root: Path, wiki_name: str, port: int = 0) -> 
         print(f"  Snapshot preserved at: {snap}")
         print(f"  Restore manually, then: synthadoc serve -w {wiki_name}")
         print("=" * 64)
+
+
+# ---------------------------------------------------------------------------
+# Starting servers for a live suite
+# ---------------------------------------------------------------------------
+# A Windows machine can reserve a block of TCP ports (Hyper-V, WSL, Docker). A server asked
+# to use one cannot bind it, and a fixture that discards the server's output then waits a
+# full minute and reports a timeout that names no cause. These helpers check the port first,
+# keep the server's output in a log, and fail as soon as the server exits.
+
+def require_bindable(port: int, *, env_var: str) -> None:
+    """Raise RuntimeError, naming the way out, unless 127.0.0.1:*port* can be bound."""
+    import socket
+
+    with socket.socket() as probe:
+        if os.name != "nt":                    # on Windows SO_REUSEADDR would allow a hijack
+            probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            probe.bind(("127.0.0.1", port))
+        except OSError as exc:
+            raise RuntimeError(
+                f"Port {port} cannot be used for this live test ({exc}). Set {env_var} to a "
+                f"free port. On Windows, error 10013 means the port is inside a range Windows "
+                f"reserved; list the ranges with: "
+                f"netsh int ipv4 show excludedportrange protocol=tcp"
+            ) from exc
+
+
+def log_tail(path: Path, lines: int = 15) -> str:
+    """The last *lines* lines of a log file, or "" if it cannot be read."""
+    try:
+        text = Path(path).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+    return "\n".join(text.splitlines()[-lines:])
+
+
+def start_server(wiki: str, log_path: Path) -> "subprocess.Popen":
+    """``synthadoc serve -w <wiki>``, output going to *log_path* (no console window)."""
+    flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
+    with open(log_path, "ab") as log:
+        return subprocess.Popen(
+            [sys.executable, "-m", "synthadoc", "serve", "-w", wiki],
+            stdout=log, stderr=subprocess.STDOUT, creationflags=flags)
+
+
+def wait_for_server(port: int, proc: "subprocess.Popen", log_path: Path,
+                    timeout: int = 60) -> None:
+    """Wait for ``/health``. Raises RuntimeError at once if the server exits, and
+    TimeoutError after *timeout* seconds; both carry the end of the server's log."""
+    import httpx
+
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        code = proc.poll()
+        if code is not None:
+            raise RuntimeError(f"The server for port {port} exited with code {code} before it "
+                               f"answered. Its output:\n{log_tail(log_path)}")
+        try:
+            httpx.get(f"http://127.0.0.1:{port}/health", timeout=1.0)
+            return
+        except Exception:
+            time.sleep(0.5)
+    raise TimeoutError(f"Server on port {port} did not start within {timeout}s. "
+                       f"Its output:\n{log_tail(log_path)}")

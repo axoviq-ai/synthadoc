@@ -77,7 +77,7 @@ def synthadoc_home() -> Path:
 # --------------------------------------------------------------------- wiki id
 
 def _valid_id(value: object) -> bool:
-    return isinstance(value, str) and bool(_WIKI_ID_RE.match(value))
+    return isinstance(value, str) and bool(_WIKI_ID_RE.fullmatch(value))
 
 
 def _create_exclusive(path: Path, text: str) -> None:
@@ -385,8 +385,26 @@ def _check_binding(directory: Path, wiki_id: str, wiki_root: Path) -> None:
 
 # ------------------------------------------------------------------- public API
 
-def secret_dir(area: str, wiki_id: str, *, wiki_root: Path) -> Path:
+def check_home(wiki_root: Path, home: Optional[Path] = None) -> Path:
+    """The secret home to use (*home*, else :func:`synthadoc_home`), refused unless it is
+    absolute and outside the wiki folder and any git work tree. Creates nothing."""
+    if home is None:
+        home = synthadoc_home()
+    else:
+        home = Path(home)
+        if not home.is_absolute():
+            raise SecretPathError(f"the secret home must be an absolute path, got {str(home)!r}",
+                                  f"Use an absolute path for {HOME_ENV}.")
+    _check_home_location(home, Path(wiki_root))
+    return home
+
+
+def secret_dir(area: str, wiki_id: str, *, wiki_root: Path,
+               home: Optional[Path] = None) -> Path:
     """The private directory for ``(area, wiki_id)``, created and verified on every call.
+
+    *home* overrides :func:`synthadoc_home` (it must be absolute); every check below
+    applies to it exactly as to the default.
 
     Refuses: an unknown area or malformed id; a home inside the wiki folder or a git work
     tree; a symlink; a directory another user owns; and a directory bound to a different
@@ -396,8 +414,7 @@ def secret_dir(area: str, wiki_id: str, *, wiki_root: Path) -> Path:
     _check_area(area)
     _check_id(wiki_id)
     root = Path(wiki_root)
-    home = synthadoc_home()
-    _check_home_location(home, root)
+    home = check_home(root, home)
     _ensure_home(home)
     directory = _ensure_private_dir(_ensure_private_dir(home / area) / wiki_id)
     _check_binding(directory, wiki_id, root)

@@ -71,7 +71,7 @@ Examples:
     python -X utf8 tests/live/run_all.py --suite template_install
 
     # Run cross-wiki live tests (spins up two wikis, queries across them, tears down)
-    # No running server required — the suite manages its own servers on ports 17070/17071.
+    # No running server required — the suite manages its own servers on ports 17070/17071 (override: SYNTHADOC_LIVE_COORD_PORT / SYNTHADOC_LIVE_TARGET_PORT).
     python -X utf8 tests/live/run_all.py --suite cross_wiki
 
     # Same, but against the opencode provider instead of the claude-code default
