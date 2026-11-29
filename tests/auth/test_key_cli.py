@@ -183,3 +183,11 @@ def test_the_real_cli_shows_no_internal_path_detail_for_a_refused_folder(env, tm
     assert paths.SecretPathError.public_message in terminal and "synthadoc wiki rebind" in terminal
     assert "binding.json" not in terminal and "bound to a different" not in terminal
     assert str(home) not in terminal
+
+
+def test_key_and_wiki_groups_are_hidden_until_release_but_still_run():
+    listing = runner.invoke(app, ["--help"]).output
+    assert "cross-wiki" in listing
+    assert "Manage API keys" not in listing and "secret-storage" not in listing
+    assert "create" in runner.invoke(app, ["key", "--help"]).output
+    assert "rebind" in runner.invoke(app, ["wiki", "--help"]).output

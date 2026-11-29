@@ -1,0 +1,76 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 Peter White / axoviq.com
+"""What ``serve`` says about authentication at startup."""
+from __future__ import annotations
+
+import pytest
+import typer
+
+from synthadoc.auth.store import AuthStore
+from synthadoc.cli.serve import _auth_startup_notice
+from synthadoc.config import AgentConfig, AgentsConfig, AuthConfig, Config, ServerConfig
+
+
+@pytest.fixture
+def wiki(tmp_path, monkeypatch):
+    monkeypatch.setenv("SYNTHADOC_HOME", str(tmp_path / "home"))
+    root = tmp_path / "wiki"
+    root.mkdir()
+    return root
+
+
+def _cfg(enforce, host="127.0.0.1"):
+    agents = AgentsConfig(default=AgentConfig(provider="gemini", model="m"))
+    return Config(agents=agents, server=ServerConfig(host=host), auth=AuthConfig(enforce=enforce))
+
+
+def _say(capsys, wiki, enforce, host="127.0.0.1", mcp_only=False):
+    _auth_startup_notice(_cfg(enforce, host), wiki, "my-wiki", mcp_only)
+    out = capsys.readouterr()
+    assert out.out == ""                       # stdout belongs to MCP in stdio mode
+    return out.err
+
+
+def test_off_on_loopback_says_nothing(capsys, wiki, tmp_path):
+    assert _say(capsys, wiki, False) == ""
+    assert not (tmp_path / "home").exists()
+
+
+def test_off_on_an_external_address_keeps_the_warning(capsys, wiki):
+    err = _say(capsys, wiki, False, "0.0.0.0")
+    assert "reachable from the network" in err and "no built-in authentication" in err
+
+
+def test_on_lists_the_limits(capsys, wiki):
+    AuthStore.open(wiki).create_key("ci", ("read",))
+    err = _say(capsys, wiki, True)
+    assert "full access" in err and "401" in err
+    assert "no active API key" not in err and "reachable from the network" not in err
+
+
+def test_on_without_a_key_says_how_to_make_one(capsys, wiki, tmp_path):
+    err = _say(capsys, wiki, True)
+    assert "no active API key" in err
+    assert "synthadoc key create --name <name> --role admin -w my-wiki" in err
+    assert not (tmp_path / "home").exists()
+
+
+def test_on_external_warns_of_plain_http(capsys, wiki):
+    err = _say(capsys, wiki, True, "0.0.0.0")
+    assert "plain HTTP" in err and "TLS" in err
+    assert "no built-in authentication" not in err
+
+
+def test_mcp_stdio_has_nothing_to_report_when_on(capsys, wiki):
+    assert _say(capsys, wiki, True, mcp_only=True) == ""
+
+
+def test_unusable_secret_storage_stops_without_naming_paths(capsys, wiki, tmp_path):
+    AuthStore.open(wiki).create_key("ci", ("read",))
+    moved = tmp_path / "moved-wiki"
+    wiki.rename(moved)                          # secrets are still bound to the old folder
+    with pytest.raises(typer.Exit) as exit_info:
+        _auth_startup_notice(_cfg(True), moved, "my-wiki", False)
+    assert exit_info.value.exit_code == 1
+    err = capsys.readouterr().err
+    assert "rebind" in err and str(tmp_path) not in err

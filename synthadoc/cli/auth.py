@@ -22,8 +22,10 @@ from synthadoc.security import paths
 
 logger = logging.getLogger(__name__)
 
-key_app = typer.Typer(name="key", help="Manage API keys for this wiki.")
-wiki_app = typer.Typer(name="wiki", help="Wiki identity and secret-storage maintenance.")
+# Hidden from --help until authentication ships (v1.6.0). The commands still work.
+key_app = typer.Typer(name="key", help="Manage API keys for this wiki.", hidden=True)
+wiki_app = typer.Typer(name="wiki", help="Wiki identity and secret-storage maintenance.",
+                       hidden=True)
 
 
 def _when(moment: Optional[datetime], tz: Optional[tzinfo] = None) -> str:

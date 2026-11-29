@@ -160,6 +160,56 @@ def _check_network(provider: str) -> None:
         )
 
 
+def _auth_startup_notice(cfg, root: Path, wiki: str, mcp_only: bool) -> None:
+    """What the operator should know about who can reach this server. Writes to stderr only:
+    in MCP stdio mode stdout carries the protocol."""
+    enforce = cfg.auth.enforce and not mcp_only       # stdio has no HTTP surface to protect
+    if cfg.server.host not in _LOOPBACK_ADDRS:
+        advice = (
+            "The connection is plain HTTP, so API keys cross the network readable. Put a TLS\n"
+            "proxy in front before exposing it."
+            if enforce else
+            "synthadoc has no built-in authentication. Restrict access via firewall\n"
+            "or network controls before exposing to untrusted networks."
+        )
+        typer.echo(
+            f"Warning: binding to {cfg.server.host!r} — server reachable from the network.\n"
+            f"{advice}",
+            err=True,
+        )
+    if not enforce:
+        return
+
+    from synthadoc.auth.authenticator import ApiKeyAuthenticator
+    from synthadoc.auth.store import AuthStoreError
+    from synthadoc.security.paths import SecretPathError
+
+    try:
+        active = ApiKeyAuthenticator(root).active_key_count()
+    except SecretPathError as exc:
+        typer.echo(f"Error: {exc.public_message} {exc.hint}".rstrip(), err=True)
+        raise typer.Exit(1) from None
+    except AuthStoreError as exc:
+        typer.echo(f"Error: {exc}", err=True)
+        raise typer.Exit(1) from None
+
+    typer.echo(
+        "Authentication is ON for this wiki (in progress, v1.6.0):\n"
+        "  - every valid key has full access;\n"
+        "  - CLI commands, the web UI, the Obsidian plugin, scheduled jobs and cross-wiki\n"
+        "    queries send no key yet, so they get 401.",
+        err=True,
+    )
+    if not active:
+        # Names a command hidden from --help on purpose: only someone who turned
+        # enforcement on sees this, and they need it.
+        typer.echo(
+            "Warning: no active API key, so every request will be refused. Create one:\n"
+            f"  synthadoc key create --name <name> --role admin -w {wiki}",
+            err=True,
+        )
+
+
 def _check_api_key(cfg, agent_name: str = "ingest") -> None:
     """Fail early with a clean message if the configured provider is unusable.
 
@@ -559,14 +609,7 @@ def serve_cmd(
 
     provider = cfg.agents.resolve("ingest").provider
 
-    # Warn when binding to an external interface — synthadoc has no built-in auth.
-    if cfg.server.host not in _LOOPBACK_ADDRS:
-        typer.echo(
-            f"Warning: binding to {cfg.server.host!r} — server reachable from the network.\n"
-            "synthadoc has no built-in authentication. Restrict access via firewall\n"
-            "or network controls before exposing to untrusted networks.",
-            err=True,
-        )
+    _auth_startup_notice(cfg, abs_root, wiki, mcp_only)
 
     # Keep registry and plugin in sync if config.toml port was manually changed
     _sync_registry_port(wiki or "", effective_port)

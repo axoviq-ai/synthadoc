@@ -3,6 +3,7 @@
 import pytest
 
 from synthadoc.config import AuthConfig, load_config
+from synthadoc.errors import CFG_INVALID_AUTH, ConfigError
 
 _BASE = '[agents]\ndefault = { provider = "anthropic", model = "claude-opus-4-6" }\n'
 
@@ -24,5 +25,21 @@ def test_enforce_can_be_turned_on(tmp_path):
 @pytest.mark.parametrize("value", ['"false"', '"true"', "1", "0"])
 def test_enforce_must_be_a_toml_boolean(tmp_path, value):
     """A string "false" is truthy in Python, which would silently turn enforcement on."""
-    with pytest.raises(ValueError, match="enforce"):
+    with pytest.raises(ConfigError, match="enforce"):
         _load(tmp_path, f"[auth]\nenforce = {value}\n")
+
+
+def test_a_misspelt_setting_stops_startup_and_names_only_that_key(tmp_path):
+    """``enfroce = true`` would otherwise leave the server open without a word."""
+    with pytest.raises(ConfigError) as err:
+        _load(tmp_path, '[auth]\nenfroce = true\n\n[web_search]\nprovider = "tavily"\n')
+    text = f"{err.value} {err.value.hint}"
+    assert "enfroce" in text and err.value.code == CFG_INVALID_AUTH
+    assert "tavily" not in text and "claude-opus" not in text
+
+
+def test_auth_must_be_a_table(tmp_path):
+    f = tmp_path / "config.toml"
+    f.write_text("auth = true\n" + _BASE)
+    with pytest.raises(ConfigError, match=r"\[auth\]"):
+        load_config(project_config=f)
