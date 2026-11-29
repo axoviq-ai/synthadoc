@@ -1,7 +1,17 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Paul Chen / axoviq.com
 from __future__ import annotations
+
+from contextvars import ContextVar
 from pathlib import Path
+
+from synthadoc.auth.path_view import hide_server_paths
+from synthadoc.auth.principal import principal_of
+from synthadoc.auth.scope_map import TOOL_SCOPES
+
+# Whether the tool call now running may be told server paths. Set around each call, in the
+# call's own task, from the message's own request.
+_SHOW_PATHS: ContextVar[bool] = ContextVar("synthadoc_mcp_show_paths", default=True)
 
 
 def create_mcp_server(orchestrator):
@@ -11,6 +21,7 @@ def create_mcp_server(orchestrator):
     first tool invocation arrives.
     """
     from mcp.server.fastmcp import FastMCP
+    from mcp.server.fastmcp.exceptions import ToolError
     from synthadoc.core.queue import JobStatus
     from synthadoc.storage.wiki import LifecycleState, TriggerSource
 
@@ -27,7 +38,31 @@ def create_mcp_server(orchestrator):
     _root = getattr(orchestrator, "_root", None)
     _wiki_name = _root.name if isinstance(_root, Path) and _root.name else ""
     _server_name = f"synthadoc-{_wiki_name}" if _wiki_name else "synthadoc"
-    mcp = FastMCP(_server_name)
+
+    class _ScopedFastMCP(FastMCP):
+        """Every tool call passes through ``call_tool``, so the scope check lives there."""
+
+        async def call_tool(self, name, arguments):
+            try:
+                request = self._mcp_server.request_context.request
+            except LookupError:
+                request = None
+            show_paths = True
+            # No HTTP request means stdio: the local process, trusted like the CLI. Over
+            # HTTP the identity is the **sender's**, read from the message's own request.
+            if request is not None:
+                principal = principal_of(request.scope)
+                needed = TOOL_SCOPES.get(name)
+                if principal is None or needed is None or not principal.has_scope(needed):
+                    raise ToolError("Not permitted")
+                show_paths = principal.has_scope("admin")
+            token = _SHOW_PATHS.set(show_paths)
+            try:
+                return await super().call_tool(name, arguments)
+            finally:
+                _SHOW_PATHS.reset(token)
+
+    mcp = _ScopedFastMCP(_server_name)
 
     @mcp.tool()
     async def synthadoc_ingest(
@@ -419,7 +454,10 @@ def create_mcp_server(orchestrator):
             if j.error:
                 entry["error"] = j.error
             result.append(entry)
-        return {"jobs": result}
+        listing = {"jobs": result}
+        if not _SHOW_PATHS.get():
+            listing = hide_server_paths(listing, orchestrator._root)
+        return listing
 
     # Prepend "Wiki: <name>." to every tool description so Claude can route
     # correctly when multiple Synthadoc servers are connected simultaneously.

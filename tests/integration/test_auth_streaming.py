@@ -40,8 +40,17 @@ def keys_(tmp_path, monkeypatch):
     return wiki, store.create_key("alice", ("read",)).key, store.create_key("bob", ("read",)).key
 
 
+def _reset_sse_exit_flag():
+    """``sse-starlette`` keeps a process-wide "exiting" flag that a stopping server can set,
+    which would cut off every later SSE stream in this test process."""
+    with contextlib.suppress(ImportError):
+        from sse_starlette.sse import AppStatus
+        AppStatus.should_exit = False
+
+
 @asynccontextmanager
 async def serving(app):
+    _reset_sse_exit_flag()
     server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=0, log_level="warning",
                                            timeout_graceful_shutdown=1))
     task = asyncio.create_task(server.serve())
@@ -54,6 +63,7 @@ async def serving(app):
         server.should_exit = True
         with contextlib.suppress(asyncio.TimeoutError):
             await asyncio.wait_for(task, 10)
+        _reset_sse_exit_flag()
 
 
 def guarded(app, wiki):
@@ -67,7 +77,8 @@ def probe_app(wiki):
 
     @mcp.tool()
     def whoami(ctx: Context) -> str:
-        return principal_of(ctx.request_context.request.scope).name
+        request = ctx.request_context.request
+        return f"{request.method} {principal_of(request.scope).name}"
 
     return guarded(Starlette(routes=[Mount("/mcp", app=mcp.sse_app())]), wiki)
 
@@ -83,14 +94,27 @@ class KeyByMethod(httpx.Auth):
         yield request
 
 
-async def test_tool_sees_the_senders_key(keys_):
-    wiki, alice, bob = keys_
+async def test_a_tool_reads_the_messages_own_request(keys_):
+    """Not the GET that opened the stream: that is whose rights a tool check must use."""
+    wiki, alice, _ = keys_
     async with serving(probe_app(wiki)) as base:
-        async with sse_client(f"{base}/mcp/sse", auth=KeyByMethod(alice, bob)) as (read, write):
+        async with sse_client(f"{base}/mcp/sse",
+                              headers={"Authorization": f"Bearer {alice}"}) as (read, write):
             async with ClientSession(read, write) as session:
                 await session.initialize()
                 result = await session.call_tool("whoami", {})
-    assert [c.text for c in result.content] == ["bob"]
+    assert [c.text for c in result.content] == ["POST alice"]
+
+
+async def test_another_key_cannot_send_into_a_session(keys_):
+    wiki, alice, bob = keys_
+    async with serving(probe_app(wiki)) as base:
+        with pytest.raises(BaseException):
+            async with asyncio.timeout(10):
+                async with sse_client(f"{base}/mcp/sse",
+                                      auth=KeyByMethod(alice, bob)) as (read, write):
+                    async with ClientSession(read, write) as session:
+                        await asyncio.wait_for(session.initialize(), 3)
 
 
 async def test_mcp_refuses_both_halves_without_a_key(keys_):
