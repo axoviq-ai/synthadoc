@@ -29,12 +29,8 @@ import pytest
 sys.path.insert(0, str(__import__("pathlib").Path(__file__).parent))
 from live_helpers import (  # noqa: E402
     patch_provider, patch_slow_provider_timeouts, get_live_provider,
+    require_bindable, start_server, wait_for_server,
 )
-
-# Suppress console popup windows on Windows when spawning background processes.
-_POPEN_HIDDEN: dict = {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
-if sys.platform == "win32":
-    _POPEN_HIDDEN["creationflags"] = subprocess.CREATE_NO_WINDOW
 
 pytestmark = [
     pytest.mark.skipif(
@@ -46,9 +42,9 @@ pytestmark = [
     pytest.mark.timeout(600),
 ]
 
-_COORDINATOR_PORT = 17070
-_TARGET_PORT = 17071
-_WAIT_SECS = 60  # max seconds to wait for server ready
+# Override when the defaults fall in a port range Windows has reserved (Hyper-V, WSL, Docker).
+_COORDINATOR_PORT = int(os.environ.get("SYNTHADOC_LIVE_COORD_PORT", "17070"))
+_TARGET_PORT = int(os.environ.get("SYNTHADOC_LIVE_TARGET_PORT", "17071"))
 
 # _query_cross_wiki's own HTTP client timeout. A cross-wiki query chains
 # several sequential LLM calls (decompose, wiki_pick, per-wiki synthesis);
@@ -204,21 +200,19 @@ def live_wikis(tmp_path_factory, request):
     # never executed and those processes kept their port bindings).
     _free_port(_COORDINATOR_PORT)
     _free_port(_TARGET_PORT)
+    require_bindable(_COORDINATOR_PORT, env_var="SYNTHADOC_LIVE_COORD_PORT")
+    require_bindable(_TARGET_PORT, env_var="SYNTHADOC_LIVE_TARGET_PORT")
 
-    # Start servers in foreground so we own the processes directly.
-    coord_proc = subprocess.Popen(
-        [sys.executable, "-m", "synthadoc", "serve", "-w", "live-coord"],
-        **_POPEN_HIDDEN,
-    )
+    # Start servers in foreground so we own the processes directly. Their output goes to
+    # logs under `base`, which a failed start reports.
+    coord_log, target_log = base / "live-coord-serve.log", base / "live-target-serve.log"
+    coord_proc = start_server("live-coord", coord_log)
     # Use a mutable list so test_cross_wiki_offline_degradation can swap the
     # reference when it terminates and restarts the target server.
-    target_proc_holder = [subprocess.Popen(
-        [sys.executable, "-m", "synthadoc", "serve", "-w", "live-target"],
-        **_POPEN_HIDDEN,
-    )]
+    target_proc_holder = [start_server("live-target", target_log)]
 
-    _wait_for_server(_COORDINATOR_PORT)
-    _wait_for_server(_TARGET_PORT)
+    wait_for_server(_COORDINATOR_PORT, coord_proc, coord_log)
+    wait_for_server(_TARGET_PORT, target_proc_holder[0], target_log)
 
     # Guard: pages written with status:active frontmatter before server start
     # are indexed from disk on the first BM25 query (cold cache).  Verify here.
@@ -235,6 +229,7 @@ def live_wikis(tmp_path_factory, request):
         "coord_dir": coord_dir,
         "target_dir": target_dir,
         "_target_proc": target_proc_holder,
+        "_target_log": target_log,
     }
 
     # Teardown — terminate server processes, clean registry, remove wiki dirs.
@@ -294,12 +289,9 @@ def test_cross_wiki_offline_degradation(live_wikis):
     finally:
         # Restart target for subsequent tests; update holder so teardown
         # terminates the new process.
-        new_proc = subprocess.Popen(
-            [sys.executable, "-m", "synthadoc", "serve", "-w", "live-target"],
-            **_POPEN_HIDDEN,
-        )
+        new_proc = start_server("live-target", live_wikis["_target_log"])
         target_proc_holder[0] = new_proc
-        _wait_for_server(_TARGET_PORT)
+        wait_for_server(_TARGET_PORT, new_proc, live_wikis["_target_log"])
 
 def test_serve_all_and_status_all(live_wikis, tmp_path_factory):
     """synthadoc status --all shows both wikis running."""
@@ -423,17 +415,6 @@ def _free_port(port: int) -> None:
             if not check.stdout.strip():
                 break
             time.sleep(0.2)
-
-
-def _wait_for_server(port: int, timeout: int = _WAIT_SECS) -> None:
-    deadline = time.time() + timeout
-    while time.time() < deadline:
-        try:
-            httpx.get(f"http://127.0.0.1:{port}/health", timeout=1.0)
-            return
-        except Exception:
-            time.sleep(1)
-    raise TimeoutError(f"Server on port {port} did not start within {timeout}s")
 
 
 def _query_cross_wiki(question: str) -> dict:
