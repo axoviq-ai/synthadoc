@@ -190,10 +190,11 @@ def _public(exc: "paths.SecretPathError") -> SecretStoreError:
     return SecretStoreError(exc.detail, exc.hint)
 
 
-def _own_private_file(path: Path) -> None:
+def _own_private_file(path: Path, *, quiet: bool = False) -> None:
     """Make sure *path* is a regular file only the current user can reach; widened
     permissions on a file the user owns are repaired with a warning, anything else is
-    refused."""
+    refused. *quiet* skips the warning, for a file the store itself has just created (a
+    fresh lock file inherits its permissions, so fixing them is routine)."""
     try:
         st = path.lstat()
     except OSError as exc:
@@ -212,7 +213,8 @@ def _own_private_file(path: Path) -> None:
             _winacl.verify_current_user_only(str(path))
         except _winacl.AclError as exc:
             raise SecretStoreError(f"cannot make {path} private: {exc}") from exc
-        logger.warning("repaired the permissions of a secret file (it was readable by others)")
+        if not quiet:
+            logger.warning("repaired the permissions of a secret file (it was readable by others)")
         return
     if st.st_uid != os.getuid():
         raise SecretStoreError(f"{path} is owned by another user")
@@ -221,7 +223,8 @@ def _own_private_file(path: Path) -> None:
             os.chmod(path, 0o600)
         except OSError as exc:
             raise SecretStoreError(f"cannot make {path} private: {exc}") from exc
-        logger.warning("repaired the permissions of a secret file (it was readable by others)")
+        if not quiet:
+            logger.warning("repaired the permissions of a secret file (it was readable by others)")
 
 
 class _FileStore:
@@ -363,7 +366,7 @@ class _FileStore:
             raise SecretStoreError(f"cannot take the lock {path}: {exc}") from exc
         try:
             if os.path.lexists(path):
-                _own_private_file(path)
+                _own_private_file(path, quiet=True)
             yield
         finally:
             flock.release()
@@ -371,8 +374,15 @@ class _FileStore:
 
 # ----------------------------------------------------------------------- env backend
 
+def normalize_name(name: str) -> str:
+    """The form of a secret name the environment backend can tell apart: lower case, with
+    ``.`` and ``-`` as ``_``. A variable name cannot distinguish ``a-b``, ``a.b`` and
+    ``a_b``, so ``EnvStore.list`` returns this form; compare names through it."""
+    return re.sub(r"[.\-]", "_", name).lower()
+
+
 def _env_var(area: str, name: str) -> str:
-    return _ENV_PREFIX + area.upper() + "_" + re.sub(r"[.\-]", "_", name).upper()
+    return _ENV_PREFIX + area.upper() + "_" + normalize_name(name).upper()
 
 
 class _EnvStore:

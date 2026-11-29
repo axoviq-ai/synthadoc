@@ -416,6 +416,26 @@ def test_a_lock_file_is_private_too(store, home, wiki_id):
         assert _is_private_file(home / "peers" / wiki_id / "token.lock")
 
 
+def test_taking_a_lock_logs_no_repair_warning(store, wiki_id, caplog):
+    """A fresh lock file inherits its permissions from the private folder; fixing that is
+    routine, not a sign that something widened it, so it must not warn on every acquire."""
+    with caplog.at_level("DEBUG", logger="synthadoc.security.secret_store"):
+        for _ in range(3):
+            with store.lock(ref(wiki_id)):
+                pass
+    assert [r.getMessage() for r in caplog.records if r.levelname == "WARNING"] == []
+
+
+def test_a_lock_file_owned_by_someone_else_or_a_link_is_still_refused(store, home, wiki_id, tmp_path):
+    store.put(ref(wiki_id, "other"), b"x")                         # creates the directory
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    _link_to_directory(home / "peers" / wiki_id / "token.lock", elsewhere)
+    with pytest.raises(SecretStoreError):
+        with store.lock(ref(wiki_id), timeout=1):
+            pass
+
+
 def _link_to_directory(link: Path, target: Path) -> None:
     """A symlink on POSIX, a junction on Windows (needs no privilege)."""
     if WINDOWS:
@@ -647,6 +667,17 @@ def test_the_env_backend_reads_a_file_variable_first(env_store, wiki_id, monkeyp
 def test_the_env_backend_serves_providers_without_a_wiki_id(env_store, monkeypatch):
     monkeypatch.setenv("SYNTHADOC_SECRET_PROVIDERS_GROQ_KEY", "gsk")
     assert env_store.get(SecretRef("providers", None, "groq-key")).reveal() == b"gsk"
+
+
+def test_listed_env_names_are_the_normalised_form_that_get_accepts(env_store, wiki_id, monkeypatch):
+    """The variable name cannot tell `a-b`, `a.b` and `a_b` apart, so the list returns one
+    canonical form; callers compare with `normalize_name`, and `get` takes either."""
+    monkeypatch.setenv("SYNTHADOC_SECRET_PEERS_PEER_0123_ABCD", "v")
+    listed = env_store.list("peers", wiki_id)
+    assert [r.name for r in listed] == [S.normalize_name("peer-0123.abcd")] == ["peer_0123_abcd"]
+    assert env_store.get(listed[0]).reveal() == b"v"
+    assert env_store.get(ref(wiki_id, "peer-0123-abcd")).reveal() == b"v"
+    assert S.normalize_name("A-b.C_d") == "a_b_c_d"
 
 
 def test_the_env_backend_lists_what_is_set(env_store, wiki_id, monkeypatch):
