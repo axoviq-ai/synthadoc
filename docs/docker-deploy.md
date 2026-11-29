@@ -31,7 +31,7 @@
 
 | Use case | Why Docker helps |
 |---|---|
-| **Team / shared server** | One wiki instance on a server that teammates reach over the network — no per-user Python environment required |
+| **Team / shared server** | One wiki instance on a shared server, no per-user Python environment required. Teammates reach it through an authenticating proxy, a VPN or an SSH tunnel (see [Network access](#f-security)) |
 | **CI/CD pipelines** | Reproducible runtime for scheduled ingest, lint, and lifecycle jobs in GitHub Actions, GitLab CI, or any OCI-compatible runner |
 | **Windows isolation** | Avoids Python path and encoding edge cases; the container is always Linux regardless of the host OS |
 | **Reproducible deployments** | Pinned image tag guarantees the same runtime version across dev, staging, and production |
@@ -68,7 +68,7 @@ Host machine
 - **One wiki per container** — matches the one-process/one-port model; run multiple containers on different host ports for multiple wikis
 - **Wiki files on the host** — the container mounts the wiki as a volume, so Obsidian and other tools access the files normally without going through the container
 - **No registry inside the container** — the server always starts with an explicit `-w /wiki` path; the synthadoc registry is not used
-- **Port matches the installed wiki** — the container reads the port from the wiki's `config.toml` (set by `synthadoc install`). Map it symmetrically: `-p 7070:7070` for a wiki assigned 7070, `-p 7071:7071` for one assigned 7071. Obsidian and other tools need no reconfiguration when switching between Docker and native `synthadoc serve`.
+- **Port matches the installed wiki** — the container reads the port from the wiki's `config.toml` (set by `synthadoc install`). Map it symmetrically, on this machine only: `-p 127.0.0.1:7070:7070` for a wiki assigned 7070, `-p 127.0.0.1:7071:7071` for one assigned 7071 (see [Network access](#f-security)). Obsidian and other tools need no reconfiguration when switching between Docker and native `synthadoc serve`.
 - **API keys via environment variables only** — never baked into the image
 - **Non-root user** — the container runs as uid 1000 (`synthadoc`) for standard container hardening
 
@@ -253,11 +253,11 @@ Then make sure `~/wikis/.env` contains the API key for the provider you selected
 
 ### Step 4 — Start the container
 
-Use the port that `synthadoc install` assigned (shown in Step 2) for both sides of `-p`. For the demo wiki that is 7070:
+Use the port that `synthadoc install` assigned (shown in Step 2) for both port numbers in `-p`. For the demo wiki that is 7070. The leading `127.0.0.1` keeps the server reachable from this machine only (see [Network access](#f-security)):
 
 **Windows:**
 ```bat
-docker run -d --name history-of-computing -v "%USERPROFILE%\wikis\history-of-computing:/wiki" -p 7070:7070 --env-file "%USERPROFILE%\wikis\.env" chenp/synthadoc:latest
+docker run -d --name history-of-computing -v "%USERPROFILE%\wikis\history-of-computing:/wiki" -p 127.0.0.1:7070:7070 --env-file "%USERPROFILE%\wikis\.env" chenp/synthadoc:latest
 ```
 
 **Linux / macOS:**
@@ -265,7 +265,7 @@ docker run -d --name history-of-computing -v "%USERPROFILE%\wikis\history-of-com
 docker run -d \
   --name history-of-computing \
   -v ~/wikis/history-of-computing:/wiki \
-  -p 7070:7070 \
+  -p 127.0.0.1:7070:7070 \
   --env-file ~/wikis/.env \
   chenp/synthadoc:latest
 ```
@@ -516,7 +516,7 @@ Both interfaces are available automatically the moment the container starts — 
 
 ### Web UI
 
-The HTTP server the container runs also serves the Web UI. Because the port mapping is symmetric (`-p 7070:7070`), the URL is identical to what you would use with a native `synthadoc serve`:
+The HTTP server the container runs also serves the Web UI. Because the port mapping is symmetric (`-p 127.0.0.1:7070:7070`), the URL is identical to what you would use with a native `synthadoc serve`:
 
 | Client | URL |
 |---|---|
@@ -563,7 +563,7 @@ Synthadoc reads its configuration from `.synthadoc/config.toml` inside the wiki 
 # ~/wikis/history-of-computing/.synthadoc/config.toml
 
 [server]
-port = 7070          # set by install; map it 1:1 to the host (-p 7070:7070)
+port = 7070          # set by install; map it 1:1 to the host (-p 127.0.0.1:7070:7070)
 # host = "0.0.0.0"   # leave commented: the container always binds 0.0.0.0 via --host in its start command
 
 [agents]
@@ -581,7 +581,7 @@ To try another provider without editing `config.toml`, re-create the container w
 **Windows:**
 ```bat
 docker rm -f history-of-computing
-docker run -d --name history-of-computing -v "%USERPROFILE%\wikis\history-of-computing:/wiki" -p 7070:7070 --env-file "%USERPROFILE%\wikis\.env" chenp/synthadoc:latest synthadoc serve -w /wiki --host 0.0.0.0 --provider openai
+docker run -d --name history-of-computing -v "%USERPROFILE%\wikis\history-of-computing:/wiki" -p 127.0.0.1:7070:7070 --env-file "%USERPROFILE%\wikis\.env" chenp/synthadoc:latest synthadoc serve -w /wiki --host 0.0.0.0 --provider openai
 ```
 
 **Linux / macOS:**
@@ -590,7 +590,7 @@ docker rm -f history-of-computing
 docker run -d \
   --name history-of-computing \
   -v ~/wikis/history-of-computing:/wiki \
-  -p 7070:7070 \
+  -p 127.0.0.1:7070:7070 \
   --env-file ~/wikis/.env \
   chenp/synthadoc:latest \
   synthadoc serve -w /wiki --host 0.0.0.0 --provider openai
@@ -645,7 +645,7 @@ curl http://localhost:7070/health
 **Windows:**
 ```bat
 docker pull chenp/synthadoc:1.5.4
-docker run -d --name history-of-computing -v "%USERPROFILE%\wikis\history-of-computing:/wiki" -p 7070:7070 --env-file "%USERPROFILE%\wikis\.env" chenp/synthadoc:1.5.4
+docker run -d --name history-of-computing -v "%USERPROFILE%\wikis\history-of-computing:/wiki" -p 127.0.0.1:7070:7070 --env-file "%USERPROFILE%\wikis\.env" chenp/synthadoc:1.5.4
 ```
 
 **Linux / macOS:**
@@ -654,7 +654,7 @@ docker pull chenp/synthadoc:1.5.4
 docker run -d \
   --name history-of-computing \
   -v ~/wikis/history-of-computing:/wiki \
-  -p 7070:7070 \
+  -p 127.0.0.1:7070:7070 \
   --env-file ~/wikis/.env \
   chenp/synthadoc:1.5.4
 ```
@@ -680,7 +680,7 @@ Pull the latest build, then recreate the container. Wiki data is safe — it liv
 docker pull chenp/synthadoc:latest
 docker stop history-of-computing
 docker rm history-of-computing
-docker run -d --name history-of-computing -v "%USERPROFILE%\wikis\history-of-computing:/wiki" -p 7070:7070 --env-file "%USERPROFILE%\wikis\.env" chenp/synthadoc:latest
+docker run -d --name history-of-computing -v "%USERPROFILE%\wikis\history-of-computing:/wiki" -p 127.0.0.1:7070:7070 --env-file "%USERPROFILE%\wikis\.env" chenp/synthadoc:latest
 ```
 
 **Linux / macOS:**
@@ -691,7 +691,7 @@ docker rm history-of-computing
 docker run -d \
   --name history-of-computing \
   -v ~/wikis/history-of-computing:/wiki \
-  -p 7070:7070 \
+  -p 127.0.0.1:7070:7070 \
   --env-file ~/wikis/.env \
   chenp/synthadoc:latest
 ```
@@ -827,7 +827,7 @@ Apple's built-in `container` tool ships with macOS 26 (Tahoe) and runs OCI image
 container run -d \
   --name history-of-computing \
   -v ~/wikis/history-of-computing:/wiki \
-  -p 7070:7070 \
+  -p 127.0.0.1:7070:7070 \
   --env-file ~/wikis/.env \
   chenp/synthadoc:latest
 ```
@@ -842,7 +842,7 @@ WSL Containers (`wslc`) ship with WSL 2.9.3+ on Windows 11. Run these inside a W
 wslc run -d \
   --name history-of-computing \
   -v ~/wikis/history-of-computing:/wiki \
-  -p 7070:7070 \
+  -p 127.0.0.1:7070:7070 \
   --env-file ~/wikis/.env \
   chenp/synthadoc:latest
 ```
@@ -1133,7 +1133,7 @@ docker run -d \
   --name history-of-computing \
   --user $(id -u):$(id -g) \
   -v ~/wikis/history-of-computing:/wiki \
-  -p 7070:7070 \
+  -p 127.0.0.1:7070:7070 \
   --env-file ~/wikis/.env \
   chenp/synthadoc:latest
 ```
@@ -1252,11 +1252,27 @@ docker exec history-of-computing synthadoc export --format okf --output /wiki/ex
 
 ### F. Security
 
-The **Synthadoc Open Source Community Edition** does not yet include built-in authentication. For localhost-only use this is fine. For any deployment reachable beyond localhost:
+The **Synthadoc Open Source Community Edition** does not yet include built-in authentication. For localhost-only use this is fine.
 
-- Put a reverse proxy (nginx, Traefik, Caddy) with TLS and basic auth in front of the container
-- Restrict the mapped port to a specific interface: `-p 127.0.0.1:7070:7070` binds only to localhost even if the container listens on `0.0.0.0`
-- On team servers, use a VPN or SSH tunnel rather than exposing the port directly
+#### Network access
+
+Every command and Compose file here publishes the port as `127.0.0.1:<port>:<port>`, so the server is reachable only from the machine running the container, even though it listens on `0.0.0.0` inside it. Anyone who can reach the port can read and change the wiki, stop the server, and run queries billed to your LLM key.
+
+**Publishing without an address (`<port>:<port>`) exposes it on every interface, IPv4 and IPv6:** to your local network, to everyone on a public Wi-Fi you join, and to the internet if the host has a public address, as a cloud VM does. On Linux, ports Docker publishes also bypass `ufw` rules. Use Docker Engine 28 or later there: earlier versions could let hosts on the same network segment reach a localhost-only port.
+
+**If you created a container from earlier instructions,** it keeps its old mapping until you re-create it. Check it:
+
+```bash
+docker port history-of-computing
+```
+
+If that shows `0.0.0.0` or `[::]`, remove the container (`docker rm -f history-of-computing`) and run it again with the command in this guide. Your wiki folder is not affected. For Compose, change the `ports` lines in your copy of the file to start with `127.0.0.1:`, then run `docker compose up -d`.
+
+**To reach it from another machine,** do not simply drop the address:
+
+- Put a reverse proxy (nginx, Traefik, Caddy) with TLS and authentication in front of it, or
+- Tunnel over SSH: `ssh -L 7070:127.0.0.1:7070 user@server`, then open `http://127.0.0.1:7070/app/`, or
+- Publish on a VPN interface's address only, in place of `127.0.0.1`
 
 **`allow_external_paths` and reverse proxies:** do **not** set `allow_external_paths = true` (or `SYNTHADOC_ALLOW_EXTERNAL_PATHS=1`) on any instance reachable through a reverse proxy. When a proxy forwards requests to the container over loopback, every remote caller appears to come from `127.0.0.1`. That made the old IP-based guard ineffective; the flag is now a server-side config key precisely to prevent that. Leave it `false` (the default) on any proxy-fronted deployment. It is only safe to enable on a purely local `synthadoc serve` instance where no proxy or loopback bridge exists between the network and the server process.
 
@@ -1353,7 +1369,7 @@ Select the matching provider in `history-of-computing\.synthadoc\config.toml` (Q
 #### Step 5 — Run the container
 
 ```bat
-docker run -d --name synthadoc-test -v "%USERPROFILE%\wikis\history-of-computing:/wiki" -p 7070:7070 --env-file "%USERPROFILE%\wikis\.env" synthadoc:local
+docker run -d --name synthadoc-test -v "%USERPROFILE%\wikis\history-of-computing:/wiki" -p 127.0.0.1:7070:7070 --env-file "%USERPROFILE%\wikis\.env" synthadoc:local
 ```
 
 Stop any locally running `synthadoc serve` instance for that wiki before starting the container — they both bind the same port.
@@ -1424,7 +1440,7 @@ layer and your code changes are silently ignored.
 ```bat
 docker stop history-of-computing
 docker rm history-of-computing
-docker run -d --name history-of-computing -v "%USERPROFILE%\wikis\history-of-computing:/wiki" -p 7070:7070 --env-file "%USERPROFILE%\wikis\.env" chenp/synthadoc:latest
+docker run -d --name history-of-computing -v "%USERPROFILE%\wikis\history-of-computing:/wiki" -p 127.0.0.1:7070:7070 --env-file "%USERPROFILE%\wikis\.env" chenp/synthadoc:latest
 ```
 
 **Linux / macOS:**
@@ -1434,7 +1450,7 @@ docker rm history-of-computing
 docker run -d \
   --name history-of-computing \
   -v ~/wikis/history-of-computing:/wiki \
-  -p 7070:7070 \
+  -p 127.0.0.1:7070:7070 \
   --env-file ~/wikis/.env \
   chenp/synthadoc:latest
 ```
@@ -1454,7 +1470,7 @@ The container user (uid 1000) cannot write to the mounted directory. See [Append
 
 **Port already in use**
 
-Another process (or a running `synthadoc serve` for this wiki) is already on that port. Stop it first, or install a second wiki on a different port and use `-p 7071:7071` for it.
+Another process (or a running `synthadoc serve` for this wiki) is already on that port. Stop it first, or install a second wiki on a different port and use `-p 127.0.0.1:7071:7071` for it.
 
 **Web UI or Obsidian cannot connect even though the container is `healthy`**
 
@@ -1462,10 +1478,10 @@ The `-p` mapping does not match the port the wiki was installed on. Since v1.5.2
 
 ```bash
 docker logs history-of-computing | head
-# Docker: server will listen on port 7080 — make sure your container was started with -p 7080:7080
+# Docker: server will listen on port 7080 — make sure your container was started with -p 127.0.0.1:7080:7080
 ```
 
-Re-create the container with the printed `-p <port>:<port>` (see *Port already in use* above for the command shape). The same release makes the "wiki not installed" hint shown by `docker exec` CLI calls use the wiki's real path and port from `config.toml` as a valid JSON registry entry.
+Re-create the container with the printed `-p 127.0.0.1:<port>:<port>` (see *Port already in use* above for the command shape). The same release makes the "wiki not installed" hint shown by `docker exec` CLI calls use the wiki's real path and port from `config.toml` as a valid JSON registry entry.
 
 **Cross-wiki chat refuses to run lint, ingest or other actions**
 

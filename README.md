@@ -364,21 +364,23 @@ Then select the **same provider** in `~/wikis/history-of-computing/.synthadoc/co
 default = { provider = "minimax", model = "MiniMax-M3", thinking = "disabled" }
 ```
 
-**3. Run the server in a container**, using the same port on both sides of `-p`:
+**3. Run the server in a container**, using the same port number twice in `-p`:
 
 **Windows:**
 ```bat
-docker run -d --name history-of-computing -v "%USERPROFILE%\wikis\history-of-computing:/wiki" -p 7070:7070 --env-file "%USERPROFILE%\wikis\.env" chenp/synthadoc:latest
+docker run -d --name history-of-computing -v "%USERPROFILE%\wikis\history-of-computing:/wiki" -p 127.0.0.1:7070:7070 --env-file "%USERPROFILE%\wikis\.env" chenp/synthadoc:latest
 ```
 
 **Linux / macOS:**
 ```bash
 docker run -d --name history-of-computing \
   -v ~/wikis/history-of-computing:/wiki \
-  -p 7070:7070 \
+  -p 127.0.0.1:7070:7070 \
   --env-file ~/wikis/.env \
   chenp/synthadoc:latest
 ```
+
+`127.0.0.1` keeps the server reachable from this computer only. Keep it: Synthadoc has no built-in authentication, and publishing the port without an address would expose it to your network. Before sharing it, or if you started a container from earlier instructions, read [Network access](docs/docker-deploy.md#f-security).
 
 **4. Use it.** Open the Web UI at `http://localhost:7070/app`, or run the CLI inside the container (same on every platform):
 

@@ -4880,7 +4880,7 @@ default = { provider = "minimax", model = "MiniMax-M3", thinking = "disabled" }
 ```bash
 docker run -d --name history-of-computing \
   -v ~/wikis/history-of-computing:/wiki \
-  -p 7070:7070 \
+  -p 127.0.0.1:7070:7070 \
   --env-file ~/wikis/.env \
   chenp/synthadoc:latest
 ```
@@ -4889,12 +4889,12 @@ docker run -d --name history-of-computing \
 <summary>Windows (Command Prompt)</summary>
 
 ```bat
-docker run -d --name history-of-computing -v "%USERPROFILE%\wikis\history-of-computing:/wiki" -p 7070:7070 --env-file "%USERPROFILE%\wikis\.env" chenp/synthadoc:latest
+docker run -d --name history-of-computing -v "%USERPROFILE%\wikis\history-of-computing:/wiki" -p 127.0.0.1:7070:7070 --env-file "%USERPROFILE%\wikis\.env" chenp/synthadoc:latest
 ```
 
 </details>
 
-Use the wiki's port on both sides of `-p` (7070 for the demo). The Obsidian plugin, the Web UI, and MCP clients then use `localhost:7070` without any changes.
+Use the wiki's port for both port numbers in `-p` (7070 for the demo). The leading `127.0.0.1` keeps the server reachable from this computer only; read [Network access](docker-deploy.md#f-security) before changing it. The Obsidian plugin, the Web UI, and MCP clients then use `localhost:7070` without any changes.
 
 ### Step 4 — Verify
 
