@@ -1088,6 +1088,14 @@ With enforcement on, every HTTP request needs an API key; with it off, requests 
 
 Chat can schedule routine maintenance of the current wiki only: `lint run`, `scaffold`, and `ingest` of a URL, a search or a path inside the wiki, each with its own options (`agents/chat_schedule.py`). `-w`, `--wiki` and `--file` are not accepted. Any other command is added on the host with `synthadoc schedule add`.
 
+### Which requests the server answers
+
+These apply whether or not authentication is on (`integration/request_guard.py`).
+
+- **Requests for another website are refused.** A browser request whose `Origin` is neither the server's own pages nor in the CORS list (the Obsidian plugin and local development ports), or that carries `Sec-Fetch-Site: cross-site` / `same-site` without an `Origin`, gets `403`. The CLI, MCP clients and other wikis send neither header. Opening `/app` or `/health` from a link still works.
+- **A server bound to this machine answers only to this machine's names:** `127.0.0.1`, `localhost`, `::1`, and any `host` the registry gives for this wiki. A server bound to the network (including inside Docker) accepts any name, so there the browser rule is the only one of the two that applies.
+- **Page names stay inside their folder.** Staged-page and lifecycle routes accept only a name that is a file directly in the wiki's pages folder.
+
 ### Background worker
 
 The HTTP server runs a background task that polls `jobs.db` every 2 seconds and dispatches pending jobs. The worker processes one job at a time (sequential `await`). `queue.max_parallel_ingest` is reserved for a future parallel implementation but has no runtime effect today — see the config reference for details.

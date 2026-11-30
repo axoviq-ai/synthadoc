@@ -15,6 +15,7 @@ from synthadoc.auth.authenticator import ApiKeyAuthenticator
 from synthadoc.auth.middleware import AuthMiddleware
 from synthadoc.auth.path_view import hide_server_paths
 from synthadoc.auth.principal import principal_of
+from synthadoc.integration.request_guard import LOOPBACK_NAMES, RequestGuard
 from synthadoc.core.domain_guard import load_blocked_domains
 from synthadoc.core.source_guard import REFUSAL as PROTECTED_REFUSAL, is_protected_source
 from synthadoc.core.graph_views import cluster_detail, cluster_overview, enrich_graph
@@ -1007,7 +1008,29 @@ def _find_dist_dir() -> Path:
 
 
 
-def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mcp: bool = True) -> FastAPI:
+def _answering_names(wiki_root: Path, bind_host: str | None) -> set[str] | None:
+    """The host names this server answers to, or ``None`` for any.
+
+    Only a server bound to this machine can know them. A peer that lists this wiki under
+    another name in the registry is allowed that name too.
+    """
+    if bind_host is None or bind_host.strip("[]").lower() not in LOOPBACK_NAMES:
+        return None
+    names = set(LOOPBACK_NAMES)
+    from synthadoc.cli._wiki import read_registry_all
+    try:
+        for entry in read_registry_all().values():
+            if entry.get("host") and Path(entry.get("path", "")) == wiki_root:
+                names.add(str(entry["host"]))
+    except Exception as exc:                                  # a broken registry adds nothing
+        logger.warning("could not read the wiki registry: %s", exc)
+    return names
+
+
+def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mcp: bool = True,
+               bind_host: str | None = None) -> FastAPI:
+    """*bind_host* is the address the server listens on; ``serve`` passes it so a
+    loopback-only server can refuse unknown host names."""
     import os
     import synthadoc
     from synthadoc.config import load_config, STAGING_POLICIES, STAGING_CONFIDENCE_LEVELS
@@ -1094,13 +1117,18 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
 
     from fastapi.middleware.cors import CORSMiddleware
     _port = cfg.server.port  # use the configured port, not a hardcoded default
+    _origins = [
+        "app://obsidian.md",
+        "http://localhost", "http://localhost:3000", "http://localhost:5173", f"http://localhost:{_port}",
+        "http://127.0.0.1", "http://127.0.0.1:3000", "http://127.0.0.1:5173", f"http://127.0.0.1:{_port}",
+    ]
+    # Outside authentication, inside CORS: applies with enforcement off too, and a refused
+    # request never reaches a key check or a route.
+    app.add_middleware(RequestGuard, allowed_origins=_origins,
+                       allowed_hosts=_answering_names(wiki_root, bind_host))
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=[
-            "app://obsidian.md",
-            "http://localhost", "http://localhost:3000", "http://localhost:5173", f"http://localhost:{_port}",
-            "http://127.0.0.1", "http://127.0.0.1:3000", "http://127.0.0.1:5173", f"http://127.0.0.1:{_port}",
-        ],
+        allow_origins=_origins,
         allow_methods=["GET", "POST", "DELETE"],
         allow_headers=["Content-Type", "Authorization"],
     )
@@ -2431,6 +2459,15 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
     def _cand_dir() -> Path:
         return app.state.orch._root / "wiki" / "candidates"
 
+    def _page_file(folder: Path, slug: str) -> Path:
+        """``<folder>/<slug>.md``, only when *slug* names a file directly in that folder."""
+        if "/" not in slug and "\\" not in slug and slug not in ("", ".", ".."):
+            real_folder = os.path.realpath(folder)
+            real = os.path.realpath(os.path.join(real_folder, f"{slug}.md"))
+            if os.path.dirname(real) == real_folder:
+                return folder / f"{slug}.md"
+        raise HTTPException(404, "No such page.")
+
     def _wiki_dir() -> Path:
         return app.state.orch._root / "wiki"
 
@@ -2504,7 +2541,7 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
         from synthadoc.cli.candidates import _page_title as _cand_page_title
         cd = _cand_dir()
         wd = _wiki_dir()
-        src = cd / f"{slug}.md"
+        src = _page_file(cd, slug)
         if not src.exists():
             raise HTTPException(404, f"Candidate '{slug}' not found.")
         dest = wd / src.name
@@ -2522,7 +2559,7 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
     @app.post("/candidates/{slug}/discard")
     async def candidates_discard_one(slug: str, background_tasks: BackgroundTasks):
         cd = _cand_dir()
-        src = cd / f"{slug}.md"
+        src = _page_file(cd, slug)
         if not src.exists():
             raise HTTPException(404, f"Candidate '{slug}' not found.")
         src.unlink()
@@ -2674,7 +2711,8 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
     @app.post("/lifecycle/transition")
     async def lifecycle_transition(req: LifecycleTransitionRequest):
         orch = app.state.orch
-        if (_cand_dir() / f"{req.slug}.md").exists():
+        _page_file(_wiki_dir(), req.slug)             # refuse names that are not a page
+        if _page_file(_cand_dir(), req.slug).exists():
             raise HTTPException(
                 status_code=422,
                 detail=(

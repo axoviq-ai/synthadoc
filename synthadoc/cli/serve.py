@@ -683,7 +683,8 @@ def serve_cmd(
         import asyncio
         import signal
         from synthadoc.integration.http_server import create_app
-        http_app = create_app(wiki_root=root, enable_mcp=not http_only)
+        http_app = create_app(wiki_root=root, enable_mcp=not http_only,
+                              bind_host=cfg.server.host)
         config = uvicorn.Config(http_app, host=cfg.server.host, port=effective_port,
                                 log_level="warning", log_config=None)
         server = uvicorn.Server(config)

@@ -12,6 +12,7 @@ from starlette.routing import Mount
 
 from synthadoc.auth.middleware import AuthMiddleware, is_public
 from synthadoc.auth.store import AuthStore
+from synthadoc.integration.request_guard import RequestGuard
 from synthadoc.integration.http_server import ContentSizeLimitMiddleware, create_app
 
 # MCP rejects any other Host on its own; keep it from answering in place of authentication.
@@ -96,7 +97,7 @@ def test_middleware_order(enforced):
     app = create_app(wiki_root=enforced[0])
     # Starlette lists the outermost first.
     assert [m.cls for m in app.user_middleware] == [
-        CORSMiddleware, AuthMiddleware, ContentSizeLimitMiddleware]
+        CORSMiddleware, RequestGuard, AuthMiddleware, ContentSizeLimitMiddleware]
 
 
 def test_preflight_needs_no_key_and_401_carries_cors_headers(enforced):
