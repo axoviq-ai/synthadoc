@@ -357,8 +357,10 @@ pip install "synthadoc[vectors]"     # adds fastembed
 
 ```toml
 [search]
-vector = "auto"              # template default: on when fastembed is installed; true = always; false = BM25 only
-vector_top_candidates = 20   # candidates taken from each of BM25 and the embedding search
+# template default: on when fastembed is installed; true = always; false = BM25 only
+vector = "auto"
+# candidates taken from each of BM25 and the embedding search
+vector_top_candidates = 20
 ```
 
 `true` logs a warning when fastembed is missing; `"auto"` treats a missing
@@ -1538,7 +1540,8 @@ Set `agents.workflow` to override the model used only for workflow loops while k
 ```toml
 [agents]
 default  = { provider = "anthropic", model = "claude-sonnet-5-5" }
-workflow = { model = "claude-haiku-5-5" }   # resolvers use Haiku — same quality, 10× cheaper
+# resolvers use Haiku — same quality, 10× cheaper
+workflow = { model = "claude-haiku-5-5" }
 ```
 
 For DeepSeek or MiniMax (must disable thinking — it causes timeouts on tool-call loops):
@@ -1594,69 +1597,92 @@ synthadoc serve -w <wiki-name> --provider claude-code
 ```toml
 [server]
 port = 7070
-allow_external_paths = false  # set true only on a local-only instance not behind a proxy
-allow_private_urls = false    # set true to let URL ingest reach private/loopback addresses (see URL fetching)
-trust_proxy_env = false       # set true to honour HTTP(S)_PROXY for URL fetches (weaker guarantee)
+host = "127.0.0.1"
+
+# Names a reverse proxy serves this wiki under.
+allowed_hosts = []
+
+# Only for a server no one else can reach.
+allow_external_paths = false
+
+# Let URL ingest reach private and loopback addresses (see URL fetching).
+allow_private_urls = false
+
+# Honour HTTP(S)_PROXY for URL fetches (weaker guarantee).
+trust_proxy_env = false
 
 [agents]
-default  = { provider = "anthropic", model = "claude-opus-4-8" }
-lint     = { model = "claude-haiku-4-5-20251001" }
-skill    = { model = "claude-haiku-4-5-20251001" }
-# workflow = { model = "claude-haiku-5-5" }  # 5-10× cheaper than Opus/Sonnet; sufficient for all workflow tool-call loops
-# llm_timeout_seconds = 90  # set for reasoning models to fail fast instead of silent empty response
+default = { provider = "anthropic", model = "claude-opus-4-8" }
+lint = { model = "claude-haiku-4-5-20251001" }
+skill = { model = "claude-haiku-4-5-20251001" }
+
+# 5-10x cheaper than Opus or Sonnet and enough for workflow tool calls:
+# workflow = { model = "claude-haiku-5-5" }
+
+# 0 = no limit from Synthadoc. Set e.g. 90 so a hanging reasoning model fails fast.
+llm_timeout_seconds = 0
 
 [queue]
-max_parallel_ingest  = 4    # reserved — no effect; jobs run sequentially today
-max_retries          = 3
+max_retries = 3
+# Doubles with each retry (default 5).
 backoff_base_seconds = 30
 
 [cost]
-soft_warn_usd                     = 0.50
-hard_gate_usd                     = 2.00
-auto_resolve_confidence_threshold = 0.85
+soft_warn_usd = 0.50
+hard_gate_usd = 2.00
 
 [ingest]
-max_pages_per_ingest  = 15
-chunk_size            = 1500
-chunk_overlap         = 150
-fetch_timeout_seconds = 30   # seconds to wait for a URL response before retrying
-max_download_bytes    = 26214400  # cap on a URL response body, counted after decompression (25 MiB)
-link_on_promote       = true      # after `candidates promote`, cross-link the promoted pages (no LLM call)
-link_max_per_page     = 3         # related pages linked from each promoted page
-# Citation pass (Pass 4) tuning — these two settings work together:
-#   citation_source_lines — how many lines of the source the LLM sees when placing ^[...] markers.
-#                           Increase if lint reports out_of_range on long sources (transcripts, PDFs).
-#   citation_max_tokens   — output token budget for the annotated section returned by the LLM.
-#                           Increase if you raise citation_source_lines and have long wiki sections.
-# citation_source_lines = 400
-# citation_max_tokens = 8192
+max_pages_per_ingest = 15
+
+# Seconds to wait for a URL response.
+fetch_timeout_seconds = 30
+
+# Cap on a URL response body, counted after decompression (25 MiB).
+max_download_bytes = 26214400
+
+# After `candidates promote`, cross-link the promoted pages (no model call).
+link_on_promote = true
+link_max_per_page = 3
+
+# Citation pass (Pass 4); the two work together.
+# Source lines the model sees when placing ^[...] markers:
+citation_source_lines = 400
+# Output tokens for the annotated section:
+citation_max_tokens = 8192
 
 [logs]
-level        = "INFO"
-max_file_mb  = 5
+level = "INFO"
+max_file_mb = 5
 backup_count = 5
 
 [hooks]
-on_ingest_complete = "python hooks/git-auto-commit.py"                    # non-blocking
-on_lint_complete   = { cmd = "python hooks/notify.py", blocking = true }  # blocking
+# Non-blocking:
+on_ingest_complete = "python hooks/git-auto-commit.py"
+# Blocking:
+on_lint_complete = { cmd = "python hooks/notify.py", blocking = true }
 
 [web_search]
-provider    = "tavily"   # only supported provider
-max_results = 20         # URLs returned per query; each enqueued as an ingest job
+# The only supported provider.
+provider = "tavily"
+# URLs returned per query; each is queued as an ingest job.
+max_results = 20
 
 [audit]
-lifecycle_retention_days = 0   # 0 = keep forever (default); set to e.g. 365 to prune old events
+# 0 = keep forever; e.g. 365 prunes older events.
+lifecycle_retention_days = 0
 
 # Cron format: minute hour day-of-month month day-of-week
 #              0-59   0-23 1-31         1-12  0-6 (0=Sun)
 
+# Every day at 02:00
 [[schedule.jobs]]
-op   = "ingest --batch raw_sources/"
-cron = "0 2 * * *"   # every day at 02:00
+op = "ingest --batch raw_sources/"
+cron = "0 2 * * *"
 
+# Every Sunday at 03:00
 [[schedule.jobs]]
-op   = "lint run"
-cron = "0 3 * * 0"   # every Sunday at 03:00
+op = "lint run"
+cron = "0 3 * * 0"
 ```
 
 ### Config keys reference
@@ -2513,10 +2539,12 @@ The field is absent when no warnings exist. Cleared automatically when `--no-adv
 # config.toml
 [agents]
 lint        = { provider = "minimax",   model = "MiniMax-M3", thinking = "disabled" }
-adversarial = { provider = "anthropic", model = "claude-sonnet-4-6" }   # independent judge — different model family
+# independent judge — different model family
+adversarial = { provider = "anthropic", model = "claude-sonnet-4-6" }
 
 [lint]
-adversarial_max_per_page = 3   # must be >= adversarial_gate_threshold; raise to 4–5 for a deeper audit
+# must be >= adversarial_gate_threshold; raise to 4–5 for a deeper audit
+adversarial_max_per_page = 3
 ```
 
 `[agents].adversarial` falls back to `[agents].default` if absent — the adversarial pass always runs, it just uses the same model as ingest (less effective, still useful).
@@ -2750,7 +2778,8 @@ synthadoc lint run --check-urls
 
 ```toml
 [lint]
-check_url_availability = true   # default: false
+# default: false
+check_url_availability = true
 ```
 
 #### Cascade link cleanup
@@ -2774,7 +2803,8 @@ For **URL sources**: staleness is age-based. If `url_staleness_days` is non-zero
 
 ```toml
 [audit]
-url_staleness_days = 90   # 0 = never mark URL sources stale (default)
+# 0 = never mark URL sources stale (default)
+url_staleness_days = 90
 ```
 
 URL staleness detection runs on every lint pass when the config value is non-zero — no extra flag required.
@@ -2800,7 +2830,8 @@ level = "DEBUG"
 
 ```toml
 [audit]
-lifecycle_retention_days = 365   # 0 = keep forever (default)
+# 0 = keep forever (default)
+lifecycle_retention_days = 365
 ```
 
 When non-zero, events older than `lifecycle_retention_days` are pruned from `lifecycle_events` at the end of each lint run. `page_states` records are never pruned — they represent current state, not history.
@@ -2865,11 +2896,14 @@ synthadoc audit lifecycle purge -w <wiki> --keep-latest <n>
 
 ```toml
 [audit]
-lifecycle_retention_days = 365   # 0 = keep forever (default)
-url_staleness_days = 90          # 0 = never mark URL sources stale (default)
+# 0 = keep forever (default)
+lifecycle_retention_days = 365
+# 0 = never mark URL sources stale (default)
+url_staleness_days = 90
 
 [lint]
-check_url_availability = true    # default: false — adds a network call per URL source during lint
+# default: false — adds a network call per URL source during lint
+check_url_availability = true
 ```
 
 ### Page Content Snapshots
@@ -3255,7 +3289,8 @@ The left navigation bar in the web UI is driven by `GET /sessions` (returns up t
 
 ```toml
 [query]
-conversation_history_turns = 5    # turns to include in each request (default: 5; 0 = disable history)
+# turns to include in each request (default: 5; 0 = disable history)
+conversation_history_turns = 5
 ```
 
 ### Theme Toggle
@@ -3521,7 +3556,8 @@ Large source documents are truncated before they reach the LLM. By default the l
 
 ```toml
 [ingest]
-max_source_chars = 32000   # default; raise for large PDFs or books
+# default; raise for large PDFs or books
+max_source_chars = 32000
 ```
 
 ### Per-ingest override
@@ -3565,7 +3601,8 @@ Percentages must sum to ≤ 100. Configure in `[query]`:
 
 ```toml
 [query]
-context_window = 0         # 0 = auto-detect from known model map
+# 0 = auto-detect from known model map
+context_window = 0
 context_wiki_pct      = 60
 context_history_pct   = 20
 context_system_pct    = 15
@@ -4425,7 +4462,8 @@ Add one or more entries under `[[security.custom_patterns]]` in `config.toml`:
 [[security.custom_patterns]]
 name = "internal_token"
 pattern = "INTERNAL-[A-Z0-9]{16}"
-flags = ""          # optional; "i" for case-insensitive
+# optional; "i" for case-insensitive
+flags = ""
 
 [[security.custom_patterns]]
 name = "employee_id"
@@ -4452,8 +4490,10 @@ pages until the queue drains.
 
 ```toml
 [security]
-sensitive_scan_enabled = true   # omit or set false to disable
-scan_interval_days = 7          # default: weekly
+# omit or set false to disable
+sensitive_scan_enabled = true
+# default: weekly
+scan_interval_days = 7
 ```
 
 If `sensitive_scan_enabled` is absent from `config.toml`, the server
@@ -4977,6 +5017,7 @@ Pull the new image and re-create the container; wiki data lives on the host (for
 - **Docker** instructions publish the port on `127.0.0.1` only; re-create containers made from earlier instructions.
 - **Standalone skills** now say how to install and run their own code.
 - **Fixes:** `[agents].workflow` is honoured; adversarial-gate holds are shown apart from contradictions, with the skip reason; live-data triggers match whole words and keep the retrieved pages; a trusted routing scope no longer reports a false knowledge gap; promoted pages are cross-linked; ingest never holds a page lock across an await and marks a truncated page; page sources are stored relative to the wiki; quoted secrets are masked whole in logs; `[content_health]` settings in `config.toml` are now read.
+- **New wikis get a clearer `config.toml`:** the general settings, set to their defaults, with the explanation above each. Existing wikis are not changed.
 - Authentication and role-based access are in progress and not available in this release.
 
 ### v1.5.3

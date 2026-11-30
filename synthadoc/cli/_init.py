@@ -216,167 +216,210 @@ def _toml_escape(value: str) -> str:
 
 
 _CONFIG_TOML = """\
-# synthadoc per-project configuration
+# Synthadoc settings for this wiki. Restart the server after changing them.
+# Lines starting with "#" are explanations or examples. Delete the "#" to use an example.
+# Guide: https://github.com/axoviq-ai/synthadoc/blob/main/docs/user-quick-start-guide.md#appendix-e--configuration
 
 [wiki]
+# Subject of this wiki.
 domain = "{domain}"
-# Label shown in the web UI sidebar. Defaults to the wiki name; edit freely.
-# The SYNTHADOC_WIKI_NAME environment variable overrides it.
+
+# Name shown in the Web UI sidebar. SYNTHADOC_WIKI_NAME overrides it.
 display_name = "{display_name}"
 
 [server]
-port = {port}  # change this if running multiple wikis simultaneously
-# host = "0.0.0.0"  # bind to all interfaces — no built-in auth, restrict via firewall
-allow_external_paths = false  # set true only on a local-only instance not reachable via a reverse proxy
-allow_private_urls = false  # set true to let URL ingest reach private/loopback addresses (intranet wikis, http://localhost docs); cloud-metadata addresses and local wiki ports stay blocked
-trust_proxy_env = false  # set true to honour HTTP(S)_PROXY for URL fetches; connections then cannot be pinned to the validated address
-job_timeout_seconds = 600  # max seconds a single job runs before being killed
-# CLI → server HTTP timeouts (seconds).  Raise when using slow LLM providers
-# (e.g. opencode, local models, or heavily loaded cloud APIs).
-client_timeout_seconds = 60         # simple requests (status, job enqueue, …)
-client_llm_timeout_seconds = 180    # LLM-driven endpoints (/analyse, /context/build)
-client_stream_timeout_seconds = 120 # SSE streaming (/query/stream)
+# Port the server listens on. Give each running wiki its own.
+port = {port}
+
+# Address to listen on. "0.0.0.0" opens the wiki to your network, which has no sign-in.
+host = "127.0.0.1"
+
+# Names a reverse proxy serves this wiki under, e.g. ["wiki.example.com"].
+allowed_hosts = []
+
+# Allow ingesting files outside the wiki folder. Only for a server no one else can reach.
+allow_external_paths = false
+
+# Allow URL ingest to reach private and local addresses, such as an intranet wiki.
+allow_private_urls = false
+
+# Use the HTTP(S)_PROXY environment variables when fetching URLs.
+trust_proxy_env = false
+
+# Seconds one background job may run before it is stopped.
+job_timeout_seconds = 600
+
+# Seconds the CLI waits for the server. Raise these for slow or local models.
+# Quick requests, such as status:
+client_timeout_seconds = 60
+# Requests that call the model:
+client_llm_timeout_seconds = 180
+# Streaming answers:
+client_stream_timeout_seconds = 120
 
 [agents]
+# The model used for every task. To switch, replace the active line with one below,
+# and set that provider's API key (such as GEMINI_API_KEY) in your environment.
 default = {{ provider = "gemini", model = "gemini-2.5-flash-lite" }}
-# Alternatives (uncomment and restart to switch):
-# default = {{ provider = "gemini",    model = "gemini-2.5-flash" }}         # free tier: 10 RPM / 250 RPD
-# default = {{ provider = "gemini",    model = "gemini-3.5-flash-lite" }}    # free tier: budget option ($0.30/$2.50)
-# default = {{ provider = "minimax",   model = "MiniMax-M3",  thinking = "disabled" }}  # paid, M3 with thinking off (faster, cheaper)
-# default = {{ provider = "groq",      model = "openai/gpt-oss-20b" }}  # paid, $0.075/$0.30 per 1M tokens
-# NOTE: Sonnet and Opus enable adaptive thinking by default; effort="low" disables heavy
-#       reasoning for Synthadoc workflows (ingest, query, lint) which don't need it.
-#       Remove effort="low" or set effort="medium"/"high" for deeper reasoning tasks.
-# default = {{ provider = "anthropic", model = "claude-sonnet-5-5", effort = "low" }}  # paid, high quality ($2/$10 per 1M tokens)
-# default = {{ provider = "anthropic", model = "claude-opus-5-5",   effort = "low" }}  # paid, highest quality ($4/$20)
-# default = {{ provider = "anthropic", model = "claude-haiku-5-5" }}                   # paid, fastest and cheapest Claude (from $0.10/$0.50)
-# default = {{ provider = "anthropic", model = "claude-sonnet-4-6", effort = "low" }}  # paid, previous generation ($3/$15)
-# default = {{ provider = "anthropic", model = "claude-opus-4-8",   effort = "low" }}  # paid, previous generation ($5/$25)
-# default = {{ provider = "deepseek",  model = "deepseek-flash", thinking = "disabled" }}                             # paid, very cheap ($0.30/M in at peak, $0.15 off-peak); text-only, no vision
-# default = {{ provider = "deepseek",  model = "deepseek-flash", thinking = "enabled" }}      # thinking/reasoning mode
-# NOTE: the local LLM needs a GPU, not Synthadoc itself — CPU-only inference
-#       of the model is impractically slow for real wiki queries. Also use
-#       thinking="disabled": local models default to extended chain-of-
-#       thought that adds latency for no quality benefit. If your GPU's
-#       VRAM is limited, add max_num_ctx = <N> too — the provider's own
-#       default (65536) is sized for system RAM, not VRAM.
-# default = {{ provider = "ollama",    model = "qwen3.5:4b", thinking = "disabled" }}  # fully local, no API key; local LLM needs a GPU — see NOTE above
-# NOTE: all Qwen DashScope models have thinking ON by default; always use thinking="disabled"
-#       for synthadoc — thinking mode causes timeouts on large wiki contexts (tested 2026-10-17).
-# default = {{ provider = "qwen",      model = "qwen3.8-flash", thinking = "disabled" }}      # free tier + $0.15/$0.47 per 1M — set QWEN_API_KEY (recommended)
-# default = {{ provider = "qwen",      model = "qwen3.8-max",   thinking = "disabled" }}      # free tier + $2.00/$6.00 per 1M, flagship MoE — set QWEN_API_KEY
-# default = {{ provider = "qwen",      model = "qwen-plus",     thinking = "disabled" }}      # paid, higher quality — set QWEN_API_KEY (https://bailian.console.aliyun.com/)
-# NOTE: Kimi models on DashScope have extended thinking ON by default; thinking="disabled" is required.
-# default = {{ provider = "kimi",      model = "kimi-k3",       thinking = "disabled" }}      # paid, $3/$15 per 1M, 1M ctx — set KIMI_API_KEY (https://bailian.console.aliyun.com/)
-# default = {{ provider = "claude-code" }}                                    # no API key — uses your Claude Code subscription
-# default = {{ provider = "opencode", model = "opencode/big-pickle" }}        # free via Opencode Zen — no API key; connect first: run 'opencode' → /connect → select Zen
-#
-# LLM call timeout — useful for reasoning models (e.g. MiniMax-M3 with thinking enabled) that can
-# spend 2+ minutes on a single prompt and return an empty response instead of
-# raising an error.  Setting this causes synthadoc to fail fast with a clear
-# log message so you know to adjust the model or prompt size.
-# 0 = no limit (provider default).  Restart the server after changing.
-# llm_timeout_seconds = 90
-#
-# Output token budget for the scaffold JSON generated at the start of each ingest.
-# Raise if ingest fails with "unparseable scaffold JSON" on wikis with many pages
-# or very long agents_guidelines / purpose fields.
+# default = {{ provider = "anthropic", model = "claude-haiku-5-5" }}
+# default = {{ provider = "anthropic", model = "claude-sonnet-5-5", effort = "low" }}
+# default = {{ provider = "minimax", model = "MiniMax-M3", thinking = "disabled" }}
+# default = {{ provider = "groq", model = "openai/gpt-oss-20b" }}
+# default = {{ provider = "deepseek", model = "deepseek-flash", thinking = "disabled" }}
+# default = {{ provider = "qwen", model = "qwen3.8-flash", thinking = "disabled" }}
+# default = {{ provider = "kimi", model = "kimi-k3", thinking = "disabled" }}
+# Local model, needs a GPU:
+# default = {{ provider = "ollama", model = "qwen3.5:4b", thinking = "disabled" }}
+# No API key, uses your coding tool's sign-in:
+# default = {{ provider = "claude-code" }}
+# default = {{ provider = "opencode", model = "opencode/big-pickle" }}
+
+# A different model for one task: ingest, query, lint, adversarial, skill or workflow.
+# lint = {{ provider = "groq", model = "openai/gpt-oss-20b" }}
+
+# Seconds allowed for one model call. 0 = no limit from Synthadoc.
+# Set e.g. 90 to fail fast when a model hangs.
+llm_timeout_seconds = 0
+
+# Output tokens for the planning step of ingest. Raise on "unparseable scaffold JSON".
 scaffold_max_tokens = 32768
-#
-# Output token budget for query synthesis (the answer returned to the user).
-# Raise if answers are cut off mid-sentence with long-context reasoning models.
+
+# Output tokens for an answer. Raise if answers are cut off.
 query_max_tokens = 8192
-#
-# Output token budget for agentic workflow tool calls (orphan resolver,
-# contradiction resolver, broken-wikilinks resolver, etc.).
-# Raise if workflows exit early with a "response truncated" error — this
-# happens when a tool call must output a full page's content and the default
-# budget is too small.  32768 is recommended for wikis with large pages.
+
+# Output tokens for maintenance workflows. Raise on "response truncated".
 workflow_max_tokens = 16384
 
 [ingest]
+# Most existing pages considered when a new source is merged into the wiki.
 max_pages_per_ingest = 15
-# Citation pass (Pass 4) tuning — these two settings work together:
-#   citation_source_lines — how many lines of the source the LLM sees when placing ^[...] markers.
-#                           Increase if lint reports out_of_range on long sources (transcripts, PDFs).
-#   citation_max_tokens   — output token budget for the annotated section returned by the LLM.
-#                           Increase if you raise citation_source_lines and have long wiki sections.
+
+# Characters read from one source before the rest is cut off (about 8,000 tokens).
+max_source_chars = 32000
+
+# Review new pages before they join the wiki: "off", "all" or "threshold".
+staging_policy = "off"
+
+# With "threshold": the lowest confidence that skips review: "high", "medium" or "low".
+staging_confidence_min = "high"
+
+# Source lines the model sees when adding citations. Raise on "out_of_range" lint errors.
 citation_source_lines = 400
+
+# Output tokens for adding citations. Raise it together with the setting above.
 citation_max_tokens = 8192
-max_download_bytes = 26214400  # cap on a URL response body (decoded bytes, 25 MiB)
-#   link_on_promote   — after `candidates promote`, cross-link the promoted pages with their closest
-#                       pages (a "Related" section, no LLM call) so a batch import is not all orphans.
-#   link_max_per_page — related pages linked from each promoted page.
+
+# Seconds to wait when fetching a URL.
+fetch_timeout_seconds = 30
+
+# Largest URL download in bytes (25 MiB).
+max_download_bytes = 26214400
+
+# After promoting staged pages, link each one to related pages (no model call).
 link_on_promote = true
+
+# Most links added to each promoted page.
 link_max_per_page = 3
 
-[cost]
-soft_warn_usd = 0.50
-hard_gate_usd = 2.00
+[query]
+# Search score below which a knowledge gap is reported. Lower means fewer reports.
+gap_score_threshold = 2.0
 
-[logs]
-# Console log level shown in the terminal when running 'synthadoc serve'.
-# DEBUG | INFO | WARNING | ERROR  (default: INFO)
-level = "INFO"
+# Default size, in tokens, of a context pack.
+context_token_budget = 10000
 
-# Rotating log file settings for .synthadoc/logs/synthadoc.log
-# max_file_mb  — size limit per file before rotation (default: 5 MB)
-# backup_count — number of rotated files to keep, so total ≈ max_file_mb × backup_count
-#                e.g. 5 MB × 5 = ~25 MB maximum on disk
-max_file_mb  = 5
-backup_count = 5
+# Context window of your model in tokens. 0 = detect from the model name.
+context_window = 0
 
-[lint]
-# Maximum number of adversarial concerns flagged per page.
-# MUST be >= adversarial_gate_threshold for the gate to be able to fire.
-# Raise to 4-5 for a deeper review; lower to 1-2 for less noise on large wikis.
-adversarial_max_per_page = 3
-# Maximum number of pages reviewed concurrently during adversarial pass (default: 8).
-# Lower to 2-4 on free-tier or rate-limited LLM providers; raise to 16+ on paid tiers.
-adversarial_concurrency = 8
-# Pages with this many or more adversarial warnings are auto-demoted to contradicted.
-# Must be <= adversarial_max_per_page. Recommended: 2 (general — reliable across models),
-# 1 (compliance-sensitive). Setting to max_per_page fires only when the LLM is fully
-# saturated, which is model-dependent; 2 gives a one-warning margin that most models hit.
-# Comment out or remove to disable auto-demotion.
-adversarial_gate_threshold = 2
+# Percent of that window for wiki pages, chat history, purpose.md and the index.
+# Together at most 100.
+context_wiki_pct = 60
+context_history_pct = 20
+context_system_pct = 15
+context_index_pct = 5
 
 [search]
-vector = "auto"            # semantic search when "synthadoc[vectors]" is installed (Docker: built in); true = always, false = keyword search only
+# Semantic search: "auto" uses it when installed (Docker has it), true, or false.
+vector = "auto"
+
+# Pages taken from keyword and from semantic search before they are combined.
 vector_top_candidates = 20
 
-[chat]
-# Number of recent conversation turns kept in memory for multi-turn queries (0 = disabled).
-conversation_history_turns = 5
-# Days before inactive sessions are pruned from the audit log.
-session_retention_days = 30
-# How many assistant turns to scan back to find an open clarify context.
-# Increase if users pick chips from a long multi-step clarify list; lower to
-# avoid routing unrelated follow-ups through the action agent.
-# clarify_lookback = 5
+[lint]
+# Most concerns the adversarial review reports per page.
+adversarial_max_per_page = 3
+
+# Pages reviewed at the same time. Lower to 2-4 on rate-limited plans.
+adversarial_concurrency = 8
+
+# Hold a page for review when it has this many concerns. At most the first setting.
+# Delete the line to turn this off.
+adversarial_gate_threshold = 2
+
+# Also check that URL sources still exist. Adds network requests.
+check_url_availability = false
 
 [content_health]
-# Minimum word count for a section to be considered non-thin.
-# Sections with fewer words are flagged as "thin" during lint and ingest.
-# Lower this value for wikis with intentionally short reference sections (e.g. glossaries).
+# Sections with fewer words are reported as short. Lower it for glossary-style wikis.
 thin_section_min_words = 40
 
+[chat]
+# Earlier turns remembered within a conversation. 0 = none.
+conversation_history_turns = 5
+
+# Days before an inactive chat session is deleted.
+session_retention_days = 30
+
+# How many replies back to look for a question you have not answered yet.
+clarify_lookback = 5
+
+[cost]
+# Warn when an operation costs more than this, in US dollars.
+soft_warn_usd = 0.50
+
+# Stop an operation estimated to cost more than this.
+hard_gate_usd = 2.00
+
+[queue]
+# Times a failed job is tried again.
+max_retries = 3
+
+# First wait between tries, in seconds. It doubles each time.
+backoff_base_seconds = 5
+
+[web_search]
+# Results fetched for each web search. Needs TAVILY_API_KEY.
+max_results = 20
+
+[audit]
+# Days of page lifecycle history to keep. 0 = keep everything.
+lifecycle_retention_days = 0
+
+# Mark pages from URLs as stale this many days after ingest. 0 = never.
+url_staleness_days = 0
+
+[logs]
+# Detail shown in the server's terminal: "DEBUG", "INFO", "WARNING" or "ERROR".
+level = "INFO"
+
+# Size of .synthadoc/logs/synthadoc.log before a new file starts, in MB.
+max_file_mb = 5
+
+# Old log files kept.
+backup_count = 5
+
 [security]
-# Automatically scan all wiki pages for sensitive data (API keys, emails, SSNs,
-# credit cards, phone numbers, generic secrets) on a weekly schedule.
-# Matched values are replaced with [REDACTED] in place; the audit log records
-# only slug, line number, and pattern type — never any value fragment.
-#
-# Set to false to disable the background scan without removing this section.
+# Scan pages for keys, emails, card numbers and similar, and replace them with [REDACTED].
 sensitive_scan_enabled = true
-# Interval between full-wiki scans (in days). Default: 7 (weekly).
-# scan_interval_days = 7
-#
-# Add org-specific patterns without code changes:
+
+# Days between scans.
+scan_interval_days = 7
+
+# Your own patterns:
 # [[security.custom_patterns]]
-# name    = "internal_token"
+# name = "internal_token"
 # pattern = "INTERNAL-[A-Z0-9]{{16}}"
-# flags   = ""   # optional; "i" for case-insensitive
+# flags = ""
 """
 
 _GITIGNORE = ".synthadoc/\n__pycache__/\n*.pyc\n.env\n"

@@ -218,19 +218,16 @@ Open `~/wikis/history-of-computing/.synthadoc/config.toml`. The `[agents]` secti
 ```toml
 [agents]
 default = { provider = "gemini", model = "gemini-2.5-flash-lite" }
-# Alternatives (uncomment and restart to switch):
-# default = { provider = "gemini",    model = "gemini-2.5-flash" }
-# default = { provider = "minimax",   model = "MiniMax-M3",  thinking = "disabled" }
-# default = { provider = "groq",      model = "openai/gpt-oss-20b" }
-# default = { provider = "anthropic", model = "claude-sonnet-5-5", effort = "low" }
-# default = { provider = "anthropic", model = "claude-opus-5-5",   effort = "low" }
 # default = { provider = "anthropic", model = "claude-haiku-5-5" }
-# default = { provider = "anthropic", model = "claude-sonnet-4-6", effort = "low" }
-# default = { provider = "anthropic", model = "claude-opus-4-8",   effort = "low" }
-# default = { provider = "deepseek",  model = "deepseek-flash" }
-# default = { provider = "ollama",    model = "qwen3.5:4b", thinking = "disabled" }  # see §Ollama sidecar below for thinking/timeout notes
-# NOTE: opencode / claude-code providers require a local binary — not supported in Docker
-# ...
+# default = { provider = "anthropic", model = "claude-sonnet-5-5", effort = "low" }
+# default = { provider = "minimax", model = "MiniMax-M3", thinking = "disabled" }
+# default = { provider = "groq", model = "openai/gpt-oss-20b" }
+# default = { provider = "deepseek", model = "deepseek-flash", thinking = "disabled" }
+# default = { provider = "qwen", model = "qwen3.8-flash", thinking = "disabled" }
+# default = { provider = "kimi", model = "kimi-k3", thinking = "disabled" }
+# Local model, needs a GPU (see Ollama sidecar below for thinking and timeout notes):
+# default = { provider = "ollama", model = "qwen3.5:4b", thinking = "disabled" }
+# The claude-code and opencode providers need a local program and do not work in Docker.
 ```
 
 **Which model do you need?** A small model is enough for every Synthadoc task: ingest, query, lint, and the agentic maintenance resolvers. **Claude Haiku 5.5** (smaller model), or **DeepSeek** (`deepseek-flash`, non-thinking) and **MiniMax M3** with `thinking = "disabled"`, covered the whole History of Computing demo in our testing; Sonnet or Opus are optional. Measured with Haiku 5.5: batch ingest of 17 pages about 4 cents, one lint run about 1 cent, the contradiction resolver on 2 pages about 2 cents, the orphan resolver on 5 pages about 7 cents. The Anthropic `effort = "low"` setting trims thinking overhead on Sonnet and Opus. A `workflow = { ... }` line under `[agents]` runs the maintenance resolvers on a small model.
@@ -240,10 +237,8 @@ To switch providers: **comment out the active line** and **uncomment the one you
 ```toml
 [agents]
 # default = { provider = "gemini", model = "gemini-2.5-flash-lite" }
-# Alternatives (uncomment and restart to switch):
-# default = { provider = "gemini",    model = "gemini-2.5-flash" }
-default = { provider = "minimax",   model = "MiniMax-M3",  thinking = "disabled" }
-# default = { provider = "groq",      model = "openai/gpt-oss-20b" }
+default = { provider = "minimax", model = "MiniMax-M3", thinking = "disabled" }
+# default = { provider = "groq", model = "openai/gpt-oss-20b" }
 # ...
 ```
 
@@ -567,8 +562,11 @@ Synthadoc reads its configuration from `.synthadoc/config.toml` inside the wiki 
 # ~/wikis/history-of-computing/.synthadoc/config.toml
 
 [server]
-port = 7070          # set by install; map it 1:1 to the host (-p 127.0.0.1:7070:7070)
-# host = "0.0.0.0"   # leave commented: the container always binds 0.0.0.0 via --host in its start command
+# Set by install. Map it one to one: -p 127.0.0.1:7070:7070
+port = 7070
+
+# Leave as it is: the container's start command passes --host 0.0.0.0.
+host = "127.0.0.1"
 
 [agents]
 default = { provider = "minimax", model = "MiniMax-M3", thinking = "disabled" }
@@ -1280,7 +1278,7 @@ If that shows `0.0.0.0` or `[::]`, remove the container (`docker rm -f history-o
 
 Keep whatever you put in front (proxy, SSH or VPN) up to date: it is the part that faces the network.
 
-**Behind a reverse proxy,** add the public name to the wiki's `.synthadoc/config.toml` and restart, otherwise the Web UI's requests are refused as coming from another website:
+**Behind a reverse proxy,** set the public name under `[server]` in the wiki's `.synthadoc/config.toml` (new wikis already have an empty `allowed_hosts` line) and restart, otherwise the Web UI's requests are refused as coming from another website:
 
 ```toml
 [server]
