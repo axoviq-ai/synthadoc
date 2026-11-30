@@ -4976,7 +4976,7 @@ Pull the new image and re-create the container; wiki data lives on the host (for
 - **Tighter limits** on page names, on scheduling from chat (`lint run`, `scaffold`, `ingest`) and on where MCP export writes (`<wiki>/exports/`).
 - **Docker** instructions publish the port on `127.0.0.1` only; re-create containers made from earlier instructions.
 - **Standalone skills** now say how to install and run their own code.
-- **Fixes:** ingest no longer holds a page lock across an await; a trusted routing scope no longer reports a false knowledge gap; the adversarial gate says why it skipped; a truncated fallback page is marked; quoted secrets are masked whole in logs.
+- **Fixes:** `[agents].workflow` is honoured; adversarial-gate holds are shown apart from contradictions, with the skip reason; live-data triggers match whole words and keep the retrieved pages; a trusted routing scope no longer reports a false knowledge gap; promoted pages are cross-linked; ingest never holds a page lock across an await and marks a truncated page; page sources are stored relative to the wiki; quoted secrets are masked whole in logs.
 - Authentication and role-based access are in progress and not available in this release.
 
 ### v1.5.3
