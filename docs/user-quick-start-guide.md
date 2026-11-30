@@ -4235,6 +4235,8 @@ Typical result on Windows: `C:\Users\<you>\AppData\Roaming\Python\Python314\Scri
 
 Use **absolute paths** for both `synthadoc.exe` and the wiki root. Relative paths and wiki name aliases do not work from Claude Desktop. Key names must use underscores, not hyphens — Claude Desktop rejects hyphenated server names.
 
+The server needs your LLM provider's API key and exits at once without it. If the key is not already a user environment variable, add it to the entry as `"env": { "GEMINI_API_KEY": "<your-key>" }` (use the variable for the provider in your wiki's `config.toml`). The value is stored in plain text.
+
 **Step 3 — Restart Claude Desktop**
 
 Fully quit from the system tray, then reopen.
@@ -4283,6 +4285,12 @@ Use this if you don't want to manage a separate server process:
 
 ```bat
 claude mcp add synthadoc-history-of-computing "C:\Users\<you>\...\synthadoc.exe" -- serve -w "C:\Users\<you>\wikis\history-of-computing" --mcp-only
+```
+
+**The server needs your LLM provider's API key.** Without it the server exits at once, which Claude reports as `Failed to connect — CONNECTION_CLOSED`. If the key is already a user environment variable, nothing more is needed. Otherwise pass it with `-e`, using the variable for the provider in your wiki's `config.toml`. Claude stores the value in its configuration file in plain text.
+
+```bat
+claude mcp add synthadoc-history-of-computing -e GEMINI_API_KEY=<your-key> -- "C:\Users\<you>\...\synthadoc.exe" serve -w "C:\Users\<you>\wikis\history-of-computing" --mcp-only
 ```
 
 ---
