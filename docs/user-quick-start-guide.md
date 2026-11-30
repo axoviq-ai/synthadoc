@@ -3914,35 +3914,18 @@ A new wiki's `.synthadoc/config.toml` lists the settings with their values, each
 
 ### How configuration works
 
-Settings are resolved in three layers — later layers win:
+Each wiki has its own settings file, and later layers win:
 
 ```
-1. Built-in defaults          (always applied)
-2. ~/.synthadoc/config.toml   (global — your preferences across all wikis)
-3. <wiki-root>/.synthadoc/config.toml   (per-project — overrides for one wiki)
+1. Built-in defaults                      (always applied)
+2. <wiki-root>/.synthadoc/config.toml     (this wiki)
 ```
 
-Neither file is required. If both are absent, the built-in defaults take effect.
+The file is optional for everything except the model: without it the built-in defaults apply. There is no settings file shared by all wikis; to use the same provider everywhere, set it in each wiki's file. Wiki names and folders are kept in a registry that `synthadoc install` writes, so you do not list them yourself.
 
-### Global config — `~/.synthadoc/config.toml`
+### Wiki config — `<wiki-root>/.synthadoc/config.toml`
 
-**Use this to set preferences that apply to every wiki on your machine** — primarily your default LLM provider and the wiki registry.
-
-```toml
-[agents]
-default = { provider = "gemini", model = "gemini-2.5-flash" }  # free tier
-lint    = { provider = "groq",   model = "openai/gpt-oss-20b" }  # cheaper for lint
-
-[wikis]
-research = "~/wikis/research"
-work     = "~/wikis/work"
-```
-
-Common reason to edit: switching from the Anthropic default to Gemini Flash (free tier) so all wikis use it without touching each project config.
-
-### Per-project config — `<wiki-root>/.synthadoc/config.toml`
-
-**Use this when one wiki needs different settings from the global default** — a different port, tighter cost limits, wiki-specific hooks, or web search.
+**Use this to change how one wiki behaves** — its model, port, cost limits, hooks or web search.
 
 ```toml
 [server]

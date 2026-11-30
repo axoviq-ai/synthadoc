@@ -1477,25 +1477,10 @@ template automatically — a passing test suite is the quality gate.
 ### Resolution order
 
 ```
-Per-agent override  →  [agents].default (project)  →  [agents].default (global)  →  error
+Per-agent override  →  [agents].default  →  error
 ```
 
-Project config wins over global config. Unspecified keys inherit from global defaults.
-
-### Global config — `~/.synthadoc/config.toml`
-
-```toml
-[agents]
-default = { provider = "anthropic", model = "claude-opus-4-8" }
-lint    = { model = "claude-haiku-4-5-20251001" }
-
-[wikis]
-research = "~/wikis/research"
-
-[observability]
-exporter      = "file"                    # or "otlp"
-otlp_endpoint = "http://localhost:4317"   # used when exporter = "otlp"
-```
+Settings are read from the wiki's `.synthadoc/config.toml`; anything not there takes the built-in default. There is no user-wide config file. Wiki names and folders are kept in the registry, `~/.synthadoc/wikis.json`, written by `synthadoc install`.
 
 ### Provider switching
 
@@ -2094,15 +2079,7 @@ Idempotent — safe to call multiple times (subsequent calls are no-ops).
 
 ### OpenTelemetry
 
-Default: file exporter writing to `traces.jsonl`. Switch to any OTLP backend:
-
-```toml
-[observability]
-exporter      = "otlp"
-otlp_endpoint = "http://localhost:4317"
-```
-
-Spans cover: full operation tree (orchestrator → agent → LLM calls → storage writes), with token counts, cost, and cache hit/miss as span attributes.
+Spans are written to `<wiki-root>/.synthadoc/logs/traces.jsonl`. They come from the libraries Synthadoc uses, such as HTTP requests and, for some providers, model calls. Export to an OTLP backend is not implemented, and no setting turns it on.
 
 ### Log level guidance
 
@@ -5496,5 +5473,5 @@ Pull the new image and re-create the container; wiki data lives on the host (for
 - **Hook system** — shell commands on `on_ingest_complete` and `on_lint_complete` lifecycle events; blocking or background; context passed as JSON on stdin
 - **Job queue** — SQLite-backed, persistent, retry with exponential backoff; `failed` vs `dead` status distinction
 - **Multi-wiki** — unlimited isolated wikis, each on its own port
-- **OpenTelemetry** — traces, metrics, structured logs; OTLP export optional
+- **Observability** — request traces in a local file; structured logs
 - **Cross-platform** — Windows, Linux, macOS
