@@ -40,7 +40,9 @@ from synthadoc.core.domain_guard import is_domain_blocked
 from synthadoc.core.queue import JobStatus
 
 
-def _rescan_content_health(page: "WikiPage", slug: str) -> None:  # type: ignore[name-defined]
+def _rescan_content_health(
+    page: "WikiPage", slug: str, thin_section_min_words: int
+) -> None:  # type: ignore[name-defined]
     """Re-run the heuristic scanner and update page.content_health_issues in-place.
 
     Called after any workflow write so structural issues introduced by LLM
@@ -48,7 +50,9 @@ def _rescan_content_health(page: "WikiPage", slug: str) -> None:  # type: ignore
     """
     from dataclasses import asdict
     from synthadoc.agents.content_health_scanner import scan_page
-    page.content_health_issues = [asdict(i) for i in scan_page(slug, page.content or "")]
+    page.content_health_issues = [
+        asdict(i) for i in scan_page(slug, page.content or "", thin_section_min_words)
+    ]
 
 # Retry delays (seconds) when the job queue is temporarily unavailable.
 # The first attempt uses 0 delay; subsequent attempts use these values.
@@ -762,7 +766,7 @@ async def tool_apply_citation_fixes(
         return {"status": ToolStatus.SUCCESS, "changes": 0, "page": page_slug}
 
     page.content = content
-    _rescan_content_health(page, page_slug)
+    _rescan_content_health(page, page_slug, ctx.thin_section_min_words)
     with ctx.store.page_lock(page_slug):
         ctx.store.write_page(page_slug, page)
 
@@ -811,7 +815,7 @@ async def tool_apply_link_fixes(
         return {"status": ToolStatus.SUCCESS, "changes": 0, "page": page_slug}
 
     page.content = content
-    _rescan_content_health(page, page_slug)
+    _rescan_content_health(page, page_slug, ctx.thin_section_min_words)
     with ctx.store.page_lock(page_slug):
         ctx.store.write_page(page_slug, page)
 
@@ -1217,7 +1221,7 @@ async def tool_deduplicate_page(ctx: "WorkflowContext", slug: str) -> dict:
             reason="pre-dedup snapshot",
         )
     page.content = result.content
-    _rescan_content_health(page, slug)
+    _rescan_content_health(page, slug, ctx.thin_section_min_words)
     with store.page_lock(slug):
         store.write_page(slug, page)
     if ctx.bump_epoch:
@@ -1445,7 +1449,7 @@ async def tool_propose_and_apply(
             "pre_fix_contradiction_note": pre_fix_contradiction_note,
             "resolves_slug": target_slug,
         }
-        _rescan_content_health(page, slug)
+        _rescan_content_health(page, slug, ctx.thin_section_min_words)
         with ctx.store.page_lock(slug):
             ctx.store.write_page(slug, page)
         # Invalidate the query cache and search index so the next query
@@ -1600,7 +1604,7 @@ async def tool_propose_and_apply_blocks(
         "pre_fix_lint_warnings": pre_fix_lint_warnings,
         "pre_fix_contradiction_note": pre_fix_contradiction_note,
     }
-    _rescan_content_health(page, slug)
+    _rescan_content_health(page, slug, ctx.thin_section_min_words)
     with ctx.store.page_lock(slug):
         ctx.store.write_page(slug, page)
     await ctx.send_sse_event(

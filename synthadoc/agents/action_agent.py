@@ -617,6 +617,8 @@ class ActionAgent(BaseAgent):
             search=getattr(self._orch, "_search", None),
             is_cli_provider=isinstance(_workflow_provider, CodingToolCLIProvider),
             run_id=_run_id,
+            thin_section_min_words=getattr(
+                getattr(_cfg, "content_health", None), "thin_section_min_words", 40),
         )
 
         # Cancel any previous workflow still running on this session so its

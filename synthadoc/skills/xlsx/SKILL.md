@@ -24,13 +24,22 @@ license: AGPL-3.0-or-later
 Reads `.xlsx` files using `openpyxl` and `.csv` files using the stdlib `csv`
 module, returning all rows as comma-separated text.
 
-## Setup
+## How to run this skill
+
+Run this first, on its own, replacing `SOURCE` with the .xlsx or .csv file path:
 
 ```bash
-pip install openpyxl
+python -X utf8 -c "import asyncio,sys; from synthadoc.skills.xlsx.scripts.main import XlsxSkill; print(asyncio.run(XlsxSkill().extract(sys.argv[1])).text)" "SOURCE"
 ```
 
-`.csv` files use only the Python standard library — no additional install required.
+Only on `ModuleNotFoundError`, install and run it again:
+
+```bash
+python -m pip install --no-deps synthadoc
+python -m pip install openpyxl
+```
+
+If it still fails, say why, and do not extract it another way unless the user asks.
 
 ## Standalone usage
 

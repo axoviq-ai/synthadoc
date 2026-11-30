@@ -218,19 +218,16 @@ Open `~/wikis/history-of-computing/.synthadoc/config.toml`. The `[agents]` secti
 ```toml
 [agents]
 default = { provider = "gemini", model = "gemini-2.5-flash-lite" }
-# Alternatives (uncomment and restart to switch):
-# default = { provider = "gemini",    model = "gemini-2.5-flash" }
-# default = { provider = "minimax",   model = "MiniMax-M3",  thinking = "disabled" }
-# default = { provider = "groq",      model = "openai/gpt-oss-20b" }
-# default = { provider = "anthropic", model = "claude-sonnet-5-5", effort = "low" }
-# default = { provider = "anthropic", model = "claude-opus-5-5",   effort = "low" }
 # default = { provider = "anthropic", model = "claude-haiku-5-5" }
-# default = { provider = "anthropic", model = "claude-sonnet-4-6", effort = "low" }
-# default = { provider = "anthropic", model = "claude-opus-4-8",   effort = "low" }
-# default = { provider = "deepseek",  model = "deepseek-flash" }
-# default = { provider = "ollama",    model = "qwen3.5:4b", thinking = "disabled" }  # see §Ollama sidecar below for thinking/timeout notes
-# NOTE: opencode / claude-code providers require a local binary — not supported in Docker
-# ...
+# default = { provider = "anthropic", model = "claude-sonnet-5-5", effort = "low" }
+# default = { provider = "minimax", model = "MiniMax-M3", thinking = "disabled" }
+# default = { provider = "groq", model = "openai/gpt-oss-20b" }
+# default = { provider = "deepseek", model = "deepseek-flash", thinking = "disabled" }
+# default = { provider = "qwen", model = "qwen3.8-flash", thinking = "disabled" }
+# default = { provider = "kimi", model = "kimi-k3", thinking = "disabled" }
+# Local model, needs a GPU (see Ollama sidecar below for thinking and timeout notes):
+# default = { provider = "ollama", model = "qwen3.5:4b", thinking = "disabled" }
+# The claude-code and opencode providers need a local program and do not work in Docker.
 ```
 
 **Which model do you need?** A small model is enough for every Synthadoc task: ingest, query, lint, and the agentic maintenance resolvers. **Claude Haiku 5.5** (smaller model), or **DeepSeek** (`deepseek-flash`, non-thinking) and **MiniMax M3** with `thinking = "disabled"`, covered the whole History of Computing demo in our testing; Sonnet or Opus are optional. Measured with Haiku 5.5: batch ingest of 17 pages about 4 cents, one lint run about 1 cent, the contradiction resolver on 2 pages about 2 cents, the orphan resolver on 5 pages about 7 cents. The Anthropic `effort = "low"` setting trims thinking overhead on Sonnet and Opus. A `workflow = { ... }` line under `[agents]` runs the maintenance resolvers on a small model.
@@ -240,10 +237,8 @@ To switch providers: **comment out the active line** and **uncomment the one you
 ```toml
 [agents]
 # default = { provider = "gemini", model = "gemini-2.5-flash-lite" }
-# Alternatives (uncomment and restart to switch):
-# default = { provider = "gemini",    model = "gemini-2.5-flash" }
-default = { provider = "minimax",   model = "MiniMax-M3",  thinking = "disabled" }
-# default = { provider = "groq",      model = "openai/gpt-oss-20b" }
+default = { provider = "minimax", model = "MiniMax-M3", thinking = "disabled" }
+# default = { provider = "groq", model = "openai/gpt-oss-20b" }
 # ...
 ```
 
@@ -271,6 +266,8 @@ docker run -d \
 ```
 
 Using the same port on both sides means the Obsidian plugin, Web UI, and any scripts that already point at `localhost:7070` work without any changes — whether the wiki is running in Docker or via `synthadoc serve` directly.
+
+**Time zone.** The container's clock is UTC, and [scheduled jobs](#scheduled-jobs) run by that clock. To schedule in your local time, add `-e TZ=<your time zone>` to the command above, for example `-e TZ=America/New_York` (a name from the [tz database](https://en.wikipedia.org/wiki/List_of_tz_database_time_zones)). With Docker Compose, add `TZ` under the service's `environment`.
 
 ### Step 5 — Verify
 
@@ -481,6 +478,8 @@ docker exec history-of-computing synthadoc lifecycle history quarterly-report-q3
 
 ### Scheduled jobs
 
+Cron times follow the container's clock: UTC unless you set [`TZ`](#step-4--start-the-container). Check it with `docker exec history-of-computing date`. Existing schedules keep their cron times when you change the time zone.
+
 ```bash
 # List all registered scheduled jobs
 docker exec history-of-computing synthadoc schedule list
@@ -563,8 +562,11 @@ Synthadoc reads its configuration from `.synthadoc/config.toml` inside the wiki 
 # ~/wikis/history-of-computing/.synthadoc/config.toml
 
 [server]
-port = 7070          # set by install; map it 1:1 to the host (-p 127.0.0.1:7070:7070)
-# host = "0.0.0.0"   # leave commented: the container always binds 0.0.0.0 via --host in its start command
+# Set by install. Map it one to one: -p 127.0.0.1:7070:7070
+port = 7070
+
+# Leave as it is: the container's start command passes --host 0.0.0.0.
+host = "127.0.0.1"
 
 [agents]
 default = { provider = "minimax", model = "MiniMax-M3", thinking = "disabled" }
@@ -644,19 +646,19 @@ curl http://localhost:7070/health
 
 **Windows:**
 ```bat
-docker pull chenp/synthadoc:1.5.4
-docker run -d --name history-of-computing -v "%USERPROFILE%\wikis\history-of-computing:/wiki" -p 127.0.0.1:7070:7070 --env-file "%USERPROFILE%\wikis\.env" chenp/synthadoc:1.5.4
+docker pull chenp/synthadoc:1.5.5
+docker run -d --name history-of-computing -v "%USERPROFILE%\wikis\history-of-computing:/wiki" -p 127.0.0.1:7070:7070 --env-file "%USERPROFILE%\wikis\.env" chenp/synthadoc:1.5.5
 ```
 
 **Linux / macOS:**
 ```bash
-docker pull chenp/synthadoc:1.5.4
+docker pull chenp/synthadoc:1.5.5
 docker run -d \
   --name history-of-computing \
   -v ~/wikis/history-of-computing:/wiki \
   -p 127.0.0.1:7070:7070 \
   --env-file ~/wikis/.env \
-  chenp/synthadoc:1.5.4
+  chenp/synthadoc:1.5.5
 ```
 
 ### Viewing logs
@@ -1270,9 +1272,20 @@ If that shows `0.0.0.0` or `[::]`, remove the container (`docker rm -f history-o
 
 **To reach it from another machine,** do not simply drop the address:
 
-- Put a reverse proxy (nginx, Traefik, Caddy) with TLS and authentication in front of it, or
+- Put a reverse proxy (nginx, Traefik, Caddy) with TLS and authentication in front of it, and tell Synthadoc the name it is served under (see below), or
 - Tunnel over SSH: `ssh -L 7070:127.0.0.1:7070 user@server`, then open `http://127.0.0.1:7070/app/`, or
 - Publish on a VPN interface's address only, in place of `127.0.0.1`
+
+Keep whatever you put in front (proxy, SSH or VPN) up to date: it is the part that faces the network.
+
+**Behind a reverse proxy,** set the public name under `[server]` in the wiki's `.synthadoc/config.toml` (new wikis already have an empty `allowed_hosts` line) and restart, otherwise the Web UI's requests are refused as coming from another website:
+
+```toml
+[server]
+allowed_hosts = ["wiki.example.com"]
+```
+
+Synthadoc refuses requests a browser makes for any other website. A server run directly with `synthadoc serve` on its default address also answers only to `127.0.0.1`, `localhost` and the names listed here.
 
 **`allow_external_paths` and reverse proxies:** do **not** set `allow_external_paths = true` (or `SYNTHADOC_ALLOW_EXTERNAL_PATHS=1`) on any instance reachable through a reverse proxy. When a proxy forwards requests to the container over loopback, every remote caller appears to come from `127.0.0.1`. That made the old IP-based guard ineffective; the flag is now a server-side config key precisely to prevent that. Leave it `false` (the default) on any proxy-fronted deployment. It is only safe to enable on a purely local `synthadoc serve` instance where no proxy or loopback bridge exists between the network and the server process.
 

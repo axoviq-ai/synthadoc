@@ -1,6 +1,6 @@
 # Synthadoc User Quick-Start Guide
 
-**Version: v1.5.4 (Community Edition)**
+**Version: v1.5.5 (Community Edition)**
 
 This guide walks you through the **History of Computing** demo wiki — a fully wired
 Synthadoc environment with 13 pre-built pages and six raw source files that cover every
@@ -61,6 +61,7 @@ major engine feature. No setup beyond following the steps below is required.
 - [Appendix L — Cross-Wiki Queries](#appendix-l--cross-wiki-queries)
 - [Appendix M — Run the Demo in Docker](#appendix-m--run-the-demo-in-docker)
 - [Appendix N — Semantic search](#appendix-n--semantic-search)
+- [Appendix O — Standalone Skills for Claude Code](#appendix-o--standalone-skills-for-claude-code)
 
 ---
 
@@ -716,7 +717,8 @@ To flag URL-sourced pages that have not been re-ingested recently:
 
 ```toml
 [audit]
-url_staleness_days = 90   # 0 = never flag (default)
+# 0 = never flag (default)
+url_staleness_days = 90
 ```
 
 When non-zero, lint compares the `ingested_at` timestamp in the audit database to today. Pages older than the threshold are marked `stale`, prompting a re-ingest:
@@ -1362,7 +1364,8 @@ By default the adversarial reviewer flags at most 2 issues per page. Raise the c
 ```toml
 # config.toml
 [lint]
-adversarial_max_per_page = 3  # must be >= adversarial_gate_threshold; raise to 4–5 for a deeper review
+# must be >= adversarial_gate_threshold; raise to 4–5 for a deeper review
+adversarial_max_per_page = 3
 ```
 
 If `[lint]` is absent from `config.toml`, Synthadoc defaults to 2 — no file change needed.
@@ -1376,7 +1379,8 @@ New wikis created with `synthadoc install` have the gate enabled at `2` by defau
 ```toml
 # config.toml
 [lint]
-adversarial_gate_threshold = 2   # recommended: 2 (general), 1 (compliance-sensitive)
+# recommended: 2 (general), 1 (compliance-sensitive)
+adversarial_gate_threshold = 2
 ```
 
 The demotion is auditable — it appears in `synthadoc lifecycle log` with reason `"auto-demoted: N adversarial warning(s) ≥ gate threshold T"` — and is reversible with `synthadoc lifecycle activate <slug> --reason "..."` after you resolve the flagged claims.
@@ -1397,7 +1401,8 @@ does not:
 # config.toml
 [agents]
 lint        = { provider = "minimax",   model = "MiniMax-M3", thinking = "disabled" }
-adversarial = { provider = "anthropic", model = "claude-sonnet-4-6" }   # independent judge — different model family, different inductive biases
+# independent judge — different model family, different inductive biases
+adversarial = { provider = "anthropic", model = "claude-sonnet-4-6" }
 ```
 
 The two providers are intentionally different — when a model from one family reviews the
@@ -2223,11 +2228,13 @@ By default, if you have not set `[agents.adversarial]`, the audit falls back to 
 ```toml
 [agents]
 provider = "anthropic"
-model    = "claude-sonnet-5"   # used for ingest and query
+# used for ingest and query
+model    = "claude-sonnet-5"
 
 [agents.adversarial]
 provider = "anthropic"
-model    = "claude-haiku-4-5-20251001"   # judge model: runs adversarial lint + faithfulness audit
+# judge model: runs adversarial lint + faithfulness audit
+model    = "claude-haiku-4-5-20251001"
 ```
 
 Or point faithfulness (and adversarial lint) at a different provider entirely:
@@ -2657,7 +2664,8 @@ The number of prior turns included in each request is configurable via `config.t
 ```toml
 # <wiki-root>/.synthadoc/config.toml
 [chat]
-conversation_history_turns = 5   # set to 0 to disable conversation memory
+# set to 0 to disable conversation memory
+conversation_history_turns = 5
 ```
 
 **When the session exceeds the limit**, the oldest turns are automatically compressed into a single `[Session summary]` entry by the summarization component. The summary preserves the key facts and context from those turns so follow-up questions still resolve correctly — no history is simply discarded. You will see an inline notice in the chat the first time compression occurs:
@@ -3520,7 +3528,7 @@ synthadoc retract scan --slug my-page --apply --yes
 
 **Option 5: Auto-schedule (background)**
 
-Add to `config.toml` for automatic weekly scanning:
+For automatic weekly scanning, set these in `config.toml` (new wikis already have them):
 
 ```toml
 [security]
@@ -3792,32 +3800,52 @@ Switch by editing `<wiki-root>/.synthadoc/config.toml` and restarting the server
 
 ```toml
 [agents]
-# Uncomment exactly one line — comment out all others
+# Keep exactly one "default" line active.
 
-default = { provider = "gemini",    model = "gemini-2.5-flash" }                    # Gemini Flash (default, free tier)
-# default = { provider = "groq",      model = "openai/gpt-oss-20b" }               # Groq (paid, $0.075/$0.30 per 1M)
-# default = { provider = "kimi",      model = "kimi-k3",       thinking = "disabled" }  # Kimi k3 flagship ($3/$15 per 1M, 1M ctx) — thinking must be disabled
-# NOTE: all Qwen DashScope models have thinking ON by default — always add thinking = "disabled"
-#       or responses will time out on large wiki contexts.
-# default = { provider = "qwen",      model = "qwen3.8-flash", thinking = "disabled" }  # Qwen free tier ($0.15/$0.47 per 1M)
-# default = { provider = "qwen",      model = "qwen3.8-max",   thinking = "disabled" }  # Qwen free tier, flagship MoE ($2/$6 per 1M)
-# default = { provider = "qwen",      model = "qwen-plus",     thinking = "disabled" }  # Qwen paid via DashScope
-# default = { provider = "deepseek",  model = "deepseek-flash" }                                 # DeepSeek V4.1 Flash (very affordable, non-thinking)
-# default = { provider = "deepseek",  model = "deepseek-flash", thinking = "enabled" }          # DeepSeek thinking mode (chain-of-thought)
-# default = { provider = "minimax",   model = "MiniMax-M3", thinking = "disabled" } # MiniMax M3 (fast, low-cost)
-# default = { provider = "anthropic", model = "claude-sonnet-5-5" }                 # Anthropic Sonnet 5.5 (high quality)
-# default = { provider = "anthropic", model = "claude-opus-5-5" }                   # Anthropic Opus 5.5 (highest quality)
-# default = { provider = "anthropic", model = "claude-haiku-5-5" }                  # Anthropic Haiku 5.5 (fastest, cheapest)
-# default = { provider = "anthropic", model = "claude-sonnet-4-6" }                 # Anthropic Sonnet 4.6 (previous generation)
-# default = { provider = "anthropic", model = "claude-opus-4-8" }                   # Anthropic Opus 4.8 (previous generation)
-# default = { provider = "openai",    model = "gpt-4o-mini" }                       # OpenAI
-# NOTE: the local LLM needs a GPU, not Synthadoc itself — CPU-only inference
-#       of the model is impractically slow for real wiki queries. Also add
-#       thinking = "disabled": local models default to extended chain-of-
-#       thought that adds latency for no quality benefit.
-# default = { provider = "ollama",    model = "qwen3.5:4b", thinking = "disabled" }  # Ollama (fully local, no API key; local LLM needs a GPU — see NOTE above)
-# default = { provider = "claude-code" }                                             # Claude Code CLI (no API key)
-# default = { provider = "opencode", model = "opencode/big-pickle" }                # Opencode Zen (free; connect first: opencode → /connect → select Zen)
+# Gemini Flash (free tier)
+default = { provider = "gemini", model = "gemini-2.5-flash" }
+
+# Groq (paid, $0.075/$0.30 per 1M tokens)
+# default = { provider = "groq", model = "openai/gpt-oss-20b" }
+
+# Kimi K3 ($3/$15 per 1M, 1M context). Thinking must be disabled.
+# default = { provider = "kimi", model = "kimi-k3", thinking = "disabled" }
+
+# Qwen via DashScope. Always disable thinking, or large wikis time out.
+# Free tier then $0.15/$0.47 per 1M:
+# default = { provider = "qwen", model = "qwen3.8-flash", thinking = "disabled" }
+# Free tier then $2/$6 per 1M, flagship:
+# default = { provider = "qwen", model = "qwen3.8-max", thinking = "disabled" }
+# Paid:
+# default = { provider = "qwen", model = "qwen-plus", thinking = "disabled" }
+
+# DeepSeek, very affordable. The second line turns thinking on.
+# default = { provider = "deepseek", model = "deepseek-flash" }
+# default = { provider = "deepseek", model = "deepseek-flash", thinking = "enabled" }
+
+# MiniMax M3 (fast, low cost)
+# default = { provider = "minimax", model = "MiniMax-M3", thinking = "disabled" }
+
+# Anthropic: Sonnet (high quality), Opus (highest), Haiku (fastest, cheapest)
+# default = { provider = "anthropic", model = "claude-sonnet-5-5" }
+# default = { provider = "anthropic", model = "claude-opus-5-5" }
+# default = { provider = "anthropic", model = "claude-haiku-5-5" }
+# Previous generation:
+# default = { provider = "anthropic", model = "claude-sonnet-4-6" }
+# default = { provider = "anthropic", model = "claude-opus-4-8" }
+
+# OpenAI
+# default = { provider = "openai", model = "gpt-4o-mini" }
+
+# Ollama: fully local, no API key. The model needs a GPU (Synthadoc itself does not).
+# Disable thinking: it adds delay with no benefit here.
+# default = { provider = "ollama", model = "qwen3.5:4b", thinking = "disabled" }
+
+# Claude Code CLI, no API key
+# default = { provider = "claude-code" }
+
+# Opencode Zen, free. Connect first: run opencode, then /connect and select Zen.
+# default = { provider = "opencode", model = "opencode/big-pickle" }
 ```
 
 Restart `synthadoc serve`. The startup banner confirms `LLM: <provider>/<model>`.
@@ -3882,63 +3910,61 @@ You do not need to configure anything to run the demo. The demo wiki ships with 
 
 Read this appendix when you are ready to run a real wiki or change a default.
 
+A new wiki's `.synthadoc/config.toml` lists the settings with their values, each under a short explanation. **To change one, edit the line that is already there.** Each section may appear only once: adding a second `[query]` or `[server]` heading stops the server from starting. Wikis created by earlier versions keep their file; add the lines you need to the matching section.
+
 ### How configuration works
 
-Settings are resolved in three layers — later layers win:
+Each wiki has its own settings file, and later layers win:
 
 ```
-1. Built-in defaults          (always applied)
-2. ~/.synthadoc/config.toml   (global — your preferences across all wikis)
-3. <wiki-root>/.synthadoc/config.toml   (per-project — overrides for one wiki)
+1. Built-in defaults                      (always applied)
+2. <wiki-root>/.synthadoc/config.toml     (this wiki)
 ```
 
-Neither file is required. If both are absent, the built-in defaults take effect.
+The file is optional for everything except the model: without it the built-in defaults apply. There is no settings file shared by all wikis; to use the same provider everywhere, set it in each wiki's file. Wiki names and folders are kept in a registry that `synthadoc install` writes, so you do not list them yourself.
 
-### Global config — `~/.synthadoc/config.toml`
+### Wiki config — `<wiki-root>/.synthadoc/config.toml`
 
-**Use this to set preferences that apply to every wiki on your machine** — primarily your default LLM provider and the wiki registry.
-
-```toml
-[agents]
-default = { provider = "gemini", model = "gemini-2.5-flash" }  # free tier
-lint    = { provider = "groq",   model = "openai/gpt-oss-20b" }  # cheaper for lint
-
-[wikis]
-research = "~/wikis/research"
-work     = "~/wikis/work"
-```
-
-Common reason to edit: switching from the Anthropic default to Gemini Flash (free tier) so all wikis use it without touching each project config.
-
-### Per-project config — `<wiki-root>/.synthadoc/config.toml`
-
-**Use this when one wiki needs different settings from the global default** — a different port, tighter cost limits, wiki-specific hooks, or web search.
+**Use this to change how one wiki behaves** — its model, port, cost limits, hooks or web search.
 
 ```toml
 [server]
-port = 7071          # required if running more than one wiki simultaneously
-allow_external_paths = false  # set true only on a local-only instance not reachable via a reverse proxy
-allow_private_urls = false    # set true to ingest URLs on your intranet or http://localhost (see below)
+# Required if you run more than one wiki at a time.
+port = 7071
+
+# Allow ingesting files outside the wiki folder. Only for a server no one else can reach.
+allow_external_paths = false
+
+# Allow URL ingest to reach your intranet or http://localhost (see below).
+allow_private_urls = false
 
 [cost]
 soft_warn_usd = 0.50
 hard_gate_usd = 2.00
 
 [ingest]
-fetch_timeout_seconds = 60   # increase if slow sites time out during web search
-max_download_bytes = 26214400  # largest web page or file download accepted (25 MiB)
-link_on_promote = true         # cross-link pages after `candidates promote` (no LLM call)
-link_max_per_page = 3          # related pages linked from each promoted page
+# Raise if slow sites time out during web search.
+fetch_timeout_seconds = 60
+
+# Largest web page or file download accepted (25 MiB).
+max_download_bytes = 26214400
+
+# After promoting staged pages, link them to related pages (no model call).
+link_on_promote = true
+link_max_per_page = 3
 
 [web_search]
-provider    = "tavily"
+provider = "tavily"
 max_results = 20
 
-# Semantic search — BM25 fused with page embeddings, see Appendix N
-# (needs pip install "synthadoc[vectors]"; built into the Docker image)
+# Semantic search, see Appendix N. Needs pip install "synthadoc[vectors]"
+# (built into the Docker image).
 [search]
-vector = "auto"              # default for new wikis: on when installed; true = always; false = keyword only
-vector_top_candidates = 20   # candidates from each of BM25 and embeddings
+# "auto" = on when installed, true = always, false = keyword search only.
+vector = "auto"
+
+# Pages taken from each of keyword and semantic search.
+vector_top_candidates = 20
 
 [hooks]
 on_ingest_complete = "python git-auto-commit.py"
@@ -4035,8 +4061,10 @@ Open `.synthadoc/config.toml` in your wiki root, comment out the active `default
 
 ```toml
 [agents]
-# default = { provider = "claude-code" }                                       # no API key — uses your Claude Code subscription
-# default = { provider = "opencode", model = "opencode/big-pickle" }          # free via Opencode Zen — connect first: opencode → /connect → select Zen
+# no API key — uses your Claude Code subscription:
+# default = { provider = "claude-code" }
+# free via Opencode Zen — connect first: opencode → /connect → select Zen:
+# default = { provider = "opencode", model = "opencode/big-pickle" }
 ```
 
 For Claude Code, `model` is optional — omit it to use Claude Code's own configured default. For Opencode, specify `model = "opencode/big-pickle"` to use the free Zen tier. Restart the server after saving.
@@ -4159,7 +4187,9 @@ Synthadoc binds to `127.0.0.1` (localhost) by default. This means:
 - **No remote access** — the server is only reachable from the same machine. Other hosts on your network cannot connect.
 - **No authentication** — any process on the same machine can reach the API. Do not change the bind address to `0.0.0.0` on a shared or networked machine without adding a reverse proxy with authentication in front.
 
-If you need remote access (e.g. connecting from a different machine), put Synthadoc behind a reverse proxy (nginx, Caddy) and require authentication at the proxy layer — do not expose port 7070 directly.
+The server also refuses requests that a web browser makes on behalf of another website, and on its default address it answers only to `127.0.0.1` and `localhost`.
+
+If you need remote access (e.g. connecting from a different machine), add the public name to `[server] allowed_hosts` in the wiki's `.synthadoc/config.toml` (for example `allowed_hosts = ["wiki.example.com"]`), then put Synthadoc behind a reverse proxy (nginx, Caddy) and require authentication at the proxy layer — do not expose port 7070 directly.
 
 ---
 
@@ -4235,6 +4265,8 @@ Typical result on Windows: `C:\Users\<you>\AppData\Roaming\Python\Python314\Scri
 
 Use **absolute paths** for both `synthadoc.exe` and the wiki root. Relative paths and wiki name aliases do not work from Claude Desktop. Key names must use underscores, not hyphens — Claude Desktop rejects hyphenated server names.
 
+The server needs your LLM provider's API key and exits at once without it. If the key is not already a user environment variable, add it to the entry as `"env": { "GEMINI_API_KEY": "<your-key>" }` (use the variable for the provider in your wiki's `config.toml`). The value is stored in plain text.
+
 **Step 3 — Restart Claude Desktop**
 
 Fully quit from the system tray, then reopen.
@@ -4283,6 +4315,12 @@ Use this if you don't want to manage a separate server process:
 
 ```bat
 claude mcp add synthadoc-history-of-computing "C:\Users\<you>\...\synthadoc.exe" -- serve -w "C:\Users\<you>\wikis\history-of-computing" --mcp-only
+```
+
+**The server needs your LLM provider's API key.** Without it the server exits at once, which Claude reports as `Failed to connect — CONNECTION_CLOSED`. If the key is already a user environment variable, nothing more is needed. Otherwise pass it with `-e`, using the variable for the provider in your wiki's `config.toml`. Claude stores the value in its configuration file in plain text.
+
+```bat
+claude mcp add synthadoc-history-of-computing -e GEMINI_API_KEY=<your-key> -- "C:\Users\<you>\...\synthadoc.exe" serve -w "C:\Users\<you>\wikis\history-of-computing" --mcp-only
 ```
 
 ---
@@ -4413,7 +4451,7 @@ Valid `to_state` values for `synthadoc_lifecycle`: `active`, `draft`, `stale`, `
 
 > **lint vs. lint_report:** Use `synthadoc_lint_report` to check current wiki health instantly (no tokens spent). Use `synthadoc_lint` when you want to run fresh LLM analysis — it enqueues a background job and returns a job ID.
 
-> **Tuning the context budget:** `synthadoc_context` defaults to 10 000 tokens per pack. Pass `token_budget` in the tool call to override for a single request (e.g. `token_budget: 20000`). To change the project-wide default, add this to `.synthadoc/config.toml`:
+> **Tuning the context budget:** `synthadoc_context` defaults to 10 000 tokens per pack. Pass `token_budget` in the tool call to override for a single request (e.g. `token_budget: 20000`). To change the project-wide default, set this under `[query]` in `.synthadoc/config.toml`:
 >
 > ```toml
 > [query]
@@ -5016,3 +5054,42 @@ If you see `embedding sync failed`, search keeps working on keywords alone and r
 - **Cross-wiki queries** use semantic search in each wiki that has it turned on ([Appendix L](#appendix-l--cross-wiki-queries)).
 
 How it works in detail: [design doc — Semantic search](design.md#semantic-search).
+
+---
+
+## Appendix O — Standalone Skills for Claude Code
+
+Synthadoc's document skills can be used on their own, with no wiki or server.
+
+**1. Add the skills to a project** (needs Node.js; add `--skill docx` for just one):
+
+```bash
+npx -y skills add axoviq-ai/synthadoc --agent claude-code
+```
+
+**2. Install their shared code, without Synthadoc's dependencies** (Python 3.11 or later, the same Python that Claude Code runs):
+
+```bash
+python -m pip install --no-deps synthadoc
+```
+
+This is not a working Synthadoc install: the `synthadoc` command does not run from it and `pip check` reports missing packages. Skip it if Synthadoc is already installed. pip may also warn in step 3 that `synthadoc` requires packages that are not installed. That is expected.
+
+**3. Install the libraries for the skills you use:**
+
+| Skill | Install | Also needed |
+|---|---|---|
+| `markdown`, `session` | nothing | |
+| `docx` | `python-docx` | |
+| `xlsx` | `openpyxl` | |
+| `pptx` | `python-pptx` | |
+| `pdf` | `pypdf pdfminer.six` | |
+| `url` | `httpx beautifulsoup4` (plus `pypdf pdfminer.six` for PDF links) | Network access |
+| `youtube` | `youtube-transcript-api` | Network access and a video with a transcript |
+| `web_search` | `tavily-python` | `TAVILY_API_KEY` environment variable |
+| `image` | nothing | Needs a vision model provider passed in Python, so Claude Code reads images itself |
+
+**4. Ask Claude to use a skill by name,** for example *"Use the docx skill on memo.docx"*. Claude should run a `python ... synthadoc.skills.<name>` command. If a module is missing it can install it, with your permission. If that command never runs, the answer did not come from the skill.
+
+`web_search` returns links, not page text. `session` leaves out very short turns, thinking and tool calls.
+

@@ -72,18 +72,18 @@ Open `~/wikis/aquaflow/.synthadoc/config.toml` in any text editor. The `[agents]
 ```toml
 [agents]
 default = { provider = "gemini", model = "gemini-2.5-flash-lite" }
-# Alternatives (uncomment and restart to switch):
-# default = { provider = "gemini",    model = "gemini-2.5-flash" }         # free tier: 10 RPM / 250 RPD
-# default = { provider = "gemini",    model = "gemini-1.5-flash" }         # free tier: 15 RPM / 1,500 RPD
-# default = { provider = "minimax",   model = "MiniMax-M3",  thinking = "disabled" }  # paid, M3 with thinking off (faster, cheaper)
-# default = { provider = "groq",      model = "llama-3.3-70b-versatile" }  # free tier, 100K tokens/day
-# default = { provider = "anthropic", model = "claude-sonnet-4-6" }        # paid, high quality
-# default = { provider = "anthropic", model = "claude-opus-4-8" }          # paid, highest quality (most capable)
-# default = { provider = "deepseek",  model = "deepseek-v4-flash" }        # paid, very cheap ($0.14/M in); text-only, no vision
-# default = { provider = "ollama",    model = "llama3.2" }                 # fully local, no API key; requires GPU — CPU-only is too slow for interactive use
-# default = { provider = "qwen",      model = "qwen-plus" }                # DashScope cloud API — set QWEN_API_KEY (https://bailian.console.aliyun.com/)
-# default = { provider = "claude-code" }                                   # no API key — uses your Claude Code subscription
-# default = { provider = "opencode" }                                      # no API key — uses your Opencode subscription
+# default = { provider = "anthropic", model = "claude-haiku-5-5" }
+# default = { provider = "anthropic", model = "claude-sonnet-5-5", effort = "low" }
+# default = { provider = "minimax", model = "MiniMax-M3", thinking = "disabled" }
+# default = { provider = "groq", model = "openai/gpt-oss-20b" }
+# default = { provider = "deepseek", model = "deepseek-flash", thinking = "disabled" }
+# default = { provider = "qwen", model = "qwen3.8-flash", thinking = "disabled" }
+# default = { provider = "kimi", model = "kimi-k3", thinking = "disabled" }
+# Local model, needs a GPU:
+# default = { provider = "ollama", model = "qwen3.5:4b", thinking = "disabled" }
+# No API key, uses your coding tool's sign-in:
+# default = { provider = "claude-code" }
+# default = { provider = "opencode", model = "opencode/big-pickle" }
 ```
 
 **To switch provider:**

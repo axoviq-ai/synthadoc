@@ -26,14 +26,22 @@ Fetches a web URL using `httpx`, strips navigation/script/style tags with
 `BeautifulSoup`, and returns clean body text. PDF URLs are extracted with
 `pypdf` (primary) and `pdfminer.six` (fallback).
 
-## Setup
+## How to run this skill
+
+Run this first, on its own, replacing `SOURCE` with the URL:
 
 ```bash
-pip install httpx beautifulsoup4
-
-# Optional — needed only if you ingest PDF URLs:
-pip install pypdf pdfminer.six
+python -X utf8 -c "import asyncio,sys; from synthadoc.skills.url.scripts.main import UrlSkill; print(asyncio.run(UrlSkill().extract(sys.argv[1])).text)" "SOURCE"
 ```
+
+Only on `ModuleNotFoundError`, install and run it again:
+
+```bash
+python -m pip install --no-deps synthadoc
+python -m pip install httpx beautifulsoup4 pypdf pdfminer.six
+```
+
+If it still fails, say why, and do not extract it another way unless the user asks.
 
 ## Standalone usage
 

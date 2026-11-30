@@ -23,11 +23,22 @@ license: AGPL-3.0-or-later
 Extracts text from `.pptx` files using `python-pptx`. Each slide is rendered
 as a titled section; speaker notes are appended when present.
 
-## Setup
+## How to run this skill
+
+Run this first, on its own, replacing `SOURCE` with the .pptx file path:
 
 ```bash
-pip install python-pptx
+python -X utf8 -c "import asyncio,sys; from synthadoc.skills.pptx.scripts.main import PptxSkill; print(asyncio.run(PptxSkill().extract(sys.argv[1])).text)" "SOURCE"
 ```
+
+Only on `ModuleNotFoundError`, install and run it again:
+
+```bash
+python -m pip install --no-deps synthadoc
+python -m pip install python-pptx
+```
+
+If it still fails, say why, and do not extract it another way unless the user asks.
 
 ## Standalone usage
 

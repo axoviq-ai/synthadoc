@@ -31,6 +31,22 @@ Extracts human-readable conversation turns from AI coding session history files
 
 Format is detected automatically from the first parseable line.
 
+## How to run this skill
+
+Run this first, on its own, replacing `SOURCE` with the session .jsonl file path:
+
+```bash
+python -X utf8 -c "import asyncio,sys; from synthadoc.skills.session.scripts.main import SessionSkill; print(asyncio.run(SessionSkill().extract(sys.argv[1])).text)" "SOURCE"
+```
+
+Only on `ModuleNotFoundError`, install and run it again:
+
+```bash
+python -m pip install --no-deps synthadoc
+```
+
+If it still fails, say why, and do not extract it another way unless the user asks.
+
 ## What gets extracted
 
 Only substantive conversation turns are kept:

@@ -186,7 +186,7 @@ async def tool_write_content_health_fix(
     }
 
     # Re-scan to verify and update the stored issue list.
-    remaining = scan_page(slug, content)
+    remaining = scan_page(slug, content, ctx.thin_section_min_words)
     page.content_health_issues = [asdict(i) for i in remaining]
 
     ctx.store.write_page(slug, page)
@@ -368,7 +368,7 @@ async def tool_rollback_content_health_fix(ctx: "WorkflowContext", slug: str) ->
 
     if not _has_snapshot(page.content_health_fix_record):
         page.content_health_fix_record = None
-        page.content_health_issues = [asdict(i) for i in scan_page(slug, page.content)]
+        page.content_health_issues = [asdict(i) for i in scan_page(slug, page.content, ctx.thin_section_min_words)]
         ctx.store.write_page(slug, page)
         if ctx.bump_epoch:
             ctx.bump_epoch()
@@ -398,7 +398,7 @@ async def tool_rollback_content_health_fix(ctx: "WorkflowContext", slug: str) ->
     restored_content = restore_result["restored_content"]
     page = ctx.store.read_page(slug)
     page.content_health_fix_record = None
-    page.content_health_issues = [asdict(i) for i in scan_page(slug, restored_content)]
+    page.content_health_issues = [asdict(i) for i in scan_page(slug, restored_content, ctx.thin_section_min_words)]
     ctx.store.write_page(slug, page)
 
     return {

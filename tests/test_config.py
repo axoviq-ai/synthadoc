@@ -821,3 +821,13 @@ def test_url_guard_flags_quoted_false_is_false(tmp_path, monkeypatch, key, env):
 def test_max_download_bytes_default_and_override(tmp_path):
     assert _load(tmp_path).ingest.max_download_bytes == 25 * 1024 * 1024
     assert _load(tmp_path, "[ingest]\nmax_download_bytes = 1048576\n").ingest.max_download_bytes == 1048576
+
+
+@pytest.mark.parametrize("value", ['"wiki.example.com"', "[1]", '["https://wiki.example.com"]',
+                                   '["wiki.example.com:443"]', '[""]'])
+def test_allowed_hosts_must_be_a_list_of_plain_names(tmp_path, value):
+    f = tmp_path / "config.toml"
+    f.write_text('[agents]\ndefault = { provider = "gemini", model = "m" }\n'
+                 f"[server]\nallowed_hosts = {value}\n")
+    with pytest.raises(ValueError, match="allowed_hosts"):
+        load_config(project_config=f)

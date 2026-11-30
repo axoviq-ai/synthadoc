@@ -24,11 +24,22 @@ caption system — no API key or audio download required. Optionally uses a
 vision-capable LLM to produce a structured summary (Overview, Topics,
 Key takeaways) before the raw transcript.
 
-## Setup
+## How to run this skill
+
+Run this first, on its own, replacing `SOURCE` with the video URL:
 
 ```bash
-pip install youtube-transcript-api
+python -X utf8 -c "import asyncio,sys; from synthadoc.skills.youtube.scripts.main import YoutubeSkill; print(asyncio.run(YoutubeSkill().extract(sys.argv[1])).text)" "SOURCE"
 ```
+
+Only on `ModuleNotFoundError`, install and run it again:
+
+```bash
+python -m pip install --no-deps synthadoc
+python -m pip install youtube-transcript-api
+```
+
+If it still fails, say why, and do not extract it another way unless the user asks.
 
 ## Standalone usage
 

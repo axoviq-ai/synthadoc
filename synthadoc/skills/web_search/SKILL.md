@@ -32,14 +32,29 @@ returns the top matching URLs. Your agent receives those URLs and decides
 what to do with them — fetch each one, display them, pass them to another
 skill, etc.
 
-## Setup
+## How to run this skill
 
-**1. Install the dependency:**
+Run this first, on its own, replacing `SOURCE` with your query, as `search for: your topic`:
+
 ```bash
-pip install tavily-python
+python -X utf8 -c "import asyncio,sys; from synthadoc.skills.web_search.scripts.main import WebSearchSkill; print(*asyncio.run(WebSearchSkill().extract(sys.argv[1])).metadata['child_sources'], sep=chr(10))" "SOURCE"
 ```
 
-**2. Set your Tavily API key** (free tier: 1,000 searches/month — sign up at
+It needs the `TAVILY_API_KEY` environment variable. It prints links, not page text:
+follow up with the `url` or `youtube` skill.
+
+Only on `ModuleNotFoundError`, install and run it again:
+
+```bash
+python -m pip install --no-deps synthadoc
+python -m pip install tavily-python
+```
+
+If it still fails, say why, and do not extract it another way unless the user asks.
+
+## Setup
+
+**1. Set your Tavily API key** (free tier: 1,000 searches/month — sign up at
 https://tavily.com, no credit card required):
 ```bash
 # macOS / Linux
@@ -52,7 +67,7 @@ set TAVILY_API_KEY=tvly-your-key-here
 $env:TAVILY_API_KEY = "tvly-your-key-here"
 ```
 
-**3. Optional — cap the number of results** (default: 20):
+**2. Optional — cap the number of results** (default: 20):
 ```bash
 export SYNTHADOC_WEB_SEARCH_MAX_RESULTS=10
 ```
