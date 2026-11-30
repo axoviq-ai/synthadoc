@@ -24,6 +24,27 @@ Extracts text from PDF files using `pypdf` as the primary parser, with
 `pdfminer.six` as a fallback for CJK fonts that pypdf cannot decode
 (detected when pypdf yields fewer than 50 characters per page on average).
 
+## How to run this skill
+
+Use the skill's own code. **Run this command first, on its own**, replacing `SOURCE`
+with the .pdf file path:
+
+```bash
+python -X utf8 -c "import asyncio,sys; from synthadoc.skills.pdf.scripts.main import PdfSkill; print(asyncio.run(PdfSkill().extract(sys.argv[1])).text)" "SOURCE"
+```
+
+**Only if it fails with `ModuleNotFoundError`**, install what is missing and run it again.
+The skill needs the Synthadoc package for its shared code, without Synthadoc's server or
+dependencies:
+
+```
+python -m pip install --no-deps synthadoc
+python -m pip install pypdf pdfminer.six
+```
+
+If it still fails, tell the user why and do not extract it another way unless they ask:
+an answer produced by other code looks the same but is not this skill's.
+
 ## Setup
 
 ```bash

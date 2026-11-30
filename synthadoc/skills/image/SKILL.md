@@ -28,6 +28,12 @@ license: AGPL-3.0-or-later
 Base64-encodes the image and passes it to a vision-capable LLM that extracts
 all text and key information. Returns the LLM's response as `result.text`.
 
+## Using this skill from an agent
+
+This skill's code needs a vision-capable provider passed in Python, so there is no command
+to run it on its own. An agent that can read images, such as Claude Code, should read the
+image file directly.
+
 ## Setup
 
 No pip dependency — the skill uses only the Python standard library plus a

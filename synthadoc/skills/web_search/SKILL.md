@@ -32,6 +32,30 @@ returns the top matching URLs. Your agent receives those URLs and decides
 what to do with them — fetch each one, display them, pass them to another
 skill, etc.
 
+## How to run this skill
+
+Use the skill's own code. **Run this command first, on its own**, replacing `SOURCE`
+with your query, as `search for: your topic`:
+
+```bash
+python -X utf8 -c "import asyncio,sys; from synthadoc.skills.web_search.scripts.main import WebSearchSkill; print(*asyncio.run(WebSearchSkill().extract(sys.argv[1])).metadata['child_sources'], sep=chr(10))" "SOURCE"
+```
+
+It needs the `TAVILY_API_KEY` environment variable. It prints links, not page text:
+follow up with the `url` or `youtube` skill.
+
+**Only if it fails with `ModuleNotFoundError`**, install what is missing and run it again.
+The skill needs the Synthadoc package for its shared code, without Synthadoc's server or
+dependencies:
+
+```
+python -m pip install --no-deps synthadoc
+python -m pip install tavily-python
+```
+
+If it still fails, tell the user why and do not extract it another way unless they ask:
+an answer produced by other code looks the same but is not this skill's.
+
 ## Setup
 
 **1. Install the dependency:**
