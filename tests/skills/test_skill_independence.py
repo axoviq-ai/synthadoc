@@ -8,7 +8,7 @@ longer calls, so it silently passed. These checks do not rely on import hooks:
 
 1. Static: every import in every skill (lazy ones too, relative ones resolved, literal
    dynamic imports included) may only reach ``synthadoc.skills.base`` or the skill's own
-   package.
+   package, plus the few leaf modules in ``_SHARED_LEAVES`` that need no engine dependency.
 2. Filesystem: each skill runs in a fresh interpreter whose ``synthadoc`` package is a
    stub containing ONLY ``skills/base.py`` and that one skill folder. Any import of core,
    agents, config, providers, storage, another skill, ... cannot resolve and fails.
@@ -41,12 +41,20 @@ def test_all_known_skills_are_discovered():
 
 # ---- 1. static scan ----------------------------------------------------------
 
+# Leaf modules of the shared security package a skill may use: one rule for the engine and
+# the standalone skill. ssrf needs only httpx, redact only the standard library.
+_SHARED_LEAVES = {"url": "synthadoc.security.ssrf", "session": "synthadoc.security.redact"}
+
+
 def _allowed(dotted: str, own: str | None) -> bool:
     if not (dotted == "synthadoc" or dotted.startswith("synthadoc.")):
         return True                                   # stdlib / third party
     if dotted in ("synthadoc", "synthadoc.skills"):
         return True                                   # the packages themselves
     if dotted == "synthadoc.skills.base" or dotted.startswith("synthadoc.skills.base."):
+        return True
+    leaf = _SHARED_LEAVES.get(own or "")
+    if leaf and (dotted == leaf or dotted.startswith(leaf + ".")):
         return True
     if own and (dotted == f"synthadoc.skills.{own}" or dotted.startswith(f"synthadoc.skills.{own}.")):
         return True
@@ -107,6 +115,8 @@ def test_the_scanner_catches_each_kind_of_violation(tmp_path):
         "def f():\n    from synthadoc.storage.wiki import WikiPage": True,   # lazy import
         "import importlib\nimportlib.import_module('synthadoc.agents.x')": True,
         "__import__('synthadoc.core')": True,
+        "from synthadoc.security.ssrf import make_fetcher": True,   # only the url skill may
+        "from synthadoc.security import secret_store": True,
         "from synthadoc.skills.base import BaseSkill": False,
         "from synthadoc.skills import base": False,
         "import os, json\nfrom pathlib import Path": False,

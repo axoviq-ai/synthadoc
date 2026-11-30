@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Paul Chen / axoviq.com
 from pptx import Presentation
-from synthadoc.skills.base import BaseSkill, ExtractedContent, SkillMeta
+from synthadoc.skills.base import BaseSkill, ExtractedContent, SkillMeta, check_office_file
 
 
 class PptxSkill(BaseSkill):
@@ -9,6 +9,7 @@ class PptxSkill(BaseSkill):
                      extensions=[".pptx"])
 
     async def extract(self, source: str) -> ExtractedContent:
+        check_office_file(source)
         try:
             prs = Presentation(source)
         except Exception as exc:

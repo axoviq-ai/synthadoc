@@ -5,10 +5,48 @@
 # the synthadoc package (e.g. when installed standalone into Claude Code or another agent).
 from __future__ import annotations
 
+import zipfile
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional, Union
+
+
+# Office files are zip archives. These bounds are far above real documents and keep one
+# file from exhausting memory when it is unpacked.
+MAX_OFFICE_XML_BYTES = 200 * 1024 * 1024
+MAX_OFFICE_TOTAL_BYTES = 1024 * 1024 * 1024
+_XML_SUFFIXES = (".xml", ".rels", ".vml")
+
+# Oldest pdfminer.six the skills will use.
+_PDFMINER_MINIMUM = 20251230
+
+
+def check_office_file(source: str) -> None:
+    """Raise ValueError if the Office file at *source* would unpack past the size limits.
+
+    A path that is missing or is not a zip archive is left for the parser to report.
+    """
+    try:
+        with zipfile.ZipFile(source) as archive:
+            members = archive.infolist()
+    except (OSError, zipfile.BadZipFile):
+        return
+    total = sum(m.file_size for m in members)
+    xml = sum(m.file_size for m in members if m.filename.lower().endswith(_XML_SUFFIXES))
+    if xml > MAX_OFFICE_XML_BYTES or total > MAX_OFFICE_TOTAL_BYTES:
+        raise ValueError(
+            f"'{source}' is too large to read: it unpacks to {total // (1024 * 1024)} MB "
+            f"({xml // (1024 * 1024)} MB of document XML)."
+        )
+
+
+def pdfminer_is_current() -> bool:
+    """True when the installed pdfminer.six is new enough to use."""
+    import pdfminer
+
+    version = str(getattr(pdfminer, "__version__", ""))[:8]
+    return version.isdigit() and int(version) >= _PDFMINER_MINIMUM
 
 
 @dataclass

@@ -177,6 +177,11 @@ class SessionSkill(BaseSkill):
         if fmt == "unknown":
             logger.info("session: unrecognised format in %s — falling back to Codex parser", path.name)
         raw_turns = _parse_claude_code(lines) if fmt == "claude_code" else _parse_codex(lines)
+        # Mask keys and passwords typed into the conversation, before anything is derived
+        # from the text (the suggested slug comes from the first user turn).
+        from synthadoc.security.redact import redact_credentials
+
+        raw_turns = [(role, redact_credentials(text)) for role, text in raw_turns]
 
         turns = [(role, text) for role, text in raw_turns if _is_substantive(role, text)]
 

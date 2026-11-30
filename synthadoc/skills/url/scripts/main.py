@@ -1,11 +1,14 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Paul Chen / axoviq.com
 import logging
+import os
 import tempfile
 import httpx
 from bs4 import BeautifulSoup
 from urllib.parse import urlparse
-from synthadoc.skills.base import BaseSkill, ExtractedContent, SkillMeta, DomainBlockedException
+from synthadoc.skills.base import (
+    BaseSkill, DomainBlockedException, ExtractedContent, SkillMeta, pdfminer_is_current,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -30,6 +33,23 @@ except ImportError:
     _SSL_CONTEXT = _ssl.create_default_context()  # fall back to system certs
 
 
+def _setting(name: str) -> bool:
+    return os.environ.get(name, "").strip().lower() in ("1", "true", "yes")
+
+
+def _standalone_fetcher():
+    """The fetcher used when no host injects one: the same guard Synthadoc applies.
+
+    It needs only httpx. A person running the skill can relax it with
+    SYNTHADOC_ALLOW_PRIVATE_URLS=1 (intranet and localhost) or
+    SYNTHADOC_TRUST_PROXY_ENV=1 (use HTTP(S)_PROXY).
+    """
+    from synthadoc.security.ssrf import UrlPolicy, make_fetcher
+
+    return make_fetcher(UrlPolicy(allow_private=_setting("SYNTHADOC_ALLOW_PRIVATE_URLS"),
+                                  trust_proxy_env=_setting("SYNTHADOC_TRUST_PROXY_ENV")))
+
+
 class UrlSkill(BaseSkill):
     meta = SkillMeta(name="url", description="Fetch and extract text from web URLs",
                      extensions=["https://", "http://"])
@@ -38,18 +58,14 @@ class UrlSkill(BaseSkill):
         super().__init__()
         self._fetch_timeout = fetch_timeout
         # Optional async callable fetch(url, *, headers, timeout, ssl_context) -> httpx.Response.
-        # A host application (Synthadoc) injects a hardened fetcher here; without one the
-        # skill fetches directly, so it still works with nothing outside synthadoc/skills.
+        # A host application (Synthadoc) injects a fetcher built from its configuration;
+        # without one the skill builds its own, see _standalone_fetcher.
         self._fetcher = fetcher
 
     async def _fetch(self, source: str) -> httpx.Response:
-        if self._fetcher is not None:
-            return await self._fetcher(
-                source, headers=_HEADERS, timeout=self._fetch_timeout, ssl_context=_SSL_CONTEXT)
-        async with httpx.AsyncClient(
-            follow_redirects=True, timeout=self._fetch_timeout, headers=_HEADERS, verify=_SSL_CONTEXT
-        ) as client:
-            return await client.get(source)
+        fetch = self._fetcher or _standalone_fetcher()
+        return await fetch(
+            source, headers=_HEADERS, timeout=self._fetch_timeout, ssl_context=_SSL_CONTEXT)
 
     async def extract(self, source: str) -> ExtractedContent:
         try:
@@ -89,7 +105,6 @@ class UrlSkill(BaseSkill):
         an empty ExtractedContent is returned so the job completes as 'skipped'
         rather than dying after 3 retries.
         """
-        import os
         import pypdf
 
         logging.getLogger("pypdf").setLevel(logging.ERROR)
@@ -119,6 +134,8 @@ class UrlSkill(BaseSkill):
 
             # --- pdfminer fallback ---
             try:
+                if not pdfminer_is_current():
+                    raise RuntimeError("pdfminer.six is out of date; upgrade it with pip")
                 from pdfminer.high_level import extract_text as pdfminer_extract
                 text = pdfminer_extract(tmp_path)
                 num_pages = 0  # pdfminer doesn't report page count cheaply

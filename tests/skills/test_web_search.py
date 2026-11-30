@@ -291,6 +291,7 @@ async def test_youtube_search_metadata_has_query(monkeypatch):
 # ── URL skill — non-YouTube pass-through ─────────────────────────────────────
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("fake_public_dns")
 async def test_url_skill_still_handles_non_youtube_urls():
     """Non-YouTube URLs must still be processed normally."""
     import respx, httpx

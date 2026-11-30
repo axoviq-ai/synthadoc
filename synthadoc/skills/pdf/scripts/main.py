@@ -5,7 +5,7 @@ import logging
 
 import pypdf
 
-from synthadoc.skills.base import BaseSkill, ExtractedContent, SkillMeta
+from synthadoc.skills.base import BaseSkill, ExtractedContent, SkillMeta, pdfminer_is_current
 
 logger = logging.getLogger(__name__)
 
@@ -82,6 +82,9 @@ class PdfSkill(BaseSkill):
 
     def _extract_pdfminer(self, source: str) -> str:
         try:
+            if not pdfminer_is_current():
+                logger.warning("pdfminer.six is out of date and is not used; upgrade it with pip")
+                return ""
             from pdfminer.high_level import extract_text
             return extract_text(source) or ""
         except Exception as exc:

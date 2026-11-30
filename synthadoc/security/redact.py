@@ -142,6 +142,48 @@ def redact_text(text: Any) -> Any:
     return out
 
 
+# ---- content masking --------------------------------------------------------------------
+# For text that is kept and read (a transcript), unlike redact_text, which is for logs and
+# may mask freely. Only things that look like a real credential are replaced, so code such
+# as "token = tokenizer.next()" and ordinary sentences stay as written.
+_PRIVATE_KEY_RE = re.compile(
+    r"-----BEGIN [A-Z ]{0,30}PRIVATE KEY-----[\s\S]{0,10000}?-----END [A-Z ]{0,30}PRIVATE KEY-----")
+_URL_PASSWORD_RE = re.compile(r"([A-Za-z][A-Za-z0-9+.\-]{1,20}://[^/\s:@]{0,100}):[^/\s@]{1,200}@")
+_AUTH_VALUE_RE = re.compile(
+    r"(?i)\b((?:bearer|authorization\s{0,5}[:=]\s{0,5}basic)\s{1,5})"
+    r"(?=[A-Za-z._~+/=\-]{0,200}[0-9])[A-Za-z0-9._~+/=\-]{12,}")
+_ASSIGNED_RE = re.compile(
+    r"(?i)(?<![A-Za-z0-9])"
+    r"((?:password|passwd|pwd|secret|token|api[_\-]?key|apikey|access[_\-]?key)(?![A-Za-z0-9_\-]))"
+    r"""(["']?\s{0,5}[:=]\s{0,5})"""
+    r"""(?:(["'])([^"'\r\n]{8,200})\3"""
+    r"""|([A-Za-z0-9_\-+/=!@#$%^&*~]{8,200})(?![A-Za-z0-9_.(\[]))""")
+
+
+def _mask_assigned(match: "re.Match[str]") -> str:
+    quote = match.group(3) or ""
+    value = match.group(4) if quote else match.group(5)
+    # Words and identifiers without a digit are far more often prose or code than a secret.
+    if not any(c.isdigit() for c in value) or value == _MASK:
+        return match.group(0)
+    return f"{match.group(1)}{match.group(2)}{quote}{_MASK}{quote}"
+
+
+def redact_credentials(text: str) -> str:
+    """Mask keys, tokens, passwords and private keys in content, leaving the rest as it is.
+
+    Best effort: a secret with no recognisable shape or name next to it is not found.
+    """
+    if not text:
+        return text
+    out = _PRIVATE_KEY_RE.sub(_MASK, text)
+    out = _URL_PASSWORD_RE.sub(lambda m: m.group(1) + ":" + _MASK + "@", out)
+    out = _AUTH_VALUE_RE.sub(lambda m: m.group(1) + _MASK, out)
+    for pattern in _TOKEN_PATTERNS:
+        out = pattern.sub(_MASK, out)
+    return _ASSIGNED_RE.sub(_mask_assigned, out)
+
+
 def _mask_query(query: str) -> str:
     return _PARAM_RE.sub(_mask_param, "&" + query)[1:] if query else query
 
