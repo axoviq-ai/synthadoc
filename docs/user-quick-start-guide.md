@@ -5091,5 +5091,7 @@ This is not a working Synthadoc install: the `synthadoc` command does not run fr
 
 **4. Ask Claude to use a skill by name,** for example *"Use the docx skill on memo.docx"*. Claude should run a `python ... synthadoc.skills.<name>` command. If a module is missing it can install it, with your permission. If that command never runs, the answer did not come from the skill.
 
+**If Claude Code blocks the install** (this can happen in auto mode), run the commands from steps 2 and 3 yourself in a terminal, using the same Python, then ask Claude again.
+
 `web_search` returns links, not page text. `session` leaves out very short turns, thinking and tool calls.
 
