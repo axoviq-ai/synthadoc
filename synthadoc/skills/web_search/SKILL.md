@@ -34,8 +34,7 @@ skill, etc.
 
 ## How to run this skill
 
-Use the skill's own code. **Run this command first, on its own**, replacing `SOURCE`
-with your query, as `search for: your topic`:
+Run this first, on its own, replacing `SOURCE` with your query, as `search for: your topic`:
 
 ```bash
 python -X utf8 -c "import asyncio,sys; from synthadoc.skills.web_search.scripts.main import WebSearchSkill; print(*asyncio.run(WebSearchSkill().extract(sys.argv[1])).metadata['child_sources'], sep=chr(10))" "SOURCE"
@@ -44,26 +43,18 @@ python -X utf8 -c "import asyncio,sys; from synthadoc.skills.web_search.scripts.
 It needs the `TAVILY_API_KEY` environment variable. It prints links, not page text:
 follow up with the `url` or `youtube` skill.
 
-**Only if it fails with `ModuleNotFoundError`**, install what is missing and run it again.
-The skill needs the Synthadoc package for its shared code, without Synthadoc's server or
-dependencies:
+Only on `ModuleNotFoundError`, install and run it again:
 
-```
+```bash
 python -m pip install --no-deps synthadoc
 python -m pip install tavily-python
 ```
 
-If it still fails, tell the user why and do not extract it another way unless they ask:
-an answer produced by other code looks the same but is not this skill's.
+If it still fails, say why, and do not extract it another way unless the user asks.
 
 ## Setup
 
-**1. Install the dependency:**
-```bash
-pip install tavily-python
-```
-
-**2. Set your Tavily API key** (free tier: 1,000 searches/month — sign up at
+**1. Set your Tavily API key** (free tier: 1,000 searches/month — sign up at
 https://tavily.com, no credit card required):
 ```bash
 # macOS / Linux
@@ -76,7 +67,7 @@ set TAVILY_API_KEY=tvly-your-key-here
 $env:TAVILY_API_KEY = "tvly-your-key-here"
 ```
 
-**3. Optional — cap the number of results** (default: 20):
+**2. Optional — cap the number of results** (default: 20):
 ```bash
 export SYNTHADOC_WEB_SEARCH_MAX_RESULTS=10
 ```
