@@ -1274,6 +1274,8 @@ If that shows `0.0.0.0` or `[::]`, remove the container (`docker rm -f history-o
 - Tunnel over SSH: `ssh -L 7070:127.0.0.1:7070 user@server`, then open `http://127.0.0.1:7070/app/`, or
 - Publish on a VPN interface's address only, in place of `127.0.0.1`
 
+Keep whatever you put in front (proxy, SSH or VPN) up to date: it is the part that faces the network.
+
 **Behind a reverse proxy,** add the public name to the wiki's `.synthadoc/config.toml` and restart, otherwise the Web UI's requests are refused as coming from another website:
 
 ```toml
