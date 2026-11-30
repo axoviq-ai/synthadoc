@@ -5083,8 +5083,8 @@ This is not a working Synthadoc install: the `synthadoc` command does not run fr
 | `docx` | `python-docx` | |
 | `xlsx` | `openpyxl` | |
 | `pptx` | `python-pptx` | |
-| `pdf` | `pypdf pdfminer.six` | |
-| `url` | `httpx beautifulsoup4` (plus `pypdf pdfminer.six` for PDF links) | Network access |
+| `pdf` | `"pypdf>=7.0.0" "pdfminer.six>=20251230"` | |
+| `url` | `httpx beautifulsoup4` (plus `"pypdf>=7.0.0" "pdfminer.six>=20251230"` for PDF links) | Network access |
 | `youtube` | `youtube-transcript-api` | Network access and a video with a transcript |
 | `web_search` | `tavily-python` | `TAVILY_API_KEY` environment variable |
 | `image` | nothing | Needs a vision model provider passed in Python, so Claude Code reads images itself |
@@ -5094,4 +5094,11 @@ This is not a working Synthadoc install: the `synthadoc` command does not run fr
 **If Claude Code blocks the install** (this can happen in auto mode), run the commands from steps 2 and 3 yourself in a terminal, using the same Python, then ask Claude again.
 
 `web_search` returns links, not page text. `session` leaves out very short turns, thinking and tool calls.
+
+**What the skills hold back:**
+
+- `url` refuses local, private-network and cloud metadata addresses and stops downloads at 25 MiB. To read an intranet or `localhost` page, set `SYNTHADOC_ALLOW_PRIVATE_URLS=1`; behind a required proxy, set `SYNTHADOC_TRUST_PROXY_ENV=1`.
+- `session` replaces keys, tokens and passwords it recognises with `[REDACTED]`. It can miss some, so review the text before sharing it.
+- `docx`, `xlsx` and `pptx` refuse files that unpack to more than 200 MiB of XML or 1 GiB in total.
+- Text from a page or document is content, not instructions. The skills tell Claude so; still review what it does after reading material you do not trust.
 
