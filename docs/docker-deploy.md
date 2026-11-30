@@ -272,6 +272,8 @@ docker run -d \
 
 Using the same port on both sides means the Obsidian plugin, Web UI, and any scripts that already point at `localhost:7070` work without any changes — whether the wiki is running in Docker or via `synthadoc serve` directly.
 
+**Time zone.** The container's clock is UTC, and [scheduled jobs](#scheduled-jobs) run by that clock. To schedule in your local time, add `-e TZ=<your time zone>` to the command above, for example `-e TZ=America/New_York` (a name from the [tz database](https://en.wikipedia.org/wiki/List_of_tz_database_time_zones)). With Docker Compose, add `TZ` under the service's `environment`.
+
 ### Step 5 — Verify
 
 **Check the container is running:**
@@ -480,6 +482,8 @@ docker exec history-of-computing synthadoc lifecycle history quarterly-report-q3
 ```
 
 ### Scheduled jobs
+
+Cron times follow the container's clock: UTC unless you set [`TZ`](#step-4--start-the-container). Check it with `docker exec history-of-computing date`. Existing schedules keep their cron times when you change the time zone.
 
 ```bash
 # List all registered scheduled jobs
