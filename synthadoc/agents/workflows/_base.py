@@ -235,6 +235,8 @@ class WorkflowContext:
     # Used by cost-estimate tools to substitute "Covered by coding tool subscription"
     # for the dollar figure — CLI providers bill via their own subscription, not per-token.
     is_cli_provider: bool = False
+    # [content_health] thin_section_min_words, for rescans after a workflow write.
+    thin_section_min_words: int = 40
     # Unique ID for this workflow run — used as the confirm registry key so
     # two concurrent runs on the same session_id don't clobber each other's gates.
     run_id: str = field(default_factory=lambda: str(_uuid.uuid4()))

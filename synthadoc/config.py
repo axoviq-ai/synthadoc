@@ -683,6 +683,13 @@ def _raw_to_config(raw: dict, source_has_agents: bool) -> Config:
         custom_patterns=list(sec.get("custom_patterns", [])),
     )
 
+    # --- content_health ---
+    hl = raw.get("content_health", {})
+    content_health = ContentHealthConfig(
+        token_budget=int(hl.get("token_budget", 50_000)),
+        thin_section_min_words=int(hl.get("thin_section_min_words", 40)),
+    )
+
     # --- auth ---
     auth = _parse_auth(raw.get("auth", {}))
 
@@ -704,6 +711,7 @@ def _raw_to_config(raw: dict, source_has_agents: bool) -> Config:
         chat=chat,
         security=security,
         auth=auth,
+        content_health=content_health,
         hooks=hooks,
         wikis=wikis,
     )

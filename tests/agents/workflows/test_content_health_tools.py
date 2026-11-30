@@ -21,6 +21,7 @@ from synthadoc.storage.wiki import LifecycleState, WikiPage, WikiStorage
 
 def _make_ctx(store):
     ctx = MagicMock(spec=WorkflowContext)
+    ctx.thin_section_min_words = 40
     ctx.store = store
     ctx.audit_db = MagicMock()
     # snapshot_if_changed returns True (new snapshot taken)
