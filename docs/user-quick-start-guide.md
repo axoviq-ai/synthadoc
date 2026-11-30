@@ -5046,7 +5046,7 @@ npx -y skills add axoviq-ai/synthadoc --agent claude-code
 python -m pip install --no-deps synthadoc
 ```
 
-This is not a working Synthadoc install: the `synthadoc` command does not run from it and `pip check` reports missing packages. Skip it if Synthadoc is already installed.
+This is not a working Synthadoc install: the `synthadoc` command does not run from it and `pip check` reports missing packages. Skip it if Synthadoc is already installed. pip may also warn in step 3 that `synthadoc` requires packages that are not installed. That is expected.
 
 **3. Install the libraries for the skills you use:**
 
