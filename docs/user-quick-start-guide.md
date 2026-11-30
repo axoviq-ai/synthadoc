@@ -1,6 +1,6 @@
 # Synthadoc User Quick-Start Guide
 
-**Version: v1.5.4 (Community Edition)**
+**Version: v1.5.5 (Community Edition)**
 
 This guide walks you through the **History of Computing** demo wiki — a fully wired
 Synthadoc environment with 13 pre-built pages and six raw source files that cover every
@@ -61,6 +61,7 @@ major engine feature. No setup beyond following the steps below is required.
 - [Appendix L — Cross-Wiki Queries](#appendix-l--cross-wiki-queries)
 - [Appendix M — Run the Demo in Docker](#appendix-m--run-the-demo-in-docker)
 - [Appendix N — Semantic search](#appendix-n--semantic-search)
+- [Appendix O — Standalone Skills for Claude Code](#appendix-o--standalone-skills-for-claude-code)
 
 ---
 
@@ -4159,7 +4160,9 @@ Synthadoc binds to `127.0.0.1` (localhost) by default. This means:
 - **No remote access** — the server is only reachable from the same machine. Other hosts on your network cannot connect.
 - **No authentication** — any process on the same machine can reach the API. Do not change the bind address to `0.0.0.0` on a shared or networked machine without adding a reverse proxy with authentication in front.
 
-If you need remote access (e.g. connecting from a different machine), put Synthadoc behind a reverse proxy (nginx, Caddy) and require authentication at the proxy layer — do not expose port 7070 directly.
+The server also refuses requests that a web browser makes on behalf of another website, and on its default address it answers only to `127.0.0.1` and `localhost`.
+
+If you need remote access (e.g. connecting from a different machine), add the public name to `[server] allowed_hosts` in the wiki's `.synthadoc/config.toml` (for example `allowed_hosts = ["wiki.example.com"]`), then put Synthadoc behind a reverse proxy (nginx, Caddy) and require authentication at the proxy layer — do not expose port 7070 directly.
 
 ---
 
@@ -5024,3 +5027,42 @@ If you see `embedding sync failed`, search keeps working on keywords alone and r
 - **Cross-wiki queries** use semantic search in each wiki that has it turned on ([Appendix L](#appendix-l--cross-wiki-queries)).
 
 How it works in detail: [design doc — Semantic search](design.md#semantic-search).
+
+---
+
+## Appendix O — Standalone Skills for Claude Code
+
+Synthadoc's document skills can be used on their own, with no wiki or server.
+
+**1. Add the skills to a project** (needs Node.js; add `--skill docx` for just one):
+
+```bash
+npx -y skills add axoviq-ai/synthadoc --agent claude-code
+```
+
+**2. Install their shared code, without Synthadoc's dependencies** (Python 3.11 or later, the same Python that Claude Code runs):
+
+```bash
+python -m pip install --no-deps synthadoc
+```
+
+This is not a working Synthadoc install: the `synthadoc` command does not run from it and `pip check` reports missing packages. Skip it if Synthadoc is already installed.
+
+**3. Install the libraries for the skills you use:**
+
+| Skill | Install | Also needed |
+|---|---|---|
+| `markdown`, `session` | nothing | |
+| `docx` | `python-docx` | |
+| `xlsx` | `openpyxl` | |
+| `pptx` | `python-pptx` | |
+| `pdf` | `pypdf pdfminer.six` | |
+| `url` | `httpx beautifulsoup4` (plus `pypdf pdfminer.six` for PDF links) | Network access |
+| `youtube` | `youtube-transcript-api` | Network access and a video with a transcript |
+| `web_search` | `tavily-python` | `TAVILY_API_KEY` environment variable |
+| `image` | nothing | Needs a vision model provider passed in Python, so Claude Code reads images itself |
+
+**4. Ask Claude to use a skill by name,** for example *"Use the docx skill on memo.docx"*. Claude should run a `python ... synthadoc.skills.<name>` command. If a module is missing it can install it, with your permission. If that command never runs, the answer did not come from the skill.
+
+`web_search` returns links, not page text. `session` leaves out very short turns, thinking and tool calls.
+

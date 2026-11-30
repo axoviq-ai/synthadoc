@@ -1,6 +1,6 @@
 # Synthadoc — Design Document
 
-**Version:** 1.5.4
+**Version:** 1.5.5
 **Audience:** Product users who want to understand how the system works; developers adding features, skills, and plugins.
 
 **Document owners:** Paul Chen, William Johnason
@@ -1094,6 +1094,7 @@ These apply whether or not authentication is on (`integration/request_guard.py`)
 
 - **Requests for another website are refused.** A browser request whose `Origin` is neither the server's own pages nor in the CORS list (the Obsidian plugin and local development ports), or that carries `Sec-Fetch-Site: cross-site` / `same-site` without an `Origin`, gets `403`. The CLI, MCP clients and other wikis send neither header. Opening `/app` or `/health` from a link still works.
 - **A server bound to this machine answers only to this machine's names:** `127.0.0.1`, `localhost`, `::1`, and any `host` the registry gives for this wiki. A server bound to the network (including inside Docker) accepts any name, so there the browser rule is the only one of the two that applies.
+- **Reverse proxy:** list the names the proxy serves the wiki under in `[server] allowed_hosts` (`["wiki.example.com"]`). They are accepted as `Host` and as a page's `Origin`, whether or not the proxy rewrites `Host`.
 - **Page names stay inside their folder.** Staged-page and lifecycle routes accept only a name that is a file directly in the wiki's pages folder.
 
 ### Background worker
@@ -4966,6 +4967,17 @@ Pull the new image and re-create the container; wiki data lives on the host (for
 ---
 
 ## Appendix A — Release Feature Index
+
+### v1.5.5
+
+**Upgrading is recommended.**
+
+- **Requests from other websites are refused,** and a server on its default address answers only to this machine's names. Behind a reverse proxy, set `[server] allowed_hosts`.
+- **Tighter limits** on page names, on scheduling from chat (`lint run`, `scaffold`, `ingest`) and on where MCP export writes (`<wiki>/exports/`).
+- **Docker** instructions publish the port on `127.0.0.1` only; re-create containers made from earlier instructions.
+- **Standalone skills** now say how to install and run their own code.
+- **Fixes:** ingest no longer holds a page lock across an await; a trusted routing scope no longer reports a false knowledge gap; the adversarial gate says why it skipped; a truncated fallback page is marked; quoted secrets are masked whole in logs.
+- Authentication and role-based access are in progress and not available in this release.
 
 ### v1.5.3
 

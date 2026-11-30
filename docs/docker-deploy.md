@@ -644,19 +644,19 @@ curl http://localhost:7070/health
 
 **Windows:**
 ```bat
-docker pull chenp/synthadoc:1.5.4
-docker run -d --name history-of-computing -v "%USERPROFILE%\wikis\history-of-computing:/wiki" -p 127.0.0.1:7070:7070 --env-file "%USERPROFILE%\wikis\.env" chenp/synthadoc:1.5.4
+docker pull chenp/synthadoc:1.5.5
+docker run -d --name history-of-computing -v "%USERPROFILE%\wikis\history-of-computing:/wiki" -p 127.0.0.1:7070:7070 --env-file "%USERPROFILE%\wikis\.env" chenp/synthadoc:1.5.5
 ```
 
 **Linux / macOS:**
 ```bash
-docker pull chenp/synthadoc:1.5.4
+docker pull chenp/synthadoc:1.5.5
 docker run -d \
   --name history-of-computing \
   -v ~/wikis/history-of-computing:/wiki \
   -p 127.0.0.1:7070:7070 \
   --env-file ~/wikis/.env \
-  chenp/synthadoc:1.5.4
+  chenp/synthadoc:1.5.5
 ```
 
 ### Viewing logs
@@ -1270,9 +1270,18 @@ If that shows `0.0.0.0` or `[::]`, remove the container (`docker rm -f history-o
 
 **To reach it from another machine,** do not simply drop the address:
 
-- Put a reverse proxy (nginx, Traefik, Caddy) with TLS and authentication in front of it, or
+- Put a reverse proxy (nginx, Traefik, Caddy) with TLS and authentication in front of it, and tell Synthadoc the name it is served under (see below), or
 - Tunnel over SSH: `ssh -L 7070:127.0.0.1:7070 user@server`, then open `http://127.0.0.1:7070/app/`, or
 - Publish on a VPN interface's address only, in place of `127.0.0.1`
+
+**Behind a reverse proxy,** add the public name to the wiki's `.synthadoc/config.toml` and restart, otherwise the Web UI's requests are refused as coming from another website:
+
+```toml
+[server]
+allowed_hosts = ["wiki.example.com"]
+```
+
+Synthadoc refuses requests a browser makes for any other website. A server run directly with `synthadoc serve` on its default address also answers only to `127.0.0.1`, `localhost` and the names listed here.
 
 **`allow_external_paths` and reverse proxies:** do **not** set `allow_external_paths = true` (or `SYNTHADOC_ALLOW_EXTERNAL_PATHS=1`) on any instance reachable through a reverse proxy. When a proxy forwards requests to the container over loopback, every remote caller appears to come from `127.0.0.1`. That made the old IP-based guard ineffective; the flag is now a server-side config key precisely to prevent that. Leave it `false` (the default) on any proxy-fronted deployment. It is only safe to enable on a purely local `synthadoc serve` instance where no proxy or loopback bridge exists between the network and the server process.
 
