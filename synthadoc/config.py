@@ -192,6 +192,9 @@ class ServerConfig:
     # or loopback bridge that could relay remote requests as 127.0.0.1.
     # This is an operator-level deployment decision, not a per-request flag.
     allow_external_paths: bool = False
+    # Names a reverse proxy serves this wiki under, e.g. ["wiki.example.com"]. Requests from
+    # the web console behind the proxy are accepted for these names.
+    allowed_hosts: list[str] = field(default_factory=list)
 
     # Permit URL ingest and lint URL checks to reach private and loopback addresses
     # (intranet wikis, http://localhost docs). Cloud-metadata addresses and every local
@@ -443,6 +446,15 @@ def _build_default_agents_config() -> AgentsConfig:
 # ---------------------------------------------------------------------------
 
 
+def _parse_allowed_hosts(value: object) -> list[str]:
+    """``[server] allowed_hosts``: plain host names, no scheme, port or path."""
+    if not isinstance(value, list) or not all(
+            isinstance(v, str) and v and not any(c in v for c in "/:@ *") for v in value):
+        raise ValueError('[server] allowed_hosts must be a list of host names, '
+                         'for example ["wiki.example.com"], without scheme or port.')
+    return [v.lower() for v in value]
+
+
 def _parse_server_flag(sv: dict, key: str, env_var: str) -> bool:
     """Resolve a boolean [server] security flag with correct precedence.
 
@@ -588,6 +600,7 @@ def _raw_to_config(raw: dict, source_has_agents: bool) -> Config:
         client_stream_timeout_seconds=int(sv.get("client_stream_timeout_seconds", 120)),
         allow_external_paths=_parse_server_flag(
             sv, "allow_external_paths", "SYNTHADOC_ALLOW_EXTERNAL_PATHS"),
+        allowed_hosts=_parse_allowed_hosts(sv.get("allowed_hosts", [])),
         allow_private_urls=_parse_server_flag(
             sv, "allow_private_urls", "SYNTHADOC_ALLOW_PRIVATE_URLS"),
         trust_proxy_env=_parse_server_flag(

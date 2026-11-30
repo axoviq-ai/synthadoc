@@ -33,12 +33,16 @@ class RequestGuard:
     """Pure ASGI, so it covers mounted apps and does not buffer streams."""
 
     def __init__(self, app, allowed_origins: Iterable[str],
-                 allowed_hosts: Optional[Iterable[str]] = None) -> None:
+                 allowed_hosts: Optional[Iterable[str]] = None,
+                 proxy_names: Iterable[str] = ()) -> None:
         self.app = app
         self._origins = frozenset(allowed_origins)
+        # Configured by the operator for a reverse proxy: trusted as a page's origin too,
+        # because a proxy may rewrite Host and the two would then not match.
+        self._proxy_names = frozenset(n.lower() for n in proxy_names)
         # None: the server is reachable by names we cannot know, so any is accepted.
         self._hosts = None if allowed_hosts is None else frozenset(
-            h.lower().strip("[]") for h in allowed_hosts)
+            h.lower().strip("[]") for h in allowed_hosts) | self._proxy_names
         self._refused = _Quiet(logging.WARNING)
 
     async def __call__(self, scope, receive, send):
@@ -64,6 +68,8 @@ class RequestGuard:
             if origin in self._origins:
                 return None
             parts = urlsplit(origin)
+            if parts.scheme in ("http", "https") and (parts.hostname or "") in self._proxy_names:
+                return None
             if host and parts.scheme in ("http", "https") and parts.netloc.lower() == host.lower():
                 return None                                  # the server's own pages
         elif headers.get(b"sec-fetch-site") not in ("cross-site", "same-site"):

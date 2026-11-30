@@ -1125,7 +1125,8 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
     # Outside authentication, inside CORS: applies with enforcement off too, and a refused
     # request never reaches a key check or a route.
     app.add_middleware(RequestGuard, allowed_origins=_origins,
-                       allowed_hosts=_answering_names(wiki_root, bind_host))
+                       allowed_hosts=_answering_names(wiki_root, bind_host),
+                       proxy_names=cfg.server.allowed_hosts)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=_origins,

@@ -111,6 +111,33 @@ def test_serve_tells_the_app_where_it_is_bound():
     assert "bind_host=cfg.server.host" in inspect.getsource(serve.serve_cmd)
 
 
+# ---------------------------------------------------------------- behind a reverse proxy
+
+def _proxied(tmp_wiki, bind):
+    config = tmp_wiki / ".synthadoc" / "config.toml"
+    existing = config.read_text() if config.exists() else ""
+    config.write_text(existing + '\n[server]\nallowed_hosts = ["Wiki.Example.com"]\n')
+    return TestClient(create_app(wiki_root=tmp_wiki, bind_host=bind), base_url=BASE)
+
+
+@pytest.mark.parametrize("bind", ["127.0.0.1", "0.0.0.0"])
+@pytest.mark.parametrize("host", ["127.0.0.1:7070", "wiki.example.com"],
+                         ids=["proxy-rewrites-host", "proxy-keeps-host"])
+def test_a_configured_name_works_through_a_proxy(tmp_wiki, home, bind, host):
+    headers = {"Host": host, "Origin": "https://wiki.example.com", "Sec-Fetch-Site": "same-origin"}
+    with _proxied(tmp_wiki, bind) as c:
+        assert c.get("/status", headers=headers).status_code == 200
+        assert c.post("/jobs/cancel-pending", headers=headers).status_code == 200
+
+
+def test_a_configured_name_trusts_nothing_else(tmp_wiki, home):
+    with _proxied(tmp_wiki, "127.0.0.1") as c:
+        for origin in ("https://wiki.example.com.evil.example", "https://evil.example",
+                       "ftp://wiki.example.com"):
+            assert c.get("/status", headers={"Origin": origin}).status_code == 403, origin
+        assert c.get("/status", headers={"Host": "other.example.com"}).status_code == 403
+
+
 # ---------------------------------------------------------------- names stay inside
 
 BAD = ["..%5C..%5C..%5Cvictim", "..%5Cvictim", "sub%5Cpage", "%2E%2E", "C%3Avictim"]
