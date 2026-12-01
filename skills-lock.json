@@ -1,65 +1,75 @@
 {
-  "version": 1,
+  "version": 2,
   "skills": {
     "docx": {
       "source": "axoviq-ai/synthadoc",
+      "commit": "a785be7b5b585b2aaa67b0bb0fb343e88cb1b390",
       "sourceType": "github",
       "skillPath": "synthadoc/skills/docx/SKILL.md",
-      "computedHash": "f0382b9466eac16e8faa2da47e5c2d65c3f40cd8c0398652e70eed6a704833dd"
+      "computedHash": "94fa4e20da058988f76a91e8b8f3a2575952c0ed3b16a0cb52434f0f2b945318"
     },
     "image": {
       "source": "axoviq-ai/synthadoc",
+      "commit": "a785be7b5b585b2aaa67b0bb0fb343e88cb1b390",
       "sourceType": "github",
       "skillPath": "synthadoc/skills/image/SKILL.md",
-      "computedHash": "735a3f96e2b0a2cf861c91927a750175c234919107e5712ec9afb2b6f1d5821a"
+      "computedHash": "3ad0435a2b5b44db2de81e5865fc216ee815823d03e5a8eb0e6c0c34a64df392"
     },
     "markdown": {
       "source": "axoviq-ai/synthadoc",
+      "commit": "a785be7b5b585b2aaa67b0bb0fb343e88cb1b390",
       "sourceType": "github",
       "skillPath": "synthadoc/skills/markdown/SKILL.md",
-      "computedHash": "5bfc0c1c5c34249ca7923cbff276a094453b033ae3de42aff6c531fbc2afa1ff"
+      "computedHash": "64947695b81e6901ab9db2cd2a02fd40bf006f1fcf3bf949a1bc4630965d67bc"
     },
     "pdf": {
       "source": "axoviq-ai/synthadoc",
+      "commit": "a785be7b5b585b2aaa67b0bb0fb343e88cb1b390",
       "sourceType": "github",
       "skillPath": "synthadoc/skills/pdf/SKILL.md",
-      "computedHash": "307a86e1ac353cee1e216d3bfb45599404ec8e5ddbe81ac8882dcacdca7dc8e6"
+      "computedHash": "a9ec223bdede562324c2a4546509f0ca227d2a607f7aa4d08f5bf1ee814b5c6b"
     },
     "pptx": {
       "source": "axoviq-ai/synthadoc",
+      "commit": "a785be7b5b585b2aaa67b0bb0fb343e88cb1b390",
       "sourceType": "github",
       "skillPath": "synthadoc/skills/pptx/SKILL.md",
-      "computedHash": "72fc7544332e7a3b77414adcdf845e9190a3a7f318a26829dca383502cd216e9"
+      "computedHash": "c79fe70de99e0d3d3dadac91b4f0c9a96444ad825331915b658af2d483259ba4"
     },
     "session": {
       "source": "axoviq-ai/synthadoc",
+      "commit": "a785be7b5b585b2aaa67b0bb0fb343e88cb1b390",
       "sourceType": "github",
       "skillPath": "synthadoc/skills/session/SKILL.md",
-      "computedHash": "134cff0c31614ebb6860ed59134807d6745cebd43eaccaa0ddc5b385fa22cafe"
+      "computedHash": "e74391002f1ad238bec65aa28573c9e505bf41aa6638f83a6f369d69308cea21"
     },
     "url": {
       "source": "axoviq-ai/synthadoc",
+      "commit": "a785be7b5b585b2aaa67b0bb0fb343e88cb1b390",
       "sourceType": "github",
       "skillPath": "synthadoc/skills/url/SKILL.md",
-      "computedHash": "e268f81fe8d38b0196b6fa11b1e7879e98d7b49dcbc3e9776f156e9476b68f54"
+      "computedHash": "56681c2dc2c6fb62908bcfe9c77da985c519d6c9d5971a4df5f265180623f4c6"
     },
     "web_search": {
       "source": "axoviq-ai/synthadoc",
+      "commit": "a785be7b5b585b2aaa67b0bb0fb343e88cb1b390",
       "sourceType": "github",
       "skillPath": "synthadoc/skills/web_search/SKILL.md",
-      "computedHash": "04c69b218f4c492e32d10d608b45bb38b7a6bb0325dfdf36ce0efa3e65b140cd"
+      "computedHash": "85883764dfc16fcf3c375def5b0b8aab651837431c679b8cd8b0eafed2f4d811"
     },
     "xlsx": {
       "source": "axoviq-ai/synthadoc",
+      "commit": "a785be7b5b585b2aaa67b0bb0fb343e88cb1b390",
       "sourceType": "github",
       "skillPath": "synthadoc/skills/xlsx/SKILL.md",
-      "computedHash": "a232890d983be7779d3127c151ba9b1391ed7a90ee28659c976c653fbbd17028"
+      "computedHash": "ac5cdcd437a873773b5f855fb0677d520d75f7ea50619c52e4f202b82d2d8e61"
     },
     "youtube": {
       "source": "axoviq-ai/synthadoc",
+      "commit": "a785be7b5b585b2aaa67b0bb0fb343e88cb1b390",
       "sourceType": "github",
       "skillPath": "synthadoc/skills/youtube/SKILL.md",
-      "computedHash": "7ec87715ce12f5ed5c4c4b3ba6346b9a85aaeabe599f8fdc482358ee1244fd1f"
+      "computedHash": "b27a4e8cfeb875da011636d07c5294527c96cb4177a62091c2e9eb3eacf1ab84"
     }
   }
 }

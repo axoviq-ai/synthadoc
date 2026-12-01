@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 William Johnason / axoviq.com
-"""The URL skill takes an injected fetcher; it never imports the guard itself.
+"""The URL skill takes an injected fetcher, and builds a guarded one when given none.
 
-Synthadoc injects ``make_fetcher(policy)``. Used standalone (no fetcher) the skill
-keeps its plain httpx behaviour and needs nothing outside synthadoc/skills.
+Synthadoc injects ``make_fetcher(policy)`` built from its configuration. Used standalone the
+skill applies the same guard with default settings; it needs only httpx.
 """
 from __future__ import annotations
 
@@ -90,8 +90,14 @@ async def test_skill_passes_its_headers_timeout_and_ssl_context_to_the_fetcher()
 
 
 @respx.mock
-async def test_standalone_skill_without_a_fetcher_uses_plain_httpx_and_no_dns():
-    # No fake_public_dns fixture: reaching the resolver would need real network.
+async def test_standalone_skill_without_a_fetcher_fetches_a_public_page(fake_public_dns):
     respx.get("https://example.com/").mock(return_value=httpx.Response(200, text=HTML))
     result = await UrlSkill().extract("https://example.com/")
     assert "doc body" in result.text
+
+
+async def test_an_injected_fetcher_ignores_the_standalone_settings(monkeypatch):
+    # the host's configuration decides, not the environment
+    monkeypatch.setenv("SYNTHADOC_ALLOW_PRIVATE_URLS", "1")
+    with pytest.raises(SsrfBlocked):
+        await _guarded().extract("http://127.0.0.1:1/")

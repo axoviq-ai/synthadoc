@@ -1,2 +1,2 @@
-pypdf
-pdfminer.six
+pypdf>=7.0.0
+pdfminer.six>=20251230

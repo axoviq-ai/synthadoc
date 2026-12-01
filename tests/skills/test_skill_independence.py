@@ -7,8 +7,8 @@ server. The old in-process check hid imports with a meta-path hook that Python 3
 longer calls, so it silently passed. These checks do not rely on import hooks:
 
 1. Static: every import in every skill (lazy ones too, relative ones resolved, literal
-   dynamic imports included) may only reach ``synthadoc.skills.base`` or the skill's own
-   package.
+   dynamic imports included) may only reach the shared modules of ``synthadoc/skills/``
+   (``_SHARED``) or the skill's own package.
 2. Filesystem: each skill runs in a fresh interpreter whose ``synthadoc`` package is a
    stub containing ONLY ``skills/base.py`` and that one skill folder. Any import of core,
    agents, config, providers, storage, another skill, ... cannot resolve and fails.
@@ -41,12 +41,16 @@ def test_all_known_skills_are_discovered():
 
 # ---- 1. static scan ----------------------------------------------------------
 
+# Modules every skill may use, all directly under synthadoc/skills/.
+_SHARED = ("base", "net_guard", "masking")
+
+
 def _allowed(dotted: str, own: str | None) -> bool:
     if not (dotted == "synthadoc" or dotted.startswith("synthadoc.")):
         return True                                   # stdlib / third party
     if dotted in ("synthadoc", "synthadoc.skills"):
         return True                                   # the packages themselves
-    if dotted == "synthadoc.skills.base" or dotted.startswith("synthadoc.skills.base."):
+    if any(dotted == f"synthadoc.skills.{m}" or dotted.startswith(f"synthadoc.skills.{m}.") for m in _SHARED):
         return True
     if own and (dotted == f"synthadoc.skills.{own}" or dotted.startswith(f"synthadoc.skills.{own}.")):
         return True
@@ -85,7 +89,8 @@ def _skill_files():
     for name in SKILL_NAMES:
         for path in sorted((SKILLS_DIR / name).rglob("*.py")):
             yield pytest.param(path, name, id=path.relative_to(SKILLS_DIR).as_posix())
-    yield pytest.param(SKILLS_DIR / "base.py", None, id="base.py")
+    for module in _SHARED:
+        yield pytest.param(SKILLS_DIR / f"{module}.py", None, id=f"{module}.py")
 
 
 @pytest.mark.parametrize("path, own", list(_skill_files()))
@@ -107,6 +112,8 @@ def test_the_scanner_catches_each_kind_of_violation(tmp_path):
         "def f():\n    from synthadoc.storage.wiki import WikiPage": True,   # lazy import
         "import importlib\nimportlib.import_module('synthadoc.agents.x')": True,
         "__import__('synthadoc.core')": True,
+        "from synthadoc.security.ssrf import make_fetcher": True,
+        "from synthadoc.skills.net_guard import make_fetcher": False,
         "from synthadoc.skills.base import BaseSkill": False,
         "from synthadoc.skills import base": False,
         "import os, json\nfrom pathlib import Path": False,
@@ -166,7 +173,8 @@ def _build_stub_tree(root: Path, name: str) -> None:
     skills.mkdir(parents=True)
     (pkg / "__init__.py").write_text("", encoding="utf-8")          # stub: no version lookup
     shutil.copy2(SKILLS_DIR / "__init__.py", skills / "__init__.py")
-    shutil.copy2(SKILLS_DIR / "base.py", skills / "base.py")
+    for module in _SHARED:
+        shutil.copy2(SKILLS_DIR / f"{module}.py", skills / f"{module}.py")
     shutil.copytree(SKILLS_DIR / name, skills / name, ignore=shutil.ignore_patterns("__pycache__"))
 
 
@@ -192,3 +200,61 @@ def test_skill_runs_with_only_the_shared_base_and_its_own_folder(tmp_path, name)
             pytest.fail(f"skill '{name}' needs Synthadoc module '{missing}', which is not part of the skill")
         pytest.skip(f"third-party dependency '{missing}' is not installed here")
     assert result["leaked"] == [], f"skill '{name}' pulled in Synthadoc modules: {result['leaked']}"
+
+
+# Importing is not enough: these two do real work through a shared module.
+_USE = r'''
+import asyncio, importlib, sys
+tmp, name, source = sys.argv[1:4]
+sys.path.insert(0, tmp)
+mod = importlib.import_module(f"synthadoc.skills.{name}.scripts.main")
+cls = getattr(mod, name.title() + "Skill")
+try:
+    print("TEXT", asyncio.run(cls().extract(source)).text)
+except Exception as exc:
+    print("ERROR", type(exc).__name__)
+outside = [m for m in sys.modules if m.startswith("synthadoc.") and not m.startswith("synthadoc.skills")]
+print("OUTSIDE", outside)
+'''
+
+
+@pytest.mark.parametrize("name, source, expected", [
+    ("session", "s.jsonl", "[REDACTED]"),
+    ("url", "http://127.0.0.1:1/", "ERROR SsrfBlocked"),
+])
+def test_skill_does_its_work_with_only_the_skills_folder(tmp_path, name, source, expected):
+    if name == "url":
+        pytest.importorskip("httpx")
+        pytest.importorskip("bs4")
+    else:
+        text = "my key is " + "sk-" + "a1" * 15 + " please look"
+        source = str(tmp_path / source)
+        Path(source).write_text(json.dumps({"role": "user", "content": text}), encoding="utf-8")
+    _build_stub_tree(tmp_path / "stub", name)
+    proc = subprocess.run([sys.executable, "-E", "-P", "-c", _USE, str(tmp_path / "stub"), name, source],
+                          capture_output=True, text=True, timeout=120)
+    assert expected in proc.stdout, proc.stdout + proc.stderr[-1200:]
+    assert "OUTSIDE []" in proc.stdout, proc.stdout
+
+
+# The whole folder, not only the skills' own code: nothing under skills/ may reach outside it.
+@pytest.mark.parametrize("path", sorted(SKILLS_DIR.rglob("*.py")),
+                         ids=lambda p: p.relative_to(SKILLS_DIR).as_posix())
+def test_no_file_under_skills_imports_synthadoc_code_outside_it(path):
+    package = list(path.relative_to(REPO_ROOT).with_suffix("").parts[:-1])
+    outside = []
+    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+        names = []
+        if isinstance(node, ast.Import):
+            names = [a.name for a in node.names]
+        elif isinstance(node, ast.ImportFrom):
+            if node.level:
+                names = [".".join(package[: len(package) - node.level + 1] + ([node.module] if node.module else []))]
+            elif node.module == "synthadoc":
+                names = [f"synthadoc.{a.name}" for a in node.names]
+            else:
+                names = [node.module]
+        outside += [n for n in names if (n == "synthadoc" or n.startswith("synthadoc."))
+                    and n != "synthadoc.skills" and not n.startswith("synthadoc.skills.")]
+    assert not outside, outside
+

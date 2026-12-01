@@ -9,7 +9,7 @@ Intended environment (see the skills-standalone job in .github/workflows/ci.yml)
     python scripts/check_standalone_skills.py
 
 It imports and constructs every skill, really runs the ones that need no network or API key
-(markdown, xlsx, docx, pptx, and url against a local server), and fails if any non-skill
+(markdown, xlsx, docx, pptx, session, and url against a local server), and fails if any non-skill
 Synthadoc module (core, agents, config, ...) was imported along the way. Exit code 1 on any
 failure, so a regression cannot slip through.
 """
@@ -19,6 +19,8 @@ import asyncio
 import http.server
 import importlib
 import inspect
+import json
+import os
 import sys
 import tempfile
 import threading
@@ -69,7 +71,12 @@ def _make_files(work: Path) -> dict:
     pr = pptx.Presentation()
     pr.slides.add_slide(pr.slide_layouts[5]).shapes.title.text = "Slide title text"
     pr.save(work / "t.pptx")
-    return {"markdown": (str(md), "Hello standalone skill"), "xlsx": (str(work / "t.xlsx"), "a, b"),
+    turns = [("user", "please explain the standalone check"),
+             ("assistant", "It runs each skill from the installed wheel. " * 5)]
+    session = work / "s.jsonl"
+    session.write_text("\n".join(json.dumps({"type": r, "message": {"role": r, "content": t}})
+                                 for r, t in turns), encoding="utf-8")
+    return {"session": (str(session), "installed wheel"), "markdown": (str(md), "Hello standalone skill"), "xlsx": (str(work / "t.xlsx"), "a, b"),
             "docx": (str(work / "t.docx"), "Hello from a Word document"),
             "pptx": (str(work / "t.pptx"), "Slide title text")}
 
@@ -99,8 +106,15 @@ def main() -> int:
     server = http.server.HTTPServer(("127.0.0.1", 0), _Page)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     runs = dict(_make_files(work))
-    runs["url"] = (f"http://127.0.0.1:{server.server_address[1]}/", "Hello from a local web page")
+    local = f"http://127.0.0.1:{server.server_address[1]}/"
+    runs["url"] = (local, "Hello from a local web page")
     try:
+        try:
+            asyncio.run(_construct(_skill_class("url")).extract(local))
+            failures.append("url: a local address was fetched without the user allowing it")
+        except Exception as exc:  # noqa: BLE001
+            print(f"ok    url: local address refused by default ({type(exc).__name__})")
+        os.environ["SYNTHADOC_ALLOW_PRIVATE_URLS"] = "1"      # for the run below
         for name, (source, expected) in runs.items():
             try:
                 out = asyncio.run(_construct(_skill_class(name)).extract(source))

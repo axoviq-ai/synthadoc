@@ -55,6 +55,7 @@ async def test_markdown_skill_extracts(tmp_path):
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("fake_public_dns")
 async def test_url_skill_fetches(tmp_path):
     import respx, httpx
     from synthadoc.skills.url.scripts.main import UrlSkill
@@ -68,6 +69,7 @@ async def test_url_skill_fetches(tmp_path):
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("fake_public_dns")
 async def test_url_skill_raises_on_404():
     import respx, httpx
     from synthadoc.skills.url.scripts.main import UrlSkill
@@ -78,6 +80,7 @@ async def test_url_skill_raises_on_404():
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("fake_public_dns")
 async def test_url_skill_raises_on_connection_error():
     import respx, httpx
     from synthadoc.skills.url.scripts.main import UrlSkill
@@ -88,6 +91,7 @@ async def test_url_skill_raises_on_connection_error():
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("fake_public_dns")
 async def test_url_skill_raises_domain_blocked_on_403():
     """403/401/429 responses must raise DomainBlockedException, not HTTPStatusError."""
     import respx, httpx
@@ -102,6 +106,7 @@ async def test_url_skill_raises_domain_blocked_on_403():
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("fake_public_dns")
 async def test_url_skill_ssl_error_skips_gracefully():
     """SSL ConnectError returns empty ExtractedContent instead of raising."""
     import respx, httpx
@@ -116,6 +121,7 @@ async def test_url_skill_ssl_error_skips_gracefully():
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("fake_public_dns")
 async def test_url_skill_connect_timeout_propagates():
     """ConnectTimeout propagates so the orchestrator can retry with backoff."""
     import respx, httpx
@@ -127,6 +133,7 @@ async def test_url_skill_connect_timeout_propagates():
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("fake_public_dns")
 async def test_url_skill_read_error_propagates():
     """ReadError propagates so the orchestrator can retry with backoff."""
     import respx, httpx
@@ -138,6 +145,7 @@ async def test_url_skill_read_error_propagates():
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("fake_public_dns")
 async def test_url_skill_extracts_pdf_via_content_type():
     """URLs served with application/pdf content-type route to PDF extraction."""
     import respx, httpx

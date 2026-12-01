@@ -29,8 +29,7 @@ ALLOWED = {
     "cli/web.py": "CLI probing its own web UI on loopback",
     "cli/plugin.py": "CLI downloading release assets from a fixed GitHub URL on the operator's machine",
     "providers/ollama.py": "operator-configured provider URL, not user input",
-    "skills/url/scripts/main.py":
-        "standalone fallback when no hardened fetcher is injected; Synthadoc always injects the guarded one (SkillAgent)",
+    "skills/net_guard.py": "the SSRF guard itself; synthadoc.security.ssrf is this module",
     "skills/youtube/scripts/main.py": "oEmbed request to a fixed host; the video id is URL-encoded",
 }
 # The guard itself and the demo scripts (not server code) are not scanned.

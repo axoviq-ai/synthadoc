@@ -18,9 +18,11 @@ import threading
 from typing import Any, Iterable, Optional, Union
 from urllib.parse import parse_qsl, urlsplit, urlunsplit
 
+from synthadoc.skills.masking import MASK as _MASK
+from synthadoc.skills.masking import TOKEN_PATTERNS as _TOKEN_PATTERNS
+
 logger = logging.getLogger("synthadoc.security.redact")
 
-_MASK = "[REDACTED]"
 _NOT_MASKED = r"(?!\[REDACTED\])"
 
 _USERINFO_RE = re.compile(r"([A-Za-z][A-Za-z0-9+.\-]{1,20}://)[^/\s@]+@")
@@ -30,18 +32,6 @@ _HEADER_RE = re.compile(
     r"""(?i)\b(authorization|proxy-authorization|cookie|set-cookie)(["']?+\s*+[:=]\s*+["']?+)"""
     + _NOT_MASKED + r"""[^\r\n"',}]*""")
 _BEARER_RE = re.compile(r"(?i)\b(bearer\s+)" + _NOT_MASKED + r"[A-Za-z0-9._~+/=\-]{8,}")
-_TOKEN_PATTERNS = tuple(re.compile(p) for p in (
-    r"\bsk-ant-[A-Za-z0-9_\-]{20,}",
-    r"\bsk-[A-Za-z0-9_\-]{20,}",
-    r"\btvly-[A-Za-z0-9_\-]{16,}",
-    r"\bAIza[0-9A-Za-z_\-]{30,}",
-    r"\bgsk_[A-Za-z0-9]{20,}",
-    r"\bgh[pousr]_[A-Za-z0-9]{30,}",
-    r"\bxox[abprs]-[A-Za-z0-9\-]{10,}",
-    r"\bAKIA[0-9A-Z]{16}\b",
-    r"\beyJ[A-Za-z0-9_\-]{5,}\.[A-Za-z0-9_\-]{5,}\.[A-Za-z0-9_\-]{5,}",
-    r"(?<![A-Za-z0-9])sd_[A-Za-z0-9]+_[A-Za-z0-9_\-]{16,}",   # not \b: "MY_KEY_sd_..." must match
-))
 _PARAM_RE = re.compile(r"""([?&;#])([A-Za-z0-9_.\-]{1,40})=([^&#\s"'<>]*)""")
 # A quoted value is masked whole, spaces and punctuation included: a passphrase such as
 # {"password": "correct horse battery"} must not leave its later words behind. A quote that

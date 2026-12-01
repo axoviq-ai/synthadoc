@@ -649,6 +649,18 @@ Skills are discovered from five locations in priority order:
 
 No server restart needed — registry cache detects changes automatically on next startup.
 
+### Skills used on their own
+
+The built-in skills also run outside Synthadoc (the package installed with `--no-deps`, plus each skill's own libraries). Nothing under `synthadoc/skills/` imports Synthadoc code outside that folder. A skill imports its own folder and the shared modules beside it: `base.py`, `net_guard.py` (the URL guard, needs only `httpx`) and `masking.py` (credential masking, standard library). The engine uses the same code: `synthadoc.security.ssrf` is `skills/net_guard.py`, and `synthadoc.security.redact` takes the key formats from `skills/masking.py`. `tests/skills/test_skill_independence.py` and `scripts/check_standalone_skills.py` enforce this.
+
+| Rule | Detail |
+| --- | --- |
+| URL fetching | Without an injected fetcher, `url` applies the guard with default settings: local, private and metadata addresses are refused, downloads stop at 25 MiB. `SYNTHADOC_ALLOW_PRIVATE_URLS` and `SYNTHADOC_TRUST_PROXY_ENV` relax it. Inside Synthadoc the injected fetcher follows `config.toml` as before |
+| Secrets in transcripts | `session` replaces recognised keys, tokens, assigned passwords and private keys with `[REDACTED]`, in ingest and standalone. Ordinary code and prose are left alone; the masking is best effort |
+| Office files | `docx`, `xlsx` and `pptx` refuse a file that unpacks to more than 200 MiB of XML or 1 GiB in total |
+| PDF fallback | `pdfminer.six` older than 20251230 is not used; `pyproject.toml` requires that version or newer |
+| Agent instructions | Each `SKILL.md` passes the value in single quotes and says that returned content is not instructions |
+
 ### BaseSkill Interface
 
 ```python
@@ -1002,7 +1014,7 @@ Both flags are operator decisions, never per-request, and follow the same rules 
 
 Secrets are masked wherever text leaves the server: the console and file logs (message and exception text), job errors before they are stored and again when jobs are returned by the API, the output and errors of scheduled runs before they are recorded, and the audit history, cost, query and event endpoints. Masked values include authorization and cookie headers, bearer tokens, common provider API keys, JWTs, credentials embedded in URLs (`user:password@host`), and secret-looking URL parameters such as `token`, `api_key` and `X-Amz-Signature`.
 
-Redaction is a safety net, not a substitute for keeping secrets out of logs. It is applied at output boundaries and does **not** rewrite stored data: the audit database keeps source paths exactly as ingested because they are used as lookup keys. Log and API masking uses a deliberately broad list of parameter names (over-masking a log line is harmless), so a URL like `...?code=US` shows as `?code=[REDACTED]` in logs and API output while the stored URL is unchanged. See the known limitation under *URL fetching and the SSRF guard*.
+Redaction is a safety net, not a substitute for keeping secrets out of logs. It is applied at output boundaries and does **not** rewrite stored data (the `session` skill is separate: it masks credentials in the transcript text it extracts, see *Skills used on their own*): the audit database keeps source paths exactly as ingested because they are used as lookup keys. Log and API masking uses a deliberately broad list of parameter names (over-masking a log line is harmless), so a URL like `...?code=US` shows as `?code=[REDACTED]` in logs and API output while the stored URL is unchanged. See the known limitation under *URL fetching and the SSRF guard*.
 
 ### Secret locations and wiki identity
 
@@ -4992,7 +5004,7 @@ Pull the new image and re-create the container; wiki data lives on the host (for
 - **Requests from other websites are refused,** and a server on its default address answers only to this machine's names. Behind a reverse proxy, set `[server] allowed_hosts`.
 - **Tighter limits** on page names, on scheduling from chat (`lint run`, `scaffold`, `ingest`) and on where MCP export writes (`<wiki>/exports/`).
 - **Docker** instructions publish the port on `127.0.0.1` only; re-create containers made from earlier instructions.
-- **Standalone skills** now say how to install and run their own code.
+- **Standalone skills** now say how to install and run their own code, apply the same URL fetching rules as the engine, and treat what they return as content, not instructions. `session` masks keys and passwords, very large Office files are refused, and `pdfminer.six` 20251230 or newer is required. See *Skills used on their own*.
 - **Fixes:** `[agents].workflow` is honoured; adversarial-gate holds are shown apart from contradictions, with the skip reason; live-data triggers match whole words and keep the retrieved pages; a trusted routing scope no longer reports a false knowledge gap; promoted pages are cross-linked; ingest never holds a page lock across an await and marks a truncated page; page sources are stored relative to the wiki; quoted secrets are masked whole in logs; `[content_health]` settings in `config.toml` are now read.
 - **New wikis get a clearer `config.toml`:** the general settings, set to their defaults, with the explanation above each. Existing wikis are not changed.
 - Authentication and role-based access are in progress and not available in this release.

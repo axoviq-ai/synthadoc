@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Paul Chen / axoviq.com
 import openpyxl
-from synthadoc.skills.base import BaseSkill, ExtractedContent, SkillMeta
+from synthadoc.skills.base import BaseSkill, ExtractedContent, SkillMeta, check_office_file
 
 
 class XlsxSkill(BaseSkill):
@@ -16,6 +16,7 @@ class XlsxSkill(BaseSkill):
                 for row in csv.reader(f):
                     rows.append(", ".join(row))
             return ExtractedContent(text="\n".join(rows), source_path=source, metadata={})
+        check_office_file(source)
         try:
             wb = openpyxl.load_workbook(source, read_only=True, data_only=True)
         except Exception as exc:
