@@ -13,9 +13,9 @@ import httpx
 import pytest
 import respx
 
-from synthadoc.security.redact import redact_credentials
-from synthadoc.security.ssrf import ResponseTooLarge, SsrfBlocked
 from synthadoc.skills import base
+from synthadoc.skills.masking import redact_credentials
+from synthadoc.skills.net_guard import ResponseTooLarge, SsrfBlocked
 from synthadoc.skills.docx.scripts.main import DocxSkill
 from synthadoc.skills.pptx.scripts.main import PptxSkill
 from synthadoc.skills.session.scripts.main import SessionSkill
@@ -76,6 +76,14 @@ async def test_the_user_setting_never_opens_the_cloud_metadata_address(monkeypat
     monkeypatch.setenv("SYNTHADOC_ALLOW_PRIVATE_URLS", "1")
     with pytest.raises(SsrfBlocked):
         await UrlSkill().extract("http://169.254.169.254/latest/")
+
+
+def test_the_security_package_names_are_the_same_code():
+    from synthadoc.security import redact, ssrf
+    from synthadoc.skills import masking, net_guard
+
+    assert ssrf is net_guard
+    assert redact._TOKEN_PATTERNS is masking.TOKEN_PATTERNS
 
 
 # ── secrets in session transcripts ─────────────────────────────────────────────

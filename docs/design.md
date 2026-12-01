@@ -651,7 +651,7 @@ No server restart needed — registry cache detects changes automatically on nex
 
 ### Skills used on their own
 
-The built-in skills also run outside Synthadoc (the package installed with `--no-deps`, plus each skill's own libraries). A skill imports only `skills/base.py` and its own folder, with two leaf modules of the security package as the exception, so that one rule serves both uses: `url` uses `security/ssrf.py` (needs only `httpx`) and `session` uses `security/redact.py` (standard library). `tests/skills/test_skill_independence.py` and `scripts/check_standalone_skills.py` enforce this.
+The built-in skills also run outside Synthadoc (the package installed with `--no-deps`, plus each skill's own libraries). Nothing under `synthadoc/skills/` imports Synthadoc code outside that folder. A skill imports its own folder and the shared modules beside it: `base.py`, `net_guard.py` (the URL guard, needs only `httpx`) and `masking.py` (credential masking, standard library). The engine uses the same code: `synthadoc.security.ssrf` is `skills/net_guard.py`, and `synthadoc.security.redact` takes the key formats from `skills/masking.py`. `tests/skills/test_skill_independence.py` and `scripts/check_standalone_skills.py` enforce this.
 
 | Rule | Detail |
 | --- | --- |

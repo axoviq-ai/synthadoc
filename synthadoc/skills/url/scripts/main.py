@@ -9,6 +9,7 @@ from urllib.parse import urlparse
 from synthadoc.skills.base import (
     BaseSkill, DomainBlockedException, ExtractedContent, SkillMeta, pdfminer_is_current,
 )
+from synthadoc.skills.net_guard import UrlPolicy, make_fetcher
 
 logger = logging.getLogger(__name__)
 
@@ -44,8 +45,6 @@ def _standalone_fetcher():
     SYNTHADOC_ALLOW_PRIVATE_URLS=1 (intranet and localhost) or
     SYNTHADOC_TRUST_PROXY_ENV=1 (use HTTP(S)_PROXY).
     """
-    from synthadoc.security.ssrf import UrlPolicy, make_fetcher
-
     return make_fetcher(UrlPolicy(allow_private=_setting("SYNTHADOC_ALLOW_PRIVATE_URLS"),
                                   trust_proxy_env=_setting("SYNTHADOC_TRUST_PROXY_ENV")))
 

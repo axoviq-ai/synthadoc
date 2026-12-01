@@ -9,9 +9,8 @@ Intended environment (see the skills-standalone job in .github/workflows/ci.yml)
     python scripts/check_standalone_skills.py
 
 It imports and constructs every skill, really runs the ones that need no network or API key
-(markdown, xlsx, docx, pptx, session, and url against a local server), and fails if any
-Synthadoc module other than the skills and two leaf security modules was imported along
-the way. Exit code 1 on any
+(markdown, xlsx, docx, pptx, session, and url against a local server), and fails if any non-skill
+Synthadoc module (core, agents, config, ...) was imported along the way. Exit code 1 on any
 failure, so a regression cannot slip through.
 """
 from __future__ import annotations
@@ -128,9 +127,8 @@ def main() -> int:
     finally:
         server.shutdown()
 
-    leaves = {"synthadoc.security", "synthadoc.security.ssrf", "synthadoc.security.redact"}
     leaked = sorted(m for m in sys.modules if m.startswith("synthadoc") and m != "synthadoc"
-                    and not m.startswith("synthadoc.skills") and m not in leaves)
+                    and not m.startswith("synthadoc.skills"))
     if leaked:
         failures.append(f"non-skill Synthadoc modules were imported: {leaked}")
 

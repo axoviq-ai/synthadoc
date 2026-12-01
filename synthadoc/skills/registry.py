@@ -8,10 +8,13 @@ from pathlib import Path
 
 import yaml
 
-from synthadoc.utils import load_yaml
 from synthadoc.skills.base import SkillMeta, Triggers
 
 logger = logging.getLogger(__name__)
+
+# Safe loading, with libyaml's faster parser when PyYAML has it. Kept here, not taken from
+# synthadoc.utils: nothing under skills/ imports Synthadoc code outside it.
+_YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 
 _REQUIRED = {"name", "version", "description", "entry", "triggers"}
 _CACHE_VERSION = 1
@@ -33,7 +36,7 @@ def parse_skill_md(skill_dir: Path) -> SkillMeta:
     if len(parts) < 3:
         raise SkillManifestError(f"{skill_md}: unterminated frontmatter block")
     try:
-        fm = load_yaml(parts[1]) or {}
+        fm = yaml.load(parts[1], Loader=_YAML_LOADER) or {}
     except yaml.YAMLError as exc:
         raise SkillManifestError(f"{skill_md}: invalid YAML — {exc}") from exc
     missing = _REQUIRED - fm.keys()
