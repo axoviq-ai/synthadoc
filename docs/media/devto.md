@@ -2,6 +2,7 @@
 
 All Synthadoc-related articles published on DEV.to.
 
+- [10 document skills for Claude Code, no server and no wiki: a hands-on guide](https://dev.to/peter-white-1492/10-document-skills-for-claude-code-no-server-and-no-wiki-a-hands-on-guide-1g60)
 - [Should our LLM wiki use vector search? We benchmarked it before deciding](https://dev.to/peter-white-1492/should-our-llm-wiki-use-vector-search-we-benchmarked-it-before-deciding-fkf)
 - [Harnessing the Nondeterministic Machine: Practical Lessons in Agentic AI Hardening](https://dev.to/paul_chen_90371fe7426cb44/harnessing-the-nondeterministic-machine-practical-lessons-in-agentic-ai-hardening-8bo)
 - [Hallucination Is an Architecture Problem, Not Only a Prompt Problem](https://dev.to/paul_chen_90371fe7426cb44/hallucination-is-an-architecture-problem-not-only-a-prompt-problem-51p8)
