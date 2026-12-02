@@ -140,3 +140,23 @@ def test_action_re_matches_broader_schedule_phrasings(question):
     (issue #612) — including an unrelated 'schedule' sense; a false positive is
     safe, since extraction returning action='none' falls through to normal Q&A."""
     assert _ACTION_RE.search(question), question
+
+
+@pytest.mark.parametrize("question", [
+    "schdule list",
+    "please schdule a lint run",
+    "can you schdule scaffold every day",
+])
+def test_action_re_tolerates_the_missing_e_schedule_typo(question):
+    """A one-letter typo of 'schedule' must still route to the action agent.
+
+    A live test found "schdule list" falling through to Q&A, which then
+    fabricated a stale schedule table from conversation history (wrong dates,
+    stale "last result") instead of answering from the live schedule list."""
+    assert _ACTION_RE.search(question), question
+
+
+@pytest.mark.parametrize("word", ["scholar", "school", "schnitzel", "scheme"])
+def test_action_re_typo_tolerance_does_not_catch_unrelated_words(word):
+    """The typo-tolerant schedule pattern must not fire on unrelated sch* words."""
+    assert not _ACTION_RE.search(word), word

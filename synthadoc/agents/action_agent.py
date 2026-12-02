@@ -186,7 +186,10 @@ _ACTION_RE = re.compile(
     # normal Q&A when extraction returns action="none" (see query_agent.py), so this
     # is deliberately broad: the code-level check in chat_schedule.py (not this regex
     # or the extraction prompt) is what decides whether a request may be scheduled.
-    r"|\bschedul\w*\b"
+    # sch\w*dul\w* (not schedul\w*) so a one-letter typo like "schdule" still matches —
+    # a live test found "schdule list" falling through to Q&A, which then fabricated a
+    # stale schedule table from conversation history instead of routing correctly.
+    r"|\bsch\w*dul\w*\b"
     r"|\bschedule\s+(add|a|an|daily|weekly|hourly|every|at)\b"
     r"|\b(add|create|register)\b.{0,80}\bschedul"
     r"|\b(list|show|display|view)\b.{0,20}\bschedul"
