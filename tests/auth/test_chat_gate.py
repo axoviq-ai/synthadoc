@@ -9,9 +9,10 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from fastapi.testclient import TestClient
 
-from synthadoc.agents.action_agent import READ_ONLY_ACTIONS, ActionAgent
+from synthadoc.agents.action_agent import ActionAgent
 from synthadoc.agents.query_agent import QueryAgent
 from synthadoc.auth import keys
+from synthadoc.auth.scope_map import ACTION_SCOPES
 from synthadoc.auth.store import AuthStore
 from synthadoc.core.orchestrator import Orchestrator
 from synthadoc.integration.http_server import create_app
@@ -36,8 +37,24 @@ def _untouched(orch):
     orch._queue.enqueue.assert_not_called()
 
 
-def test_the_read_only_list_is_exactly_the_decided_four():
-    assert READ_ONLY_ACTIONS == {"lint_report", "wiki_status", "job_list", "job_status"}
+def _scopes(role):
+    return frozenset(keys.scopes_for_role(role))
+
+
+@pytest.mark.parametrize("role", ["viewer", "contributor", "operator", "admin"])
+@pytest.mark.parametrize("action", sorted(ACTION_SCOPES))
+async def test_an_action_runs_only_with_the_scope_it_needs(tmp_path, role, action):
+    agent, _ = _agent(tmp_path, scopes=_scopes(role))
+    with patch.object(ActionAgent, "_perform", new=AsyncMock()) as perform:
+        perform.return_value = MagicMock(message="ok")
+        result = await agent._dispatch(action, {"source": "x"})
+    if ACTION_SCOPES[action] in _scopes(role):
+        perform.assert_awaited_once()
+    else:
+        perform.assert_not_called()
+        assert "not permitted" in result.message.lower()
+        assert ACTION_SCOPES[action] in result.message
+        assert result.success is True
 
 
 @pytest.mark.parametrize("action", CHANGING)
@@ -50,13 +67,23 @@ async def test_an_agent_not_told_otherwise_runs_nothing(tmp_path, action):
     _untouched(orch)
 
 
-@pytest.mark.parametrize("action", sorted(READ_ONLY_ACTIONS))
-async def test_read_only_actions_need_no_permission(tmp_path, action):
-    agent, _ = _agent(tmp_path)
+async def test_an_action_nobody_listed_is_refused_even_to_admin(tmp_path):
+    agent, _ = _agent(tmp_path, scopes=_scopes("admin"))
     with patch.object(ActionAgent, "_perform", new=AsyncMock()) as perform:
-        perform.return_value = MagicMock(message="ok")
-        await agent._dispatch(action, {})
-    perform.assert_awaited_once()
+        result = await agent._dispatch("an_action_added_later", {})
+    perform.assert_not_called()
+    assert "not permitted" in result.message.lower()
+
+
+async def test_a_workflow_needs_operate(tmp_path):
+    for scopes, refused in [(_scopes("contributor"), True), (_scopes("operator"), False)]:
+        agent, _ = _agent(tmp_path, scopes=scopes)
+        events = [e async for e in agent._run_orchestrate("fix stale pages")]
+        text = " ".join(str(e["data"].get("text", "")) for e in events)
+        assert ("not permitted" in text.lower()) is refused
+        if refused:
+            assert "operate" in text
+            assert events[-1]["data"]["cacheable"] is False
 
 
 @pytest.mark.parametrize("question", [
@@ -74,12 +101,13 @@ async def test_streaming_and_fast_paths_run_nothing(tmp_path, question):
     text = " ".join(str(e["data"].get("text", "")) for e in events)
     assert "not permitted" in text.lower()
     assert events[-1]["event"] == "done" and events[-1]["data"]["gap"] is False
+    assert events[-1]["data"]["cacheable"] is False
 
 
 async def test_job_output_hides_server_paths_unless_allowed(tmp_path):
     path = str(tmp_path / "raw_sources" / "a.txt")
     for shows, expected in [(False, "raw_sources/a.txt"), (True, path)]:
-        agent, _ = _agent(tmp_path, show_server_paths=shows)
+        agent, _ = _agent(tmp_path, scopes=frozenset({"read"}), show_server_paths=shows)
         with patch.object(ActionAgent, "_perform", new=AsyncMock()) as perform:
             perform.return_value = MagicMock(message=f"| error | missing {path} |")
             result = await agent._dispatch("job_list", {})
@@ -92,7 +120,7 @@ def test_query_agent_and_orchestrator_default_to_no_actions():
     for fn in (ActionAgent.__init__, QueryAgent.__init__, Orchestrator.query,
                Orchestrator.query_stream):
         params = inspect.signature(fn).parameters
-        assert params["allow_actions"].default is False, fn.__qualname__
+        assert params["scopes"].default == frozenset(), fn.__qualname__
         assert params["show_server_paths"].default is False, fn.__qualname__
 
 
@@ -106,7 +134,7 @@ def served(tmp_wiki, tmp_path_factory, monkeypatch):
     config.write_text(existing + "\n[auth]\nenforce = true\n")
     store = AuthStore.open(tmp_wiki)
     made = {r: {"Authorization": "Bearer " + store.create_key(
-        r, keys.scopes_for_role(r), role=r).key} for r in ("viewer", "operator")}
+        r, keys.scopes_for_role(r), role=r).key} for r in ("viewer", "contributor", "operator")}
     with patch("synthadoc.core.orchestrator._make_query_provider", return_value=MagicMock()), \
          patch.object(ActionAgent, "_extract",
                       new=AsyncMock(return_value={"action": "lint", "params": {}})), \
@@ -161,3 +189,30 @@ def test_every_action_method_is_reachable_only_through_the_gate():
     for name in methods:
         assert callers[name] == {"action_agent.py:_perform"}, name
     assert callers["_perform"] == {"action_agent.py:_dispatch"}
+
+
+def test_a_contributor_can_ingest_by_chat_and_a_viewer_cannot(served):
+    client, made, _ = served
+    with patch.object(ActionAgent, "_extract", new=AsyncMock(
+            return_value={"action": "ingest", "params": {"source": "https://example.com/a"}})),          patch.object(Orchestrator, "ingest", new=AsyncMock(return_value="job-5")) as ingest:
+        refused = _ask(client, "post", made["viewer"], "ingest https://example.com/a")
+        assert "not permitted" in refused.text.lower() and "write" in refused.text
+        ingest.assert_not_called()
+        done = _ask(client, "post", made["contributor"], "ingest https://example.com/a")
+        assert "not permitted" not in done.text.lower()
+        ingest.assert_awaited()
+    with patch.object(ActionAgent, "_extract",
+                      new=AsyncMock(return_value={"action": "lint", "params": {}})):
+        lint_refused = _ask(client, "post", made["contributor"], "run lint")
+    assert "operate" in lint_refused.text
+
+
+async def test_the_streaming_only_notice_still_reaches_those_who_may_act(tmp_path):
+    """``orchestrate`` does nothing in a blocking call but explain; it must keep doing so."""
+    agent, _ = _agent(tmp_path, scopes=_scopes("operator"))
+    result = await agent._dispatch("orchestrate", {})
+    assert "streaming" in result.message.lower()
+    assert "not available through chat" not in result.message.lower()
+    viewer, _ = _agent(tmp_path, scopes=_scopes("viewer"))
+    refused = await viewer._dispatch("orchestrate", {})
+    assert "not permitted" in refused.message.lower() and "operate" in refused.message

@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any, AsyncGenerator, Optional
 
 from synthadoc.auth.path_view import hide_server_paths
+from synthadoc.auth.scope_map import action_scope, workflow_scope
 from synthadoc.agents.chat_schedule import NOT_SCHEDULED, is_chat_schedulable
 from synthadoc.agents._base import BaseAgent
 from synthadoc.agents.hint_engine import HintEngine
@@ -316,13 +317,12 @@ class ActionResult:
 
 # ── agent ─────────────────────────────────────────────────────────────────────
 
-# The only actions a caller without the operate scope may run: each is already readable
-# through a read-scope route. Everything else, including any action added later, is gated.
-READ_ONLY_ACTIONS = frozenset({"lint_report", "wiki_status", "job_list", "job_status"})
-_NOT_PERMITTED = (
-    "**Not permitted.** Your key can read this wiki but cannot run actions that change it. "
-    "Ask someone with the operator role."
-)
+def _refusal(needed: str | None) -> str:
+    """Why chat will not run this. Names the missing scope; never cached."""
+    if needed is None:
+        return "**Not permitted.** This action is not available through chat."
+    return (f"**Not permitted.** Your key cannot run this action; it needs the {needed} scope. "
+            "Ask someone whose role includes it.")
 
 
 class ActionAgent(BaseAgent):
@@ -333,15 +333,17 @@ class ActionAgent(BaseAgent):
         provider: LLMProvider,
         orchestrator: Any,
         wiki_root: Path,
-        allow_actions: bool = False,
+        scopes: frozenset[str] = frozenset(),
         show_server_paths: bool = False,
+        owner: str | None = None,
     ) -> None:
-        """Both flags are off unless the caller says otherwise, so a new in-process user of
-        this agent cannot change anything by accident."""
+        """Nothing is granted unless the caller says so, so a new in-process user of this
+        agent cannot change anything by accident."""
         super().__init__(provider)
         self._orch = orchestrator
         self._wiki_root = wiki_root
-        self._allow_actions = allow_actions
+        self._scopes = frozenset(scopes)
+        self._owner = owner  # recorded on each pending workflow run, so only it can confirm
         self._show_server_paths = show_server_paths
 
     def _shown(self, text: str) -> str:
@@ -555,8 +557,9 @@ class ActionAgent(BaseAgent):
         ``SUPPORTS_CLI_PROVIDER = True``.  Otherwise a clear error is shown.
         """
         # Every workflow, fast paths included, comes through here and changes pages.
-        if not self._allow_actions:
-            yield {"event": "token", "data": {"text": _NOT_PERMITTED}}
+        _needed = workflow_scope(getattr(workflow, "NAME", None) or "ingest-lint")
+        if _needed not in self._scopes:
+            yield {"event": "token", "data": {"text": _refusal(_needed)}}
             yield {"event": "citations", "data": {"citations": []}}
             yield {"event": "done", "data": {"citations": [], "gap": False, "cacheable": False}}
             return
@@ -588,6 +591,9 @@ class ActionAgent(BaseAgent):
         import uuid as _uuid
         _session_id = session_id or str(_uuid.uuid4())
         _run_id = str(_uuid.uuid4())
+        _owners = getattr(self._orch, "_confirm_owner_registry", None)
+        if isinstance(_owners, dict):
+            _owners[_run_id] = self._owner
         _cfg = getattr(self._orch, "_cfg", None)
         _domain = getattr(getattr(_cfg, "wiki", None), "domain", "") or ""
         from synthadoc.providers.coding_tool import CodingToolCLIProvider  # noqa: PLC0415
@@ -792,6 +798,8 @@ class ActionAgent(BaseAgent):
                 else:
                     yield evt
         finally:
+            if isinstance(_owners, dict):
+                _owners.pop(_run_id, None)
             if not task.done():
                 task.cancel()
                 try:
@@ -831,9 +839,10 @@ class ActionAgent(BaseAgent):
 
     async def _dispatch(self, action: str, params: dict) -> ActionResult:
         """The one place a (non-workflow) action runs, so the one place it is permitted."""
-        if not self._allow_actions and action not in READ_ONLY_ACTIONS:
+        needed = action_scope(action)
+        if needed is None or needed not in self._scopes:
             # success=True: a refusal is not a knowledge gap, which a failure would signal.
-            return ActionResult(action_type=action, success=True, message=_NOT_PERMITTED)
+            return ActionResult(action_type=action, success=True, message=_refusal(needed))
         result = await self._perform(action, params)
         if not self._show_server_paths:
             result.message = self._shown(result.message)

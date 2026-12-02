@@ -80,6 +80,33 @@ TOOL_SCOPES: dict[str, str] = {
 }
 
 
+# What chat may run. Each entry is no wider than the equivalent route; an action not listed
+# here is refused to every role, so one added later stays closed until it is listed.
+ACTION_SCOPES: dict[str, str] = {
+    **dict.fromkeys(("lint_report", "wiki_status", "job_list", "job_status"), "read"),
+    "ingest": "write",
+    **dict.fromkeys((
+        "lint", "scaffold", "orchestrate", "lifecycle_activate", "lifecycle_archive", "lifecycle_restore",
+        "schedule_list", "schedule_history"), "operate"),
+    "schedule_add": "admin",
+}
+
+# Workflows change pages. One with no entry needs ``operate``, so a new one fails closed.
+WORKFLOW_SCOPES: dict[str, str] = dict.fromkeys((
+    "ingest-lint", "contradiction-resolver", "orphan-resolver", "content-health",
+    "broken-citation-resolver", "broken-wikilinks", "lint-report", "scaffold",
+    "block-apply"), "operate")
+
+
+def action_scope(action: str) -> Optional[str]:
+    """The scope a chat action needs, or ``None`` when it is not listed (refused)."""
+    return ACTION_SCOPES.get(action)
+
+
+def workflow_scope(name: str) -> str:
+    return WORKFLOW_SCOPES.get(name, "operate")
+
+
 def required_scope(scope, path: str) -> Optional[str]:
     """The scope this ASGI request needs, or ``None`` when it is not listed.
 

@@ -643,7 +643,8 @@ class QueryAgent(BaseAgent):
                  routing_path: Path | None = None,
                  orchestrator: object | None = None,
                  max_tokens: int = 8192,
-                 allow_actions: bool = False,
+                 scopes: frozenset[str] = frozenset(),
+                 owner: str | None = None,
                  show_server_paths: bool = False) -> None:
         from synthadoc.config import QueryConfig
         from synthadoc.core.context_budget import compute_char_budgets
@@ -653,7 +654,8 @@ class QueryAgent(BaseAgent):
         self._gap_score_threshold = gap_score_threshold
         self._orchestrator = orchestrator
         self._max_tokens = max_tokens
-        self._allow_actions = allow_actions
+        self._scopes = frozenset(scopes)
+        self._owner = owner
         self._show_server_paths = show_server_paths
         self._model = model
         self._query_config = query_config or QueryConfig()
@@ -1233,7 +1235,7 @@ class QueryAgent(BaseAgent):
         if self._orchestrator is not None:
             _action_agent = ActionAgent(self._provider, self._orchestrator,
                                         self._store._root.parent,
-                                        allow_actions=self._allow_actions,
+                                        scopes=self._scopes, owner=self._owner,
                                         show_server_paths=self._show_server_paths)
             if _action_agent.detect(question, history=None):
                 _result = await _action_agent.run(question)
@@ -1613,7 +1615,7 @@ class QueryAgent(BaseAgent):
         if self._orchestrator is not None:
             _action_agent = ActionAgent(self._provider, self._orchestrator,
                                         self._store._root.parent,
-                                        allow_actions=self._allow_actions,
+                                        scopes=self._scopes, owner=self._owner,
                                         show_server_paths=self._show_server_paths)
             if _action_agent.detect(question, history=history or []):
                 # Track whether the action agent produced a done event.  run_gen()

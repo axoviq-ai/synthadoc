@@ -15,6 +15,9 @@ from synthadoc.auth.authenticator import ApiKeyAuthenticator
 from synthadoc.auth.middleware import AuthMiddleware
 from synthadoc.auth.path_view import hide_server_paths
 from synthadoc.auth.principal import principal_of
+from synthadoc.auth.sessions import (
+    audit_admin_read, authorize_session, mask_messages, mask_session_rows, may_confirm,
+)
 from synthadoc.integration.request_guard import LOOPBACK_NAMES, RequestGuard
 from synthadoc.core.domain_guard import load_blocked_domains
 from synthadoc.core.source_guard import REFUSAL as PROTECTED_REFUSAL, is_protected_source
@@ -1066,9 +1069,11 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
         app.state.orch = orch
         app.state.confirm_registry = {}
         app.state.confirm_result_registry = {}
+        app.state.confirm_owner_registry = {}  # run_id -> subject of the principal that started it
         # Share with orch so action agent's _run_orchestrate uses the same dicts
         orch._confirm_registry = app.state.confirm_registry
         orch._confirm_result_registry = app.state.confirm_result_registry
+        orch._confirm_owner_registry = app.state.confirm_owner_registry
         from synthadoc.agents.hint_engine import HintEngine as _HE
         _HE.configure(wiki_root / "hints.json")
 
@@ -1222,8 +1227,9 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
     def _query_rights(request: Request) -> dict:
         """What the query agent may do for this caller."""
         principal = principal_of(request.scope)
-        has = principal.has_scope if principal is not None else (lambda _scope: False)
-        return {"allow_actions": has("operate"), "show_server_paths": has("admin")}
+        scopes = principal.scopes if principal is not None else frozenset()
+        return {"scopes": scopes, "show_server_paths": "admin" in scopes,
+                "owner": principal.subject if principal is not None else None}
 
     def _cache_model(model: str, rights: dict) -> str:
         """An answer that may name server paths must not be served from the cache to a
@@ -1359,7 +1365,7 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
         }, headers=_NO_STORE)
 
     @app.get("/cross-wiki/query/stream")
-    async def cross_wiki_query_stream(q: str, session_id: str | None = None, timeout_seconds: int = 90, no_cache: bool = False):
+    async def cross_wiki_query_stream(request: Request, q: str, session_id: str | None = None, timeout_seconds: int = 90, no_cache: bool = False):
         import asyncio as _asyncio
         import json as _json
         from fastapi.responses import StreamingResponse
@@ -1368,6 +1374,9 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
             raise HTTPException(status_code=400, detail="q must not be empty")
 
         _orch = app.state.orch
+        if session_id:
+            await authorize_session(_orch._audit, principal_of(request.scope), session_id,
+                                    create_mode="POWER_USER")
 
         async def generate():
             # Load conversation history for multi-turn support
@@ -1513,6 +1522,9 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
         _audit = orch._audit
         _chat_cfg = cfg.chat  # ChatConfig instance
         rights = _query_rights(request)
+        if session_id:
+            await authorize_session(_audit, principal_of(request.scope), session_id,
+                                    create_mode="POWER_USER")
 
         _sstate = _session_state.get(session_id or "", {"mode": "POWER_USER", "cursor": 0})
         session_mode: str = _sstate["mode"]
@@ -1726,7 +1738,7 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
         return StreamingResponse(_live_stream(), media_type="text/event-stream")
 
     @app.post("/sessions")
-    async def create_session():
+    async def create_session(request: Request):
         import uuid as _uuid
         orch = app.state.orch
         session_id = str(_uuid.uuid4())
@@ -1770,7 +1782,10 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
                 + summary.get("content_health", 0) > 0
             )
             mode = "HEALTH_CHECK" if has_health_issues else "POWER_USER"
-        await orch._audit.create_session(session_id, mode)
+        _creator = principal_of(request.scope)
+        if _creator is None:
+            raise HTTPException(status_code=403, detail="Forbidden")
+        await orch._audit.create_session(session_id, mode, _creator.subject)
         from synthadoc.agents.hint_engine import HintEngine
         _session_state[session_id] = {"mode": mode, "cursor": 0, "last_hints": []}
         return {
@@ -1782,14 +1797,27 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
         }
 
     @app.get("/sessions")
-    async def list_sessions(limit: int = 20):
+    async def list_sessions(request: Request, limit: int = 20):
         from fastapi.responses import JSONResponse
-        data = await app.state.orch._audit.list_sessions(limit=limit)
+        principal = principal_of(request.scope)
+        if principal is None:
+            raise HTTPException(status_code=403, detail="Forbidden")
+        data = await app.state.orch._audit.list_sessions(
+            limit=limit, owner=principal.subject, include_all=principal.has_scope("admin"))
+        data = mask_session_rows(data, principal)
         return JSONResponse(content=data, headers={"Cache-Control": "no-store"})
 
     @app.get("/sessions/{session_id}/messages")
-    async def get_session_messages(session_id: str):
-        return await app.state.orch._audit.get_all_messages(session_id)
+    async def get_session_messages(request: Request, session_id: str):
+        audit = app.state.orch._audit
+        principal = principal_of(request.scope)
+        await authorize_session(audit, principal, session_id, admin_read=True)
+        messages = await audit.get_all_messages(session_id)
+        _, owner = await audit.get_session_owner(session_id)
+        if principal.type != "local" and owner != principal.subject:
+            audit_admin_read(principal, session_id)
+            return mask_messages(messages)
+        return messages
 
     @app.get("/hints")
     async def get_hints(mode: str = "POWER_USER"):
@@ -1994,9 +2022,15 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
             raise HTTPException(status_code=429, detail="Queue is full — retry later")
         return {"job_id": job_id}
 
+    def _may_confirm(request: Request, run_id: str) -> bool:
+        owners = app.state.confirm_owner_registry
+        return may_confirm(principal_of(request.scope), owners.get(run_id), known=run_id in owners)
+
     @app.post("/action/confirm")
-    async def action_confirm(req: ActionConfirmRequest):
+    async def action_confirm(request: Request, req: ActionConfirmRequest):
         gate = app.state.confirm_registry.get(req.run_id)
+        if gate is not None and not _may_confirm(request, req.run_id):
+            gate = None  # someone else's run looks like an unknown one
         if gate is None:
             raise HTTPException(status_code=404, detail="No pending confirmation for this run")
         if gate.is_set():
@@ -2006,8 +2040,10 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
         return {"ok": True}
 
     @app.post("/action/confirm-scoped")
-    async def action_confirm_scoped(req: ScopedConfirmRequest):
+    async def action_confirm_scoped(request: Request, req: ScopedConfirmRequest):
         gate = app.state.confirm_registry.get(req.run_id)
+        if gate is not None and not _may_confirm(request, req.run_id):
+            gate = None
         if gate is None or gate.is_set():
             raise HTTPException(status_code=404, detail="No pending scoped confirmation")
         app.state.confirm_result_registry[req.run_id] = {

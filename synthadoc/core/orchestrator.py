@@ -589,7 +589,8 @@ class Orchestrator:
             pass
 
     async def query(self, question: str, timeout_seconds: int = 60,
-                    allow_actions: bool = False, show_server_paths: bool = False):
+                    scopes: frozenset[str] = frozenset(), show_server_paths: bool = False,
+                    owner: str | None = None):
         import asyncio
         from synthadoc.agents.query_agent import QueryAgent
         _provider = _make_query_provider(self._cfg, timeout_seconds)
@@ -603,7 +604,8 @@ class Orchestrator:
                 gap_score_threshold=self._cfg.query.gap_score_threshold,
                 orchestrator=self,
                 max_tokens=self._cfg.agents.query_max_tokens,
-                allow_actions=allow_actions,
+                scopes=scopes,
+                owner=owner,
                 show_server_paths=show_server_paths,
             ).run(question),
             timeout=timeout_seconds if timeout_seconds > 0 else None,
@@ -636,8 +638,9 @@ class Orchestrator:
         session_mode: str = "POWER_USER",
         history: list[dict] | None = None,
         timeout_seconds: int = 0,
-        allow_actions: bool = False,
+        scopes: frozenset[str] = frozenset(),
         show_server_paths: bool = False,
+        owner: str | None = None,
     ):
         """Async generator yielding SSE event dicts for streaming query response.
 
@@ -659,7 +662,8 @@ class Orchestrator:
             routing_path=_routing_path if _routing_path.exists() else None,
             orchestrator=self,
             max_tokens=self._cfg.agents.query_max_tokens,
-            allow_actions=allow_actions,
+            scopes=scopes,
+            owner=owner,
             show_server_paths=show_server_paths,
         )
         async for evt in agent.run_stream(
