@@ -885,6 +885,24 @@ async def test_schedule_add_missing_cron_returns_clarify(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_schedule_delete_refuses_instead_of_asking_for_a_cron(tmp_path):
+    """A non-schedulable op with no cron must refuse, not ask 'what schedule
+    should this run on?' — found live: 'delete scheduled task X' has nothing
+    to run on a schedule, but used to hit the missing-cron clarify prompt
+    before is_chat_schedulable(op) ever ran."""
+    extraction = (
+        '{"action": "schedule_add", "params": '
+        '{"op": "delete scheduled task sched-2de39b90", "cron": null}}'
+    )
+    agent, _ = _make_agent(tmp_path, extraction)
+    result = await agent.run("delete scheduled task sched-2de39b90")
+    assert result is not None
+    assert result.needs_clarification is False
+    assert "Not scheduled" in result.message
+    assert "What schedule should this run on" not in result.message
+
+
+@pytest.mark.asyncio
 async def test_history_context_passed_to_extraction(tmp_path):
     """History is appended to the extraction prompt when provided."""
     from synthadoc.storage.wiki import WikiPage, LifecycleState
