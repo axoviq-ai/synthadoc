@@ -86,7 +86,7 @@ ACTION_SCOPES: dict[str, str] = {
     **dict.fromkeys(("lint_report", "wiki_status", "job_list", "job_status"), "read"),
     "ingest": "write",
     **dict.fromkeys((
-        "lint", "scaffold", "lifecycle_activate", "lifecycle_archive", "lifecycle_restore",
+        "lint", "scaffold", "orchestrate", "lifecycle_activate", "lifecycle_archive", "lifecycle_restore",
         "schedule_list", "schedule_history"), "operate"),
     "schedule_add": "admin",
 }

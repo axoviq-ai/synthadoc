@@ -9,6 +9,7 @@ probed.
 from __future__ import annotations
 
 import logging
+import re
 from typing import Optional
 
 from fastapi import HTTPException
@@ -17,6 +18,10 @@ from synthadoc.auth.principal import Principal
 
 UNKNOWN_SESSION = "Unknown session"
 _log = logging.getLogger(__name__)
+
+# What the server issues (a UUID) and what simple clients choose. The id reaches logs and
+# keys, so nothing else is accepted.
+SESSION_ID_RE = re.compile(r"[A-Za-z0-9_-]{1,64}")
 
 
 def _unknown() -> HTTPException:
@@ -40,7 +45,10 @@ async def authorize_session(
     - An id that does not exist is created for the caller when *create_mode* is given,
       otherwise it is unknown.
     - No principal means the request skipped the middleware: deny.
+    - An id that is not plain (letters, digits, ``_``, ``-``; at most 64) is ``400``.
     """
+    if SESSION_ID_RE.fullmatch(session_id) is None:
+        raise HTTPException(status_code=400, detail="Invalid session id")
     if principal is None:
         raise _unknown()
     exists, owner = await audit.get_session_owner(session_id)
@@ -67,7 +75,28 @@ def mask_messages(messages: list[dict]) -> list[dict]:
     administrator reading someone else's conversation."""
     from synthadoc.skills.masking import redact_credentials
 
-    return [{**m, "content": redact_credentials(m.get("content") or "")} for m in messages]
+    def clean(value):
+        if isinstance(value, str):
+            return redact_credentials(value)
+        if isinstance(value, list):
+            return [clean(v) for v in value]
+        return value
+
+    return [{**m, "content": redact_credentials(m.get("content") or ""),
+             **{k: clean(m[k]) for k in ("citations", "gap_suggestions") if k in m}}
+            for m in messages]
+
+
+def mask_session_rows(rows: list[dict], principal: Principal) -> list[dict]:
+    """The session list as *principal* may see it: text from other principals' sessions
+    is masked, their own is shown as it is."""
+    from synthadoc.skills.masking import redact_credentials
+
+    if principal.type == "local":
+        return rows
+    return [r if r.get("owner") == principal.subject else {
+        **r, "first_q": redact_credentials(r.get("first_q") or ""),
+        "questions": [redact_credentials(q) for q in r.get("questions") or []]} for r in rows]
 
 
 def audit_admin_read(principal: Principal, session_id: str) -> None:

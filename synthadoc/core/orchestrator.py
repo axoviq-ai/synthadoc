@@ -663,7 +663,7 @@ class Orchestrator:
             orchestrator=self,
             max_tokens=self._cfg.agents.query_max_tokens,
             scopes=scopes,
-                owner=owner,
+            owner=owner,
             show_server_paths=show_server_paths,
         )
         async for evt in agent.run_stream(

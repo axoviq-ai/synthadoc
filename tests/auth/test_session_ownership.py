@@ -154,3 +154,38 @@ async def test_losing_a_race_to_create_a_session_id_is_refused():
     with pytest.raises(HTTPException) as refused:
         await authorize_session(Racing(), loser, "same-id", create_mode="POWER_USER")
     assert refused.value.status_code == 404
+
+
+BAD_IDS = ["a%0Ab", "a%20b", "x" * 65, "..%2Fetc", "id;drop", "%E2%82%AC"]
+
+
+@pytest.mark.parametrize("bad", BAD_IDS)
+def test_a_session_id_must_be_plain_and_short(two_keys, bad):
+    client, a, *_rest, audit = two_keys
+    for path in ("/query/stream", "/cross-wiki/query/stream"):
+        r = client.get(f"{path}?q=hi&session_id={bad}", headers=a)
+        assert r.status_code == 400, (path, r.status_code)
+    assert client.get(f"/sessions/{bad}/messages", headers=a).status_code in (400, 403, 404)  # 403: refused earlier by the request-safety layer
+    decoded = __import__("urllib.parse", fromlist=["unquote"]).unquote(bad)
+    assert asyncio.run(audit.get_session_owner(decoded)) == (False, None)
+
+
+def test_the_ids_the_server_issues_and_simple_client_ids_are_accepted(two_keys):
+    client, a, *_rest = two_keys
+    sid = _new_session(client, a)
+    assert client.get("/query/stream", params={"q": "hi", "session_id": sid}, headers=a).status_code == 200
+    assert client.get("/query/stream", params={"q": "hi", "session_id": "s_1-A"}, headers=a).status_code == 200
+
+
+def test_an_administrator_sees_masked_text_in_every_field_of_every_view(two_keys):
+    client, a, _b, admin, audit = two_keys
+    sid = _new_session(client, a)
+    secret = "sk-ant-api03-" + "A1b2C3d4E5" * 5
+    asyncio.run(audit.append_message(sid, "user", f"my key is {secret}"))
+    asyncio.run(audit.append_message(sid, "assistant", "ok", citations=[f"see {secret}"],
+                                     gap_suggestions=[f"search {secret}"]))
+    for view in (client.get("/sessions", headers=admin).text,
+                 client.get(f"/sessions/{sid}/messages", headers=admin).text):
+        assert secret not in view and "[REDACTED]" in view
+    mine = client.get("/sessions", headers=a).text + client.get(f"/sessions/{sid}/messages", headers=a).text
+    assert secret in mine

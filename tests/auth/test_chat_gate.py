@@ -205,3 +205,14 @@ def test_a_contributor_can_ingest_by_chat_and_a_viewer_cannot(served):
                       new=AsyncMock(return_value={"action": "lint", "params": {}})):
         lint_refused = _ask(client, "post", made["contributor"], "run lint")
     assert "operate" in lint_refused.text
+
+
+async def test_the_streaming_only_notice_still_reaches_those_who_may_act(tmp_path):
+    """``orchestrate`` does nothing in a blocking call but explain; it must keep doing so."""
+    agent, _ = _agent(tmp_path, scopes=_scopes("operator"))
+    result = await agent._dispatch("orchestrate", {})
+    assert "streaming" in result.message.lower()
+    assert "not available through chat" not in result.message.lower()
+    viewer, _ = _agent(tmp_path, scopes=_scopes("viewer"))
+    refused = await viewer._dispatch("orchestrate", {})
+    assert "not permitted" in refused.message.lower() and "operate" in refused.message

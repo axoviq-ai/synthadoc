@@ -16,7 +16,7 @@ from synthadoc.auth.middleware import AuthMiddleware
 from synthadoc.auth.path_view import hide_server_paths
 from synthadoc.auth.principal import principal_of
 from synthadoc.auth.sessions import (
-    audit_admin_read, authorize_session, mask_messages, may_confirm,
+    audit_admin_read, authorize_session, mask_messages, mask_session_rows, may_confirm,
 )
 from synthadoc.integration.request_guard import LOOPBACK_NAMES, RequestGuard
 from synthadoc.core.domain_guard import load_blocked_domains
@@ -1804,6 +1804,7 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
             raise HTTPException(status_code=403, detail="Forbidden")
         data = await app.state.orch._audit.list_sessions(
             limit=limit, owner=principal.subject, include_all=principal.has_scope("admin"))
+        data = mask_session_rows(data, principal)
         return JSONResponse(content=data, headers={"Cache-Control": "no-store"})
 
     @app.get("/sessions/{session_id}/messages")

@@ -19,7 +19,8 @@ def test_action_scopes_are_exactly_the_decided_table():
     assert ACTION_SCOPES == {
         "lint_report": "read", "wiki_status": "read", "job_list": "read", "job_status": "read",
         "ingest": "write",
-        "lint": "operate", "scaffold": "operate", "lifecycle_activate": "operate",
+        "lint": "operate", "scaffold": "operate", "orchestrate": "operate",
+        "lifecycle_activate": "operate",
         "lifecycle_archive": "operate", "lifecycle_restore": "operate",
         "schedule_list": "operate", "schedule_history": "operate",
         "schedule_add": "admin",
@@ -42,8 +43,7 @@ def _performed_actions() -> set[str]:
 
 
 def test_every_action_in_perform_has_a_scope_and_no_entry_is_stale():
-    performed = _performed_actions() - {"orchestrate"}  # workflows are scoped separately
-    assert performed == set(ACTION_SCOPES)
+    assert _performed_actions() == set(ACTION_SCOPES)
 
 
 def test_unknown_action_has_no_scope():
