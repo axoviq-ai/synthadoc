@@ -48,6 +48,10 @@ async def authorize_session(
         if create_mode is None:
             raise _unknown()
         await audit.create_session(session_id, create_mode, principal.subject)
+        # The insert ignores an id someone else just took: confirm the row is ours.
+        _, owner = await audit.get_session_owner(session_id)
+        if owner != principal.subject:
+            raise _unknown()
         return
     if owner is not None and owner == principal.subject:
         return

@@ -130,3 +130,27 @@ def test_with_enforcement_off_everything_works_as_before(tmp_wiki):
         assert client.get(f"/sessions/{sid}/messages").status_code == 200
         assert client.get("/query/stream", params={"q": "hi", "session_id": "old"}).status_code == 200
         assert client.get("/query/stream", params={"q": "hi", "session_id": "new-id"}).status_code == 200
+
+
+async def test_losing_a_race_to_create_a_session_id_is_refused():
+    """Two callers name the same unused id at once: only the one whose insert won owns it."""
+    from fastapi import HTTPException
+
+    from synthadoc.auth.principal import Principal
+    from synthadoc.auth.sessions import authorize_session
+
+    class Racing:
+        def __init__(self):
+            self.reads = 0
+
+        async def get_session_owner(self, session_id):
+            self.reads += 1
+            return (False, None) if self.reads == 1 else (True, "api_key:winner")
+
+        async def create_session(self, session_id, mode, owner):
+            pass  # INSERT OR IGNORE: the other caller's row stays
+
+    loser = Principal("loser", "api_key", "n", None, frozenset({"read"}), None)
+    with pytest.raises(HTTPException) as refused:
+        await authorize_session(Racing(), loser, "same-id", create_mode="POWER_USER")
+    assert refused.value.status_code == 404
