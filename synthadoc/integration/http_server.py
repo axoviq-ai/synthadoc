@@ -1222,8 +1222,8 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
     def _query_rights(request: Request) -> dict:
         """What the query agent may do for this caller."""
         principal = principal_of(request.scope)
-        has = principal.has_scope if principal is not None else (lambda _scope: False)
-        return {"allow_actions": has("operate"), "show_server_paths": has("admin")}
+        scopes = principal.scopes if principal is not None else frozenset()
+        return {"scopes": scopes, "show_server_paths": "admin" in scopes}
 
     def _cache_model(model: str, rights: dict) -> str:
         """An answer that may name server paths must not be served from the cache to a

@@ -16,7 +16,7 @@ def agent(tmp_path, monkeypatch):
     monkeypatch.setenv("SYNTHADOC_HOME", str(tmp_path / "home"))
     root = tmp_path / "wiki-root"
     (root / ".synthadoc").mkdir(parents=True)
-    return ActionAgent(MagicMock(), MagicMock(), root, allow_actions=True), root
+    return ActionAgent(MagicMock(), MagicMock(), root, scopes=frozenset({"read", "write", "operate", "admin"})), root
 
 
 def _saved(root):

@@ -25,7 +25,7 @@ def _make_agent(tmp_path, extraction_json: str, provider=None):
     orch._cfg = MagicMock()
     orch._cfg.chat.clarify_lookback = 5
     orch._cfg.agents.workflow = None  # no workflow override: default provider is used
-    return ActionAgent(provider=provider, orchestrator=orch, wiki_root=tmp_path, allow_actions=True, show_server_paths=True), provider
+    return ActionAgent(provider=provider, orchestrator=orch, wiki_root=tmp_path, scopes=frozenset({"read", "write", "operate", "admin"}), show_server_paths=True), provider
 
 
 # ── detect ────────────────────────────────────────────────────────────────────
@@ -949,7 +949,7 @@ async def test_run_orchestrate_rejects_coding_tool_provider(tmp_path):
     orch._cfg = MagicMock()
     orch._cfg.chat.clarify_lookback = 5
     orch._cfg.agents.workflow = None  # no workflow override: default provider is used
-    agent = ActionAgent(provider=cli_provider, orchestrator=orch, wiki_root=tmp_path, allow_actions=True, show_server_paths=True)
+    agent = ActionAgent(provider=cli_provider, orchestrator=orch, wiki_root=tmp_path, scopes=frozenset({"read", "write", "operate", "admin"}), show_server_paths=True)
 
     # Collect all SSE events yielded by _run_orchestrate.
     events = []
@@ -986,7 +986,7 @@ def _workflow_agent(tmp_path, *, default_provider, workflow_cfg):
     orch._cfg.chat.clarify_lookback = 5
     orch._cfg.agents.workflow = workflow_cfg
     orch._cfg.agents.resolve.return_value = workflow_cfg
-    return ActionAgent(provider=default_provider, orchestrator=orch, wiki_root=tmp_path, allow_actions=True, show_server_paths=True)
+    return ActionAgent(provider=default_provider, orchestrator=orch, wiki_root=tmp_path, scopes=frozenset({"read", "write", "operate", "admin"}), show_server_paths=True)
 
 
 def _stub_workflow(supports_cli=False):
@@ -1142,7 +1142,7 @@ async def test_run_orchestrate_uses_cli_path_for_supported_workflow(tmp_path):
     orch._cfg = MagicMock()
     orch._cfg.chat.clarify_lookback = 5
     orch._cfg.agents.workflow = None  # no workflow override: default provider is used
-    agent = ActionAgent(provider=cli_provider, orchestrator=orch, wiki_root=tmp_path, allow_actions=True, show_server_paths=True)
+    agent = ActionAgent(provider=cli_provider, orchestrator=orch, wiki_root=tmp_path, scopes=frozenset({"read", "write", "operate", "admin"}), show_server_paths=True)
 
     events = []
     async for evt in agent._run_orchestrate("fix broken citations", workflow=_CLIWorkflow()):
@@ -1206,7 +1206,7 @@ async def test_run_orchestrate_done_includes_pre_prompt_from_final_text(tmp_path
     orch._cfg = MagicMock()
     orch._cfg.chat.clarify_lookback = 5
     orch._cfg.agents.workflow = None  # no workflow override: default provider is used
-    agent = ActionAgent(provider=cli_provider, orchestrator=orch, wiki_root=tmp_path, allow_actions=True, show_server_paths=True)
+    agent = ActionAgent(provider=cli_provider, orchestrator=orch, wiki_root=tmp_path, scopes=frozenset({"read", "write", "operate", "admin"}), show_server_paths=True)
 
     events = []
     async for evt in agent._run_orchestrate("run lint and report", workflow=_LintStubWorkflow()):
@@ -1266,7 +1266,7 @@ async def test_run_orchestrate_done_no_pre_prompt_when_all_clear(tmp_path):
     orch._cfg = MagicMock()
     orch._cfg.chat.clarify_lookback = 5
     orch._cfg.agents.workflow = None  # no workflow override: default provider is used
-    agent = ActionAgent(provider=cli_provider, orchestrator=orch, wiki_root=tmp_path, allow_actions=True, show_server_paths=True)
+    agent = ActionAgent(provider=cli_provider, orchestrator=orch, wiki_root=tmp_path, scopes=frozenset({"read", "write", "operate", "admin"}), show_server_paths=True)
 
     events = []
     async for evt in agent._run_orchestrate("run lint and report", workflow=_ClearLintWorkflow()):
@@ -2882,7 +2882,7 @@ async def test_run_orchestrate_surfaces_max_tokens_exception(tmp_path):
     orch._cfg.agents.workflow = None  # no workflow override: default provider is used
     orch._cfg.agents.workflow_max_tokens = 16384
 
-    agent = ActionAgent(provider=provider, orchestrator=orch, wiki_root=tmp_path, allow_actions=True, show_server_paths=True)
+    agent = ActionAgent(provider=provider, orchestrator=orch, wiki_root=tmp_path, scopes=frozenset({"read", "write", "operate", "admin"}), show_server_paths=True)
 
     events = []
     async for evt in agent._run_orchestrate("do something", workflow=_StubWorkflow()):
@@ -2929,7 +2929,7 @@ async def test_run_orchestrate_surfaces_generic_exception(tmp_path):
     orch._cfg.agents.workflow = None  # no workflow override: default provider is used
     orch._cfg.agents.workflow_max_tokens = 16384
 
-    agent = ActionAgent(provider=provider, orchestrator=orch, wiki_root=tmp_path, allow_actions=True, show_server_paths=True)
+    agent = ActionAgent(provider=provider, orchestrator=orch, wiki_root=tmp_path, scopes=frozenset({"read", "write", "operate", "admin"}), show_server_paths=True)
 
     events = []
     async for evt in agent._run_orchestrate("do something", workflow=_StubWorkflow2()):

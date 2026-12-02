@@ -40,7 +40,7 @@ def _make_action_agent(tmp_path, extraction_json: str):
     orch._cfg = MagicMock()
     orch._cfg.chat.clarify_lookback = 5
     orch._queue = MagicMock()
-    return ActionAgent(provider=provider, orchestrator=orch, wiki_root=tmp_path, allow_actions=True, show_server_paths=True)
+    return ActionAgent(provider=provider, orchestrator=orch, wiki_root=tmp_path, scopes=frozenset({"read", "write", "operate", "admin"}), show_server_paths=True)
 
 
 def _page(*, truncated_sources=(), adv_warnings=(), status="active"):
