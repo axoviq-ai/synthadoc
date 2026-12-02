@@ -15,6 +15,7 @@ from synthadoc.auth.authenticator import ApiKeyAuthenticator
 from synthadoc.auth.middleware import AuthMiddleware
 from synthadoc.auth.path_view import hide_server_paths
 from synthadoc.auth.principal import principal_of
+from synthadoc.auth.sessions import authorize_session
 from synthadoc.integration.request_guard import LOOPBACK_NAMES, RequestGuard
 from synthadoc.core.domain_guard import load_blocked_domains
 from synthadoc.core.source_guard import REFUSAL as PROTECTED_REFUSAL, is_protected_source
@@ -1359,7 +1360,7 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
         }, headers=_NO_STORE)
 
     @app.get("/cross-wiki/query/stream")
-    async def cross_wiki_query_stream(q: str, session_id: str | None = None, timeout_seconds: int = 90, no_cache: bool = False):
+    async def cross_wiki_query_stream(request: Request, q: str, session_id: str | None = None, timeout_seconds: int = 90, no_cache: bool = False):
         import asyncio as _asyncio
         import json as _json
         from fastapi.responses import StreamingResponse
@@ -1368,6 +1369,9 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
             raise HTTPException(status_code=400, detail="q must not be empty")
 
         _orch = app.state.orch
+        if session_id:
+            await authorize_session(_orch._audit, principal_of(request.scope), session_id,
+                                    create_mode="POWER_USER")
 
         async def generate():
             # Load conversation history for multi-turn support
@@ -1513,6 +1517,9 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
         _audit = orch._audit
         _chat_cfg = cfg.chat  # ChatConfig instance
         rights = _query_rights(request)
+        if session_id:
+            await authorize_session(_audit, principal_of(request.scope), session_id,
+                                    create_mode="POWER_USER")
 
         _sstate = _session_state.get(session_id or "", {"mode": "POWER_USER", "cursor": 0})
         session_mode: str = _sstate["mode"]
@@ -1726,7 +1733,7 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
         return StreamingResponse(_live_stream(), media_type="text/event-stream")
 
     @app.post("/sessions")
-    async def create_session():
+    async def create_session(request: Request):
         import uuid as _uuid
         orch = app.state.orch
         session_id = str(_uuid.uuid4())
@@ -1770,7 +1777,10 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
                 + summary.get("content_health", 0) > 0
             )
             mode = "HEALTH_CHECK" if has_health_issues else "POWER_USER"
-        await orch._audit.create_session(session_id, mode)
+        _creator = principal_of(request.scope)
+        if _creator is None:
+            raise HTTPException(status_code=403, detail="Forbidden")
+        await orch._audit.create_session(session_id, mode, _creator.subject)
         from synthadoc.agents.hint_engine import HintEngine
         _session_state[session_id] = {"mode": mode, "cursor": 0, "last_hints": []}
         return {
@@ -1782,14 +1792,20 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
         }
 
     @app.get("/sessions")
-    async def list_sessions(limit: int = 20):
+    async def list_sessions(request: Request, limit: int = 20):
         from fastapi.responses import JSONResponse
-        data = await app.state.orch._audit.list_sessions(limit=limit)
+        principal = principal_of(request.scope)
+        if principal is None:
+            raise HTTPException(status_code=403, detail="Forbidden")
+        data = await app.state.orch._audit.list_sessions(
+            limit=limit, owner=principal.subject, include_all=principal.has_scope("admin"))
         return JSONResponse(content=data, headers={"Cache-Control": "no-store"})
 
     @app.get("/sessions/{session_id}/messages")
-    async def get_session_messages(session_id: str):
-        return await app.state.orch._audit.get_all_messages(session_id)
+    async def get_session_messages(request: Request, session_id: str):
+        audit = app.state.orch._audit
+        await authorize_session(audit, principal_of(request.scope), session_id, admin_read=True)
+        return await audit.get_all_messages(session_id)
 
     @app.get("/hints")
     async def get_hints(mode: str = "POWER_USER"):

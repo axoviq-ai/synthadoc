@@ -1,0 +1,56 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 Peter White / axoviq.com
+"""Who may use a chat session: its owner, and an administrator who only reads.
+
+Every route that takes a session id calls :func:`authorize_session`. A session that does
+not exist and one that belongs to someone else give the same answer, so an id cannot be
+probed.
+"""
+from __future__ import annotations
+
+from typing import Optional
+
+from fastapi import HTTPException
+
+from synthadoc.auth.principal import Principal
+
+UNKNOWN_SESSION = "Unknown session"
+
+
+def _unknown() -> HTTPException:
+    return HTTPException(status_code=404, detail=UNKNOWN_SESSION)
+
+
+async def authorize_session(
+    audit,
+    principal: Optional[Principal],
+    session_id: str,
+    *,
+    create_mode: Optional[str] = None,
+    admin_read: bool = False,
+) -> None:
+    """Allow the request or raise ``404 Unknown session``.
+
+    - The owner may always use the session.
+    - An administrator may read it (*admin_read*) but never continue it.
+    - A session with no owner (made before owners existed) is administrators' to read;
+      with enforcement off, the one local caller uses it as before.
+    - An id that does not exist is created for the caller when *create_mode* is given,
+      otherwise it is unknown.
+    - No principal means the request skipped the middleware: deny.
+    """
+    if principal is None:
+        raise _unknown()
+    exists, owner = await audit.get_session_owner(session_id)
+    if not exists:
+        if create_mode is None:
+            raise _unknown()
+        await audit.create_session(session_id, create_mode, principal.subject)
+        return
+    if owner is not None and owner == principal.subject:
+        return
+    if principal.type == "local" and owner in (None, "local:local"):
+        return  # enforcement off: the one local caller uses everything that predates owners
+    if admin_read and principal.has_scope("admin"):
+        return
+    raise _unknown()
