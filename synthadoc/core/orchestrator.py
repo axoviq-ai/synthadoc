@@ -589,7 +589,8 @@ class Orchestrator:
             pass
 
     async def query(self, question: str, timeout_seconds: int = 60,
-                    scopes: frozenset[str] = frozenset(), show_server_paths: bool = False):
+                    scopes: frozenset[str] = frozenset(), show_server_paths: bool = False,
+                    owner: str | None = None):
         import asyncio
         from synthadoc.agents.query_agent import QueryAgent
         _provider = _make_query_provider(self._cfg, timeout_seconds)
@@ -604,6 +605,7 @@ class Orchestrator:
                 orchestrator=self,
                 max_tokens=self._cfg.agents.query_max_tokens,
                 scopes=scopes,
+                owner=owner,
                 show_server_paths=show_server_paths,
             ).run(question),
             timeout=timeout_seconds if timeout_seconds > 0 else None,
@@ -638,6 +640,7 @@ class Orchestrator:
         timeout_seconds: int = 0,
         scopes: frozenset[str] = frozenset(),
         show_server_paths: bool = False,
+        owner: str | None = None,
     ):
         """Async generator yielding SSE event dicts for streaming query response.
 
@@ -660,6 +663,7 @@ class Orchestrator:
             orchestrator=self,
             max_tokens=self._cfg.agents.query_max_tokens,
             scopes=scopes,
+                owner=owner,
             show_server_paths=show_server_paths,
         )
         async for evt in agent.run_stream(

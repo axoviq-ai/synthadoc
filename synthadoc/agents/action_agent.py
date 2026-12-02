@@ -320,6 +320,7 @@ class ActionAgent(BaseAgent):
         wiki_root: Path,
         scopes: frozenset[str] = frozenset(),
         show_server_paths: bool = False,
+        owner: str | None = None,
     ) -> None:
         """Nothing is granted unless the caller says so, so a new in-process user of this
         agent cannot change anything by accident."""
@@ -327,6 +328,7 @@ class ActionAgent(BaseAgent):
         self._orch = orchestrator
         self._wiki_root = wiki_root
         self._scopes = frozenset(scopes)
+        self._owner = owner  # recorded on each pending workflow run, so only it can confirm
         self._show_server_paths = show_server_paths
 
     def _shown(self, text: str) -> str:
@@ -574,6 +576,9 @@ class ActionAgent(BaseAgent):
         import uuid as _uuid
         _session_id = session_id or str(_uuid.uuid4())
         _run_id = str(_uuid.uuid4())
+        _owners = getattr(self._orch, "_confirm_owner_registry", None)
+        if isinstance(_owners, dict):
+            _owners[_run_id] = self._owner
         _cfg = getattr(self._orch, "_cfg", None)
         _domain = getattr(getattr(_cfg, "wiki", None), "domain", "") or ""
         from synthadoc.providers.coding_tool import CodingToolCLIProvider  # noqa: PLC0415
@@ -778,6 +783,8 @@ class ActionAgent(BaseAgent):
                 else:
                     yield evt
         finally:
+            if isinstance(_owners, dict):
+                _owners.pop(_run_id, None)
             if not task.done():
                 task.cancel()
                 try:

@@ -15,7 +15,9 @@ from synthadoc.auth.authenticator import ApiKeyAuthenticator
 from synthadoc.auth.middleware import AuthMiddleware
 from synthadoc.auth.path_view import hide_server_paths
 from synthadoc.auth.principal import principal_of
-from synthadoc.auth.sessions import authorize_session
+from synthadoc.auth.sessions import (
+    audit_admin_read, authorize_session, mask_messages, may_confirm,
+)
 from synthadoc.integration.request_guard import LOOPBACK_NAMES, RequestGuard
 from synthadoc.core.domain_guard import load_blocked_domains
 from synthadoc.core.source_guard import REFUSAL as PROTECTED_REFUSAL, is_protected_source
@@ -1067,9 +1069,11 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
         app.state.orch = orch
         app.state.confirm_registry = {}
         app.state.confirm_result_registry = {}
+        app.state.confirm_owner_registry = {}  # run_id -> subject of the principal that started it
         # Share with orch so action agent's _run_orchestrate uses the same dicts
         orch._confirm_registry = app.state.confirm_registry
         orch._confirm_result_registry = app.state.confirm_result_registry
+        orch._confirm_owner_registry = app.state.confirm_owner_registry
         from synthadoc.agents.hint_engine import HintEngine as _HE
         _HE.configure(wiki_root / "hints.json")
 
@@ -1224,7 +1228,8 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
         """What the query agent may do for this caller."""
         principal = principal_of(request.scope)
         scopes = principal.scopes if principal is not None else frozenset()
-        return {"scopes": scopes, "show_server_paths": "admin" in scopes}
+        return {"scopes": scopes, "show_server_paths": "admin" in scopes,
+                "owner": principal.subject if principal is not None else None}
 
     def _cache_model(model: str, rights: dict) -> str:
         """An answer that may name server paths must not be served from the cache to a
@@ -1804,8 +1809,14 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
     @app.get("/sessions/{session_id}/messages")
     async def get_session_messages(request: Request, session_id: str):
         audit = app.state.orch._audit
-        await authorize_session(audit, principal_of(request.scope), session_id, admin_read=True)
-        return await audit.get_all_messages(session_id)
+        principal = principal_of(request.scope)
+        await authorize_session(audit, principal, session_id, admin_read=True)
+        messages = await audit.get_all_messages(session_id)
+        _, owner = await audit.get_session_owner(session_id)
+        if principal.type != "local" and owner != principal.subject:
+            audit_admin_read(principal, session_id)
+            return mask_messages(messages)
+        return messages
 
     @app.get("/hints")
     async def get_hints(mode: str = "POWER_USER"):
@@ -2010,9 +2021,15 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
             raise HTTPException(status_code=429, detail="Queue is full — retry later")
         return {"job_id": job_id}
 
+    def _may_confirm(request: Request, run_id: str) -> bool:
+        owners = app.state.confirm_owner_registry
+        return may_confirm(principal_of(request.scope), owners.get(run_id), known=run_id in owners)
+
     @app.post("/action/confirm")
-    async def action_confirm(req: ActionConfirmRequest):
+    async def action_confirm(request: Request, req: ActionConfirmRequest):
         gate = app.state.confirm_registry.get(req.run_id)
+        if gate is not None and not _may_confirm(request, req.run_id):
+            gate = None  # someone else's run looks like an unknown one
         if gate is None:
             raise HTTPException(status_code=404, detail="No pending confirmation for this run")
         if gate.is_set():
@@ -2022,8 +2039,10 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
         return {"ok": True}
 
     @app.post("/action/confirm-scoped")
-    async def action_confirm_scoped(req: ScopedConfirmRequest):
+    async def action_confirm_scoped(request: Request, req: ScopedConfirmRequest):
         gate = app.state.confirm_registry.get(req.run_id)
+        if gate is not None and not _may_confirm(request, req.run_id):
+            gate = None
         if gate is None or gate.is_set():
             raise HTTPException(status_code=404, detail="No pending scoped confirmation")
         app.state.confirm_result_registry[req.run_id] = {
