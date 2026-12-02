@@ -1115,6 +1115,16 @@ class ActionAgent(BaseAgent):
         # Normalise known ops that require a subcommand: "lint" → "lint run"
         if op.strip() == "lint":
             op = "lint run"
+        if not op:
+            return ActionResult(action_type="schedule_add", success=False,
+                                message=_MSG_NO_SCHEDULE_PARAMS)
+        # Check whether op may be scheduled at all BEFORE asking for a missing
+        # cron time. A request with no schedulable op — e.g. "delete scheduled
+        # task X", which has nothing to run on a schedule in the first place —
+        # must refuse here, not ask "what schedule should this run on?".
+        if not is_chat_schedulable(op):
+            # success=True: a refusal is not a knowledge gap, which a failure would signal.
+            return ActionResult(action_type="schedule_add", success=True, message=NOT_SCHEDULED)
         cron = (params.get("cron") or "").strip()
         if not cron:
             return ActionResult(
@@ -1126,12 +1136,6 @@ class ActionAgent(BaseAgent):
                 message=_SCHEDULE_CRON_PROMPT,
             )
         desc = params.get("schedule_description", cron)
-        if not op:
-            return ActionResult(action_type="schedule_add", success=False,
-                                message=_MSG_NO_SCHEDULE_PARAMS)
-        if not is_chat_schedulable(op):
-            # success=True: a refusal is not a knowledge gap, which a failure would signal.
-            return ActionResult(action_type="schedule_add", success=True, message=NOT_SCHEDULED)
         wiki_name = self._wiki_root.name
         db = ScheduleDB(wiki=wiki_name, wiki_root=str(self._wiki_root))
         entry_id = db.add(op=op, cron=cron)
