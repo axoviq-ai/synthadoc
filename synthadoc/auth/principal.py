@@ -22,6 +22,12 @@ class Principal:
     def has_scope(self, scope: str) -> bool:
         return scope in self.scopes
 
+    @property
+    def subject(self) -> str:
+        """The owner string for what this principal creates. Prefixed with the type so a
+        key id and a user id can never be equal."""
+        return f"{self.type}:{self.id}"
+
 
 # Every request when enforcement is off: the server behaves as it did before authentication.
 LOCAL = Principal("local", "local", "local", None, frozenset(SCOPES), None)
