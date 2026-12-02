@@ -182,6 +182,11 @@ _ACTION_RE = re.compile(
     r"|\b(fix|clear)\b.{0,40}\bcontradict"
     r"|(?<![a-zA-Z-])ingest\s+\S"
     r"|\b(rebuild|regenerate)\b.{0,20}\bscaffold\b"
+    # Any mention of scheduling routes here — a false positive just falls through to
+    # normal Q&A when extraction returns action="none" (see query_agent.py), so this
+    # is deliberately broad: the code-level check in chat_schedule.py (not this regex
+    # or the extraction prompt) is what decides whether a request may be scheduled.
+    r"|\bschedul\w*\b"
     r"|\bschedule\s+(add|a|an|daily|weekly|hourly|every|at)\b"
     r"|\b(add|create|register)\b.{0,80}\bschedul"
     r"|\b(list|show|display|view)\b.{0,20}\bschedul"
@@ -241,10 +246,17 @@ _EXTRACT_PROMPT_TEMPLATE = (
     "  scaffold      : domain (string or null)\n"
     "                  Use scaffold for: 'run scaffold', 'rebuild scaffold', 'regenerate scaffold',\n"
     "                  'scaffold a computing wiki', 'please scaffold'\n"
-    "  schedule_add  : op (one of 'lint run', 'scaffold', 'ingest <url or path inside the wiki>', "
-    "with their options, e.g. 'ingest --batch sources/'; NOTE: lint requires the 'run' subcommand — op must be "
-    "'lint run', never just 'lint'), "
-    "cron (parsed cron expression), schedule_description (original natural language)\n"
+    "  schedule_add  : op (the command to schedule, as CLI words), cron (parsed cron expression), "
+    "schedule_description (original natural language)\n"
+    "                  For lint/scaffold/ingest: op is 'lint run', 'scaffold', or "
+    "'ingest <url or path inside the wiki>' with their options, e.g. 'ingest --batch sources/' "
+    "(lint requires the 'run' subcommand — op must be 'lint run', never just 'lint').\n"
+    "                  For ANY OTHER scheduling request — a different command, removing/listing "
+    "a schedule by some other phrasing, a path outside the wiki, anything not covered above — "
+    "ALWAYS still use schedule_add and set op to whatever the user asked for, as literal CLI-like "
+    "words. NEVER return action='none' or treat a scheduling request as a question to answer: the "
+    "system checks the requested op in code and replies with exactly what can and cannot be "
+    "scheduled from chat, so every scheduling request must reach schedule_add.\n"
     "  schedule_list    : (no params) — use for 'list schedules', 'show scheduled tasks', 'what schedules exist'\n"
     "  schedule_history : (no params) — use for 'schedule history', 'show schedule history',\n"
     "                     'view scheduled run history', 'recent scheduled runs'\n"
