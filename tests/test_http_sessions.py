@@ -14,7 +14,7 @@ def _make_sessions_app(db: AuditDB) -> FastAPI:
 
     @app.get("/sessions")
     async def list_sessions(limit: int = 20):
-        return await db.list_sessions(limit=limit)
+        return await db.list_sessions(limit=limit, include_all=True)
 
     @app.get("/sessions/{session_id}/messages")
     async def get_session_messages(session_id: str):

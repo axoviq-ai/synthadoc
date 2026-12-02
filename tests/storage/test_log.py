@@ -304,7 +304,7 @@ async def test_list_sessions_skips_sessions_without_user_messages(tmp_path):
     await db.init()
     await db.create_session("s-assistant-only", "POWER_USER")
     await db.append_message("s-assistant-only", "assistant", "I am the assistant.")
-    sessions = await db.list_sessions()
+    sessions = await db.list_sessions(include_all=True)
     assert not any(s["session_id"] == "s-assistant-only" for s in sessions)
 
 
@@ -313,7 +313,7 @@ async def test_list_sessions_empty_returns_empty(tmp_path):
     from synthadoc.storage.log import AuditDB
     db = AuditDB(tmp_path / "audit.db")
     await db.init()
-    result = await db.list_sessions()
+    result = await db.list_sessions(include_all=True)
     assert result == []
 
 
@@ -323,7 +323,7 @@ async def test_list_sessions_excludes_sessions_without_messages(tmp_path):
     db = AuditDB(tmp_path / "audit.db")
     await db.init()
     await db.create_session("empty", "POWER_USER")
-    result = await db.list_sessions()
+    result = await db.list_sessions(include_all=True)
     assert result == []
 
 
@@ -335,7 +335,7 @@ async def test_list_sessions_returns_sessions_with_user_turns(tmp_path):
     await db.create_session("s1", "POWER_USER")
     await db.append_message("s1", "user", "What is Turing?")
     await db.append_message("s1", "assistant", "A mathematician.")
-    result = await db.list_sessions()
+    result = await db.list_sessions(include_all=True)
     assert len(result) == 1
     assert result[0]["session_id"] == "s1"
     assert result[0]["first_q"] == "What is Turing?"
@@ -353,7 +353,7 @@ async def test_list_sessions_multi_turn_collects_all_user_turns(tmp_path):
     await db.append_message("s1", "assistant", "A1")
     await db.append_message("s1", "user", "Q2")
     await db.append_message("s1", "assistant", "A2")
-    result = await db.list_sessions()
+    result = await db.list_sessions(include_all=True)
     assert len(result) == 1
     assert result[0]["questions"] == ["Q1", "Q2"]
     assert result[0]["turn_count"] == 2
@@ -369,7 +369,7 @@ async def test_list_sessions_respects_limit(tmp_path):
         sid = f"s{i}"
         await db.create_session(sid, "POWER_USER")
         await db.append_message(sid, "user", f"question {i}")
-    result = await db.list_sessions(limit=3)
+    result = await db.list_sessions(limit=3, include_all=True)
     assert len(result) == 3
 
 
@@ -473,7 +473,7 @@ async def test_list_sessions_multiple_sessions_ordered_by_last_active(tmp_path):
             ("2020-01-01T00:00:00", "old"),
         )
         await conn.commit()
-    result = await db.list_sessions()
+    result = await db.list_sessions(include_all=True)
     assert result[0]["session_id"] == "new"
     assert result[1]["session_id"] == "old"
 

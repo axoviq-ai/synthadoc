@@ -112,6 +112,7 @@ class AuditDB:
             "ALTER TABLE chat_messages ADD COLUMN gap_suggestions TEXT DEFAULT NULL",
             "ALTER TABLE graph_edges ADD COLUMN edge_type TEXT NOT NULL DEFAULT 'mixed'",
             "ALTER TABLE lifecycle_events ADD COLUMN content_snapshot TEXT DEFAULT NULL",
+            "ALTER TABLE chat_sessions ADD COLUMN owner TEXT DEFAULT NULL",
         ):
             try:
                 await db.execute(sql)
@@ -133,6 +134,7 @@ class AuditDB:
         for sql in (
             "CREATE INDEX IF NOT EXISTS idx_audit_events_event ON audit_events(event)",
             "CREATE INDEX IF NOT EXISTS idx_lifecycle_events_slug ON lifecycle_events(slug)",
+            "CREATE INDEX IF NOT EXISTS idx_chat_sessions_owner ON chat_sessions(owner)",
             "CREATE INDEX IF NOT EXISTS idx_lifecycle_slug_snapshot ON lifecycle_events(slug) WHERE content_snapshot IS NOT NULL",
             "CREATE INDEX IF NOT EXISTS idx_claim_citations_page_slug ON claim_citations(page_slug)",
             "CREATE INDEX IF NOT EXISTS idx_claim_citations_source_file ON claim_citations(source_file)",
@@ -1008,13 +1010,28 @@ class AuditDB:
                 rows = await cur.fetchall()
         return {r["entry_id"]: dict(r) for r in rows}
 
-    async def create_session(self, session_id: str, mode: str) -> None:
+    async def create_session(self, session_id: str, mode: str, owner: str | None = None) -> None:
         async with aiosqlite.connect(self._path) as db:
             await db.execute(
-                "INSERT OR IGNORE INTO chat_sessions (session_id, mode) VALUES (?,?)",
-                (session_id, mode),
+                "INSERT OR IGNORE INTO chat_sessions (session_id, mode, owner) VALUES (?,?,?)",
+                (session_id, mode, owner),
             )
             await db.commit()
+
+    async def get_session_owner(self, session_id: str) -> tuple[bool, str | None]:
+        """(exists, owner). Messages with no session row count as existing and ownerless:
+        they predate owners, so nobody may take them over by naming the id."""
+        async with aiosqlite.connect(self._path) as db:
+            async with db.execute(
+                "SELECT owner FROM chat_sessions WHERE session_id=?", (session_id,)
+            ) as cur:
+                row = await cur.fetchone()
+            if row is not None:
+                return True, row[0]
+            async with db.execute(
+                "SELECT 1 FROM chat_messages WHERE session_id=? LIMIT 1", (session_id,)
+            ) as cur:
+                return (await cur.fetchone()) is not None, None
 
     async def append_message(
         self,
@@ -1112,19 +1129,27 @@ class AuditDB:
             )
             await db.commit()
 
-    async def list_sessions(self, limit: int = 20) -> list[dict]:
+    async def list_sessions(self, limit: int = 20, owner: str | None = None,
+                            include_all: bool = False) -> list[dict]:
         """Return recent sessions that have messages.
 
-        Shape: {session_id, mode, first_q, last_active, turn_count, questions: [str]}
+        Only the *owner*'s sessions, unless *include_all* (then every session, each with
+        its owner). With neither, nothing: a caller that names no owner sees no one's.
+
+        Shape: {session_id, mode, owner, first_q, last_active, turn_count, questions: [str]}
         """
+        if owner is None and not include_all:
+            return []
+        where, args = ("", ()) if include_all else ("WHERE s.owner = ?", (owner,))
         async with aiosqlite.connect(self._path) as db:
             db.row_factory = aiosqlite.Row
             async with db.execute(
-                """SELECT DISTINCT s.session_id, s.mode, s.last_active
+                f"""SELECT DISTINCT s.session_id, s.mode, s.owner, s.last_active
                    FROM chat_sessions s
                    INNER JOIN chat_messages m ON s.session_id = m.session_id
+                   {where}
                    ORDER BY s.last_active DESC LIMIT ?""",
-                (limit,),
+                (*args, limit),
             ) as cur:
                 sessions = [dict(r) for r in await cur.fetchall()]
 
@@ -1152,6 +1177,7 @@ class AuditDB:
             result.append({
                 "session_id": s["session_id"],
                 "mode": s["mode"],
+                "owner": s["owner"],
                 "first_q": qs[0],
                 "last_active": s["last_active"],
                 "turn_count": len(qs),
