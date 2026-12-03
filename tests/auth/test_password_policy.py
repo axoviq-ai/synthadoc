@@ -87,3 +87,12 @@ def test_a_password_that_cannot_be_stored_is_refused():
     err = refusal("correct horse \ud800 battery staple")
     assert err.rule == "encoding"
     assert "\ud800" not in str(err)
+
+
+def test_the_list_ships_with_its_source_and_licence_notice():
+    from importlib import resources
+    data = resources.files("synthadoc.auth").joinpath("data")
+    notice = data.joinpath("common_passwords.NOTICE.txt").read_text(encoding="utf-8")
+    assert data.joinpath("common_passwords.txt").is_file()
+    assert "SecLists" in notice and "MIT License" in notice and "Copyright" in notice
+    assert "10k-most-common.txt" in notice and "SHA-256" in notice

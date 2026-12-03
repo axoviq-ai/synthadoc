@@ -8,6 +8,12 @@
 characters (the length rule already refuses shorter ones). Entries are lowercased, entries
 shorter than 4 characters dropped (the policy never matches those), then deduplicated and
 sorted, one per line.
+
+Provenance. The list shipped in the package comes from one file only: SecLists,
+``Passwords/Common-Credentials/10k-most-common.txt`` (MIT licence, fetched 2026-12-03). Its
+notice and the file's SHA-256 are in ``synthadoc/auth/data/common_passwords.NOTICE.txt``, which
+must stay beside the list. Check the licence of any further list before adding it with
+``--long`` or ``--all``: the SecLists repository does not state one for each file.
 """
 from __future__ import annotations
 
