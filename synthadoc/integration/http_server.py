@@ -11,7 +11,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Query, Request, Response
-from synthadoc.auth.authenticator import ApiKeyAuthenticator
+from synthadoc.auth.authenticator import ApiKeyAuthenticator, SessionAuthenticator
 from synthadoc.auth.middleware import AuthMiddleware
 from synthadoc.auth.path_view import hide_server_paths
 from synthadoc.auth.principal import principal_of
@@ -1059,6 +1059,7 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
 
     # Read once: changing [auth] enforce needs a restart. Off means no auth state is touched.
     authenticator = ApiKeyAuthenticator(wiki_root) if cfg.auth.enforce else None
+    session_authenticator = SessionAuthenticator(wiki_root) if cfg.auth.enforce else None
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -1108,6 +1109,8 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
                 pass  # tasks didn't cancel in 5 s — proceed anyway
             if authenticator is not None:
                 authenticator.close()
+            if session_authenticator is not None:
+                session_authenticator.close()
             await orch.close()
 
     app = FastAPI(title="synthadoc", version=synthadoc.__version__, lifespan=lifespan)
@@ -1115,7 +1118,11 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
     # The last add_middleware call is outermost, so this one stays between the size limit and
     # CORS: preflights need no key, 401s carry CORS headers, and an unauthenticated body is
     # never read. It also covers the /mcp mount below.
-    app.add_middleware(AuthMiddleware, authenticator=authenticator, enforce=cfg.auth.enforce)
+    app.add_middleware(
+        AuthMiddleware, authenticator=authenticator, enforce=cfg.auth.enforce,
+        session_authenticator=session_authenticator,
+        cookie_name=session_authenticator.cookie_name_now if session_authenticator else None,
+        proxy_names=cfg.server.allowed_hosts)
 
     # Per-session state: mode + hint rotation cursor
     _session_state: dict[str, dict] = {}  # session_id -> {"mode": str, "cursor": int}

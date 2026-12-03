@@ -177,9 +177,11 @@ class UserRecord:
     def status(self) -> str:
         return "disabled" if self.disabled_at is not None else "active"
 
-    def principal(self, wiki_id: Optional[str] = None) -> Principal:
+    def principal(self, wiki_id: Optional[str] = None, *,
+                  session_id: Optional[str] = None) -> Principal:
         return Principal(self.user_id, "user", self.username, self.role,
-                         frozenset(keys.ROLE_SCOPES[self.role]), wiki_id)
+                         frozenset(keys.ROLE_SCOPES[self.role]), wiki_id,
+                         session_id=session_id, must_change_password=self.must_change_password)
 
 
 @dataclass(frozen=True)

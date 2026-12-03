@@ -12,12 +12,14 @@ import logging
 import re
 import time
 import uuid
-from typing import Callable, Optional
+from typing import Callable, Iterable, Optional
 from urllib.parse import parse_qsl
 
 from synthadoc.auth.authenticator import Authenticator
+from synthadoc.auth.csrf import cookie_request_refusal
 from synthadoc.auth.principal import LOCAL
 from synthadoc.auth.scope_map import is_allowed
+from synthadoc.auth.session_token import parse_session_token
 
 logger = logging.getLogger(__name__)
 
@@ -25,6 +27,11 @@ logger = logging.getLogger(__name__)
 _MAX_HEADER_BYTES = 256
 
 UNAUTHENTICATED_DETAIL = "Authentication required"
+PASSWORD_CHANGE_DETAIL = "Password change required"
+
+# A user whose password an administrator chose may do only these until they change it.
+_WHILE_PASSWORD_MUST_CHANGE = frozenset({
+    ("GET", "/auth/me"), ("POST", "/auth/password"), ("POST", "/auth/logout")})
 UNAVAILABLE_DETAIL = "Authentication unavailable"
 
 # The first event of an MCP SSE stream names the session; it is complete at the blank line.
@@ -79,6 +86,8 @@ def route_path(scope) -> str:
 def is_public(method: str, path: str) -> bool:
     """``/health`` (probes send no credential) and the web console's static files (it must
     load before anyone can enter a key). Nothing else."""
+    if method == "POST" and path == "/auth/login":        # how anyone gets a credential at all
+        return True
     return method == "GET" and (path in ("/health", "/app") or path.startswith("/app/"))
 
 
@@ -92,6 +101,28 @@ def _bearer(scope) -> Optional[str]:
         return None
     token = token.strip()
     return token if scheme.lower() == "bearer" and token else None
+
+
+def _has_authorization(scope) -> bool:
+    return any(k.lower() == b"authorization" for k, _ in scope.get("headers", []))
+
+
+def _is_mcp(path: str) -> bool:
+    return path == "/mcp" or path.startswith("/mcp/")
+
+
+def _session_cookie(scope, name: str) -> Optional[str]:
+    """The value of the one cookie called *name*; ``None`` if absent or given more than once
+    (which cookie a browser would honour then is not something to guess)."""
+    found: list[str] = []
+    for key, value in scope.get("headers", []):
+        if key.lower() != b"cookie" or len(value) > 4096:
+            continue
+        for part in value.decode("latin-1").split(";"):
+            cookie_name, _, cookie_value = part.strip().partition("=")
+            if cookie_name == name:
+                found.append(cookie_value)
+    return found[0] if len(found) == 1 else None
 
 
 def _canonical_session(value: str) -> Optional[str]:
@@ -125,8 +156,8 @@ async def send_unauthorized(send) -> None:
     await _send_json(send, 401, UNAUTHENTICATED_DETAIL, ((b"www-authenticate", b"Bearer"),))
 
 
-async def send_forbidden(send) -> None:
-    await _send_json(send, 403, "Not permitted")
+async def send_forbidden(send, detail: str = "Not permitted") -> None:
+    await _send_json(send, 403, detail)
 
 
 async def send_unavailable(send) -> None:
@@ -135,11 +166,19 @@ async def send_unavailable(send) -> None:
 
 class AuthMiddleware:
     def __init__(self, app, authenticator: Optional[Authenticator], enforce: bool,
-                 authorize: Callable = is_allowed) -> None:
+                 authorize: Callable = is_allowed, *,
+                 session_authenticator: Optional[Authenticator] = None,
+                 cookie_name: Optional[object] = None,          # a name, or a callable giving it
+                 proxy_names: Iterable[str] = ()) -> None:
         if enforce and authenticator is None:
             raise ValueError("enforcement needs an authenticator")
         self.app = app
         self._authenticator = authenticator
+        # A signed-in user's cookie: honoured only when no Authorization header is sent and
+        # never on /mcp, which stays bearer-only.
+        self._cookie_auth = session_authenticator
+        self._cookie_name = cookie_name
+        self._proxy_names = tuple(proxy_names)
         self._enforce = enforce
         # Defaults to the scope table, so leaving it out cannot open everything.
         self._authorize = authorize
@@ -171,9 +210,16 @@ class AuthMiddleware:
         client_ip = client[0] if client else None
         principal = None
         credential = _bearer(scope)
+        cookie_token: Optional[str] = None
+        authenticator = self._authenticator
+        cookie_name = self._cookie_name() if callable(self._cookie_name) else self._cookie_name
+        if credential is None and not _has_authorization(scope) and not _is_mcp(path)                 and self._cookie_auth is not None and cookie_name:
+            cookie_token = _session_cookie(scope, cookie_name)
+            if cookie_token is not None:
+                credential, authenticator = cookie_token, self._cookie_auth
         if credential is not None:
             try:
-                principal = await self._authenticator.authenticate(credential, client_ip)
+                principal = await authenticator.authenticate(credential, client_ip)
             except Exception as exc:                        # not CancelledError
                 self._unavailable("authentication unavailable for %s %r from %s: %s %s",
                                   method, path[:_LOGGED_PATH_CHARS], client_ip, exc,
@@ -187,6 +233,17 @@ class AuthMiddleware:
             self._forbidden("refused %s %r from %s: key %s lacks the scope", method,
                             path[:_LOGGED_PATH_CHARS], client_ip, principal.id)
             return await send_forbidden(send)
+        if cookie_token is not None:
+            # A cookie is sent whoever asked for the request: it must come from our own page.
+            parsed = parse_session_token(cookie_token)
+            reason = (cookie_request_refusal(scope, parsed[1], proxy_names=self._proxy_names)
+                      if parsed else "malformed session token")
+            if reason is not None:
+                self._forbidden("refused %s %r from %s: cookie request: %s", method,
+                                path[:_LOGGED_PATH_CHARS], client_ip, reason)
+                return await send_forbidden(send)
+            if principal.must_change_password and (method, path) not in _WHILE_PASSWORD_MUST_CHANGE:
+                return await send_forbidden(send, PASSWORD_CHANGE_DETAIL)
         scope["state"]["principal"] = principal
         if method == "POST" and path == "/mcp/messages/":
             session = _posted_session(scope)

@@ -13,11 +13,15 @@ from synthadoc.auth.keys import SCOPES
 @dataclass(frozen=True)
 class Principal:
     id: str                  # the key id for an API key
-    type: str                # "api_key" or "local"
+    type: str                # "api_key", "user" or "local"
     name: str
     role: Optional[str]      # a label; ``scopes`` is authoritative
     scopes: frozenset[str]
     wiki_id: Optional[str]
+    # Set for a signed-in user: which session, and whether they must replace a password an
+    # administrator chose before doing anything else.
+    session_id: Optional[str] = None
+    must_change_password: bool = False
 
     def has_scope(self, scope: str) -> bool:
         return scope in self.scopes

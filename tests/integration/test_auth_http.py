@@ -98,6 +98,10 @@ def test_middleware_order(enforced):
     # Starlette lists the outermost first.
     assert [m.cls for m in app.user_middleware] == [
         CORSMiddleware, RequestGuard, AuthMiddleware, ContentSizeLimitMiddleware]
+    auth = next(m for m in app.user_middleware if m.cls is AuthMiddleware)
+    from synthadoc.auth.authenticator import SessionAuthenticator
+    assert isinstance(auth.kwargs["session_authenticator"], SessionAuthenticator)
+    assert callable(auth.kwargs["cookie_name"])
 
 
 def test_preflight_needs_no_key_and_401_carries_cors_headers(enforced):
