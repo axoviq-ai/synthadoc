@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Peter White / axoviq.com
-"""``synthadoc key create | list | revoke`` and ``synthadoc wiki rebind``.
+"""``synthadoc key create | list | revoke``, ``synthadoc user add | passwd | ...`` and
+``synthadoc wiki rebind``.
 
 These commands open the API-key store directly. What authorises them is the operating
 system: the secret directory is private to the current user, so whoever can run the CLI as
@@ -10,6 +11,7 @@ credential.
 from __future__ import annotations
 
 import logging
+import sys
 from datetime import datetime, tzinfo
 from pathlib import Path
 from typing import Optional
@@ -18,7 +20,10 @@ import typer
 
 from synthadoc import errors as E
 from synthadoc.auth import keys
-from synthadoc.auth.store import AuthStore, AuthStoreError, KeyRecord
+from synthadoc.auth.password_policy import PolicyError, validate_password
+from synthadoc.auth.store import AuthStore, AuthStoreError, KeyRecord, NameInUse, UserRecord
+from synthadoc.config import load_config
+from synthadoc.errors import ConfigError
 from synthadoc.cli._wiki import resolve_wiki, resolve_wiki_path
 from synthadoc.security import paths
 
@@ -26,6 +31,8 @@ logger = logging.getLogger(__name__)
 
 # Hidden from --help until authentication ships (v1.6.0). The commands still work.
 key_app = typer.Typer(name="key", help="Manage API keys for this wiki.", hidden=True)
+user_app = typer.Typer(name="user", help="Manage the users who sign in with a password.",
+                       hidden=True)
 wiki_app = typer.Typer(name="wiki", help="Wiki identity and secret-storage maintenance.",
                        hidden=True)
 
@@ -158,6 +165,188 @@ def key_revoke(
     if changed and "admin" in rec.scopes and not any(
             "admin" in r.scopes for r in store.list_keys()):
         typer.echo("Note: no active admin key is left. Run `synthadoc key create --name <name> --role admin` to make one.")
+
+
+# ------------------------------------------------------------------------------ users
+
+_PASSWORD_ATTEMPTS = 3
+
+
+def _password_rules(root: Path) -> str:
+    config = root / ".synthadoc" / "config.toml"
+    if not config.is_file():
+        return "length"
+    try:
+        return load_config(project_config=config).auth.password_rules
+    except ConfigError as exc:
+        _fail(str(exc))
+    raise AssertionError("unreachable")
+
+
+def _read_password(from_stdin: bool, username: str, rules: str) -> str:
+    """The new password, checked against the policy before anything is stored.
+
+    From standard input there is one try. At the prompt a refused password shows which
+    rule it broke and asks again, up to three times. The password is never echoed, and
+    never taken from the command line.
+    """
+    if from_stdin:
+        password = sys.stdin.readline().rstrip("\r\n")
+        if not password:
+            _fail("No password was given on standard input.")
+        try:
+            validate_password(password, username, rules=rules)
+        except PolicyError as exc:
+            _fail(str(exc))
+        return password
+    for _attempt in range(_PASSWORD_ATTEMPTS):
+        password = typer.prompt("Password", hide_input=True)
+        try:
+            validate_password(password, username, rules=rules)
+        except PolicyError as exc:
+            typer.echo(f"Error: {exc}", err=True)
+            continue
+        if typer.prompt("Repeat the password", hide_input=True) != password:
+            typer.echo("Error: The two passwords do not match.", err=True)
+            continue
+        return password
+    _fail("Too many attempts; nothing was changed.")
+    raise AssertionError("unreachable")
+
+
+def _check_role(role: str) -> str:
+    role = role.lower()
+    if role not in keys.ROLE_SCOPES:
+        _fail(f"Unknown role: {role}. Choose from {', '.join(keys.ROLE_SCOPES)}.", 2)
+    return role
+
+
+def _no_such_user(ident: str) -> None:
+    _fail(f"No user matches '{ident}'.")
+
+
+def _admin_left_note(store: AuthStore) -> None:
+    if not any(u.role == "admin" and u.status() == "active" for u in store.list_users()):
+        typer.echo("Note: no enabled admin user is left. Run `synthadoc user add --name <name> "
+                   "--role admin`, or `synthadoc user passwd <name>`, on this machine to restore one.")
+
+
+@user_app.command("add")
+def user_add(
+    name: str = typer.Option(..., "--name", help="The sign-in name, e.g. alice"),
+    role: str = typer.Option(..., "--role", help="viewer, contributor, operator or admin"),
+    password_stdin: bool = typer.Option(False, "--password-stdin",
+                                        help="Read the password from standard input (for scripts)"),
+    wiki: Optional[str] = typer.Option(None, "--wiki", "-w"),
+) -> None:
+    """Create a user. The password is asked for twice, hidden; it is never an option."""
+    try:
+        keys.validate_name(name)
+    except ValueError as exc:
+        _fail(str(exc), 2)
+    role = _check_role(role)
+    store, root = _open(wiki, create=True)
+    if store.get_user(name) is not None:
+        _fail(f"A user named '{name}' already exists.")
+    rules = _password_rules(root)
+    password = _read_password(password_stdin, name, rules)
+    try:
+        user = store.create_user(name, role, password, rules=rules)
+    except (NameInUse, PolicyError, ValueError) as exc:
+        _fail(str(exc))
+    typer.echo(f"Created user '{user.username}' ({user.user_id}) with role: {user.role}")
+
+
+@user_app.command("passwd")
+def user_passwd(
+    ident: str = typer.Argument(..., metavar="USER_ID|NAME"),
+    password_stdin: bool = typer.Option(False, "--password-stdin"),
+    wiki: Optional[str] = typer.Option(None, "--wiki", "-w"),
+) -> None:
+    """Set a user's password (also how a lost password is recovered)."""
+    store, root = _open(wiki, create=False)
+    user = store.get_user(ident) if store else None
+    if user is None:
+        _no_such_user(ident)
+    rules = _password_rules(root)
+    password = _read_password(password_stdin, user.username, rules)
+    try:
+        store.set_password(user.user_id, password, rules=rules)
+    except PolicyError as exc:
+        _fail(str(exc))
+    typer.echo(f"Password changed for '{user.username}'.")
+
+
+def _change_status(ident: str, wiki: Optional[str], disable: bool) -> None:
+    store, _root = _open(wiki, create=False)
+    outcome = (store.disable_user(ident) if disable else store.enable_user(ident)) if store else None
+    if outcome is None:
+        _no_such_user(ident)
+    user, changed = outcome
+    word = "disabled" if disable else "enabled"
+    typer.echo(f"{word.capitalize()}: '{user.username}' ({user.user_id})" if changed
+               else f"Already {word}: '{user.username}'")
+    if changed and disable and user.role == "admin":
+        _admin_left_note(store)
+
+
+@user_app.command("disable")
+def user_disable(
+    ident: str = typer.Argument(..., metavar="USER_ID|NAME"),
+    wiki: Optional[str] = typer.Option(None, "--wiki", "-w"),
+) -> None:
+    """Stop a user signing in. Their history and id are kept."""
+    _change_status(ident, wiki, True)
+
+
+@user_app.command("enable")
+def user_enable(
+    ident: str = typer.Argument(..., metavar="USER_ID|NAME"),
+    wiki: Optional[str] = typer.Option(None, "--wiki", "-w"),
+) -> None:
+    """Let a disabled user sign in again, with the same id and history."""
+    _change_status(ident, wiki, False)
+
+
+@user_app.command("role")
+def user_role(
+    ident: str = typer.Argument(..., metavar="USER_ID|NAME"),
+    role: str = typer.Argument(..., help="viewer, contributor, operator or admin"),
+    wiki: Optional[str] = typer.Option(None, "--wiki", "-w"),
+) -> None:
+    """Change a user's role."""
+    role = _check_role(role)
+    store, _root = _open(wiki, create=False)
+    before = store.get_user(ident) if store else None
+    if before is None:
+        _no_such_user(ident)
+    user = store.set_role(before.user_id, role)
+    if before.role == role:
+        typer.echo(f"'{user.username}' already has the role {role}.")
+        return
+    typer.echo(f"'{user.username}' is now {role}.")
+    if before.role == "admin":
+        _admin_left_note(store)
+
+
+def _user_row(user: UserRecord) -> str:
+    return f"{user.user_id:<13}{user.username:<22}{user.role:<13}{user.status():<10}{_when(user.created_at)}"
+
+
+@user_app.command("list")
+def user_list(
+    all_: bool = typer.Option(False, "--all", help="Include disabled users"),
+    wiki: Optional[str] = typer.Option(None, "--wiki", "-w"),
+) -> None:
+    """List users (never their passwords)."""
+    store, _root = _open(wiki, create=False)
+    users = store.list_users(include_disabled=all_) if store else []
+    if not users:
+        typer.echo("No users.")
+        return
+    typer.echo(f"{'USER ID':<13}{'NAME':<22}{'ROLE':<13}{'STATUS':<10}CREATED")
+    for user in users:
+        typer.echo(_user_row(user))
 
 
 @wiki_app.command("rebind")
