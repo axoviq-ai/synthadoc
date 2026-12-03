@@ -1126,7 +1126,7 @@ A user signs in with a name and password and stays signed in by cookie. API keys
 - **Temporary passwords.** A session whose user must change the password can reach only `/auth/me`, `/auth/password` and `/auth/logout`; every other request is `403 Password change required`.
 - **Plain HTTP.** Sign-in is refused unless the connection is HTTPS or comes from this machine to one of its own names.
 - **Routes.** `/auth/login` (public), `/auth/logout`, `/auth/me`, `/auth/password` (which checks the current password and the policy, ends all the user's sessions and issues a new one). They read the JSON body themselves, so no error repeats a password; a name or password that cannot be stored (a lone surrogate) is an ordinary failed sign-in. They are left out of the OpenAPI document until release, and answer `409 Sign-in is not enabled` while `[auth] enforce` is off.
-- **Known limits.** No cap on a user's live sessions and an in-memory throttle that starts empty after a restart (both revisited with rate limits); anyone using a signed-in browser acts as that user, and the browser's developer tools show the cookie, so sign out on shared computers.
+- **Known limits.** No cap on a user's live sessions and an in-memory throttle that starts empty after a restart (both revisited with rate limits); behind a reverse proxy every client has the proxy's address, so the per-address wait can slow everyone while someone is guessing (the per-name wait still applies, nobody is locked out, and trusted client addresses come with the rate-limit step); anyone using a signed-in browser acts as that user, and the browser's developer tools show the cookie, so sign out on shared computers.
 
 ### Scheduling from chat
 

@@ -213,7 +213,8 @@ class AuthMiddleware:
         cookie_token: Optional[str] = None
         authenticator = self._authenticator
         cookie_name = self._cookie_name() if callable(self._cookie_name) else self._cookie_name
-        if credential is None and not _has_authorization(scope) and not _is_mcp(path)                 and self._cookie_auth is not None and cookie_name:
+        if (credential is None and not _has_authorization(scope) and not _is_mcp(path)
+                and self._cookie_auth is not None and cookie_name):
             cookie_token = _session_cookie(scope, cookie_name)
             if cookie_token is not None:
                 credential, authenticator = cookie_token, self._cookie_auth
