@@ -185,7 +185,8 @@ def _auth_startup_notice(cfg, root: Path, wiki: str, mcp_only: bool) -> None:
     from synthadoc.security.paths import SecretPathError
 
     try:
-        active = ApiKeyAuthenticator(root).active_key_count()
+        counter = ApiKeyAuthenticator(root)
+        active = counter.active_key_count() + counter.active_user_count()
     except SecretPathError as exc:
         typer.echo(f"Error: {exc.public_message} {exc.hint}".rstrip(), err=True)
         raise typer.Exit(1) from None
@@ -210,8 +211,10 @@ def _auth_startup_notice(cfg, root: Path, wiki: str, mcp_only: bool) -> None:
         # enforcement on sees this, and they need it.
         target = f'"{wiki}"' if " " in wiki else wiki
         typer.echo(
-            "Warning: no active API key, so every request will be refused. Create one:\n"
-            f"  synthadoc key create --name <name> --role admin -w {target}",
+            "Warning: no active API key and no enabled user, so every request will be refused.\n"
+            "Create one:\n"
+            f"  synthadoc key create --name <name> --role admin -w {target}\n"
+            f"  synthadoc user add --name <name> --role admin -w {target}",
             err=True,
         )
 

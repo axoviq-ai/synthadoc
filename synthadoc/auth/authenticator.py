@@ -100,6 +100,11 @@ class ApiKeyAuthenticator:
         current = self._current()
         return len(current[1].list_keys()) if current else 0
 
+    def active_user_count(self) -> int:
+        """Enabled users, for the startup notice. Synchronous and read-only."""
+        current = self._current()
+        return len(current[1].list_users(include_disabled=False)) if current else 0
+
     # ----------------------------------------------------------------- serving
 
     async def authenticate(self, credential: str, client_ip: Optional[str]) -> Optional[Principal]:
