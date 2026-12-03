@@ -29,8 +29,10 @@ SCRYPT_LN, SCRYPT_R, SCRYPT_P = 16, 8, 2
 _SALT_BYTES, _HASH_BYTES = 16, 32
 
 # Largest parameters accepted from a stored string, so a damaged or hostile row cannot
-# make one sign-in allocate gigabytes or run for minutes.
-_MAX_SCRYPT_LN, _MAX_SCRYPT_R, _MAX_SCRYPT_P = 18, 16, 8
+# make one sign-in allocate gigabytes or run for minutes. scrypt needs 128 * r * 2**ln bytes;
+# the limit below keeps that at or under 128 MiB, well inside the 256 MiB the call is given.
+_MAX_SCRYPT_P = 8
+_MAX_SCRYPT_BYTES = 128 * 1024 * 1024
 _MAX_ARGON2_MEMORY_KIB, _MAX_ARGON2_TIME, _MAX_ARGON2_PARALLELISM = 262144, 10, 8
 _SCRYPT_MAXMEM = 256 * 1024 * 1024
 
@@ -66,8 +68,17 @@ def _unb64(text: str) -> bytes:
     return base64.b64decode(text + "=" * (-len(text) % 4), validate=True)
 
 
+def _encode(password: str) -> bytes:
+    """The bytes that are hashed. A string that cannot be encoded (a lone surrogate, which
+    JSON allows) raises ``ValueError``; callers that check a password turn that into "wrong"."""
+    try:
+        return normalise(password).encode("utf-8")
+    except UnicodeEncodeError:
+        raise ValueError("The password contains characters that cannot be stored.") from None
+
+
 def _scrypt(password: str, salt: bytes, ln: int, r: int, p: int) -> bytes:
-    return hashlib.scrypt(normalise(password).encode("utf-8"), salt=salt, n=2 ** ln, r=r, p=p,
+    return hashlib.scrypt(_encode(password), salt=salt, n=2 ** ln, r=r, p=p,
                           maxmem=_SCRYPT_MAXMEM, dklen=_HASH_BYTES)
 
 
@@ -77,7 +88,9 @@ def _argon2_hasher():
 
 
 def hash_password(password: str) -> str:
-    """A new hash with the best algorithm available now."""
+    """A new hash with the best algorithm available now. ``ValueError`` for a password that
+    cannot be encoded (the policy refuses those first)."""
+    _encode(password)
     if _argon2 is not None:
         return _argon2_hasher().hash(normalise(password))
     salt = secrets.token_bytes(_SALT_BYTES)
@@ -94,6 +107,10 @@ def verify_password(password: str, stored: str) -> Verdict:
     """
     if not isinstance(stored, str):
         return Verdict(False, False)
+    try:
+        _encode(password)
+    except ValueError:                       # the same answer on every platform: not this password
+        return Verdict(False, False)
     if stored.startswith("$argon2id$"):
         return _verify_argon2(password, stored)
     if stored.startswith("$scrypt$"):
@@ -106,7 +123,8 @@ def _verify_scrypt(password: str, stored: str) -> Verdict:
     if match is None:
         return Verdict(False, False)
     ln, r, p = (int(match.group(i)) for i in (1, 2, 3))
-    if not (1 <= ln <= _MAX_SCRYPT_LN and 1 <= r <= _MAX_SCRYPT_R and 1 <= p <= _MAX_SCRYPT_P):
+    if not (1 <= ln <= 30 and 1 <= r <= 64 and 1 <= p <= _MAX_SCRYPT_P
+            and 128 * r * 2 ** ln <= _MAX_SCRYPT_BYTES):
         return Verdict(False, False)
     try:
         salt, expected = _unb64(match.group(4)), _unb64(match.group(5))
@@ -114,8 +132,11 @@ def _verify_scrypt(password: str, stored: str) -> Verdict:
         return Verdict(False, False)
     if not (8 <= len(salt) <= 64 and 16 <= len(expected) <= 64):
         return Verdict(False, False)
-    actual = hashlib.scrypt(normalise(password).encode("utf-8"), salt=salt, n=2 ** ln, r=r, p=p,
-                            maxmem=_SCRYPT_MAXMEM, dklen=len(expected))
+    try:
+        actual = hashlib.scrypt(_encode(password), salt=salt, n=2 ** ln, r=r, p=p,
+                                maxmem=_SCRYPT_MAXMEM, dklen=len(expected))
+    except (ValueError, MemoryError):        # a row the library will not run is not a match
+        return Verdict(False, False)
     if not hmac.compare_digest(actual, expected):
         return Verdict(False, False)
     weaker = ln < SCRYPT_LN or r < SCRYPT_R or p < SCRYPT_P

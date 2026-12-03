@@ -115,3 +115,36 @@ def test_verify_dummy_takes_time_comparable_to_a_real_verify(no_argon2):
     passwords.verify_dummy("anything")
     dummy = time.perf_counter() - started
     assert real / 3 < dummy < real * 3
+
+
+@pytest.mark.parametrize("ln,r,p", [(17, 16, 1), (18, 16, 8), (18, 8, 1), (17, 9, 1)])
+def test_a_stored_scrypt_hash_beyond_the_memory_bound_is_refused_not_a_crash(ln, r, p):
+    stored = f"$scrypt$ln={ln},r={r},p={p}${base64.b64encode(b's' * 16).decode().rstrip('=')}$" \
+             f"{base64.b64encode(b'h' * 32).decode().rstrip('=')}"
+    started = time.perf_counter()
+    assert passwords.verify_password(PASSWORD, stored) == Verdict(False, False)
+    assert time.perf_counter() - started < 1.0
+
+
+def test_the_largest_scrypt_hash_the_bound_allows_still_verifies(no_argon2):
+    stored = _scrypt_string(PASSWORD, 17, 8, 2)             # 128 MiB: the limit
+    assert passwords.verify_password(PASSWORD, stored) == Verdict(True, False)
+
+
+UNENCODABLE = "correct horse \ud800 battery staple"
+
+
+@pytest.mark.parametrize("use_argon2", [False, True])
+def test_a_password_that_cannot_be_encoded_is_simply_wrong_on_every_platform(monkeypatch, use_argon2):
+    if use_argon2:
+        pytest.importorskip("argon2")
+    else:
+        monkeypatch.setattr(passwords, "_argon2", None)
+    stored = passwords.hash_password(PASSWORD)
+    assert passwords.verify_password(UNENCODABLE, stored) == Verdict(False, False)
+    passwords.verify_dummy(UNENCODABLE)                      # must not raise either
+
+
+def test_hashing_a_password_that_cannot_be_encoded_is_a_clear_error(no_argon2):
+    with pytest.raises(ValueError, match="cannot be stored"):
+        passwords.hash_password(UNENCODABLE)

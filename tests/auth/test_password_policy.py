@@ -81,3 +81,9 @@ def test_an_unknown_rules_value_is_a_programming_error():
 @pytest.mark.parametrize("password", ["Password123456", "x7Kq-m2Rv9z", "abcdefghijkl", "aaaaaaaaaaaa"])
 def test_messages_never_contain_the_password(password):
     assert password not in str(refusal(password))
+
+
+def test_a_password_that_cannot_be_stored_is_refused():
+    err = refusal("correct horse \ud800 battery staple")
+    assert err.rule == "encoding"
+    assert "\ud800" not in str(err)

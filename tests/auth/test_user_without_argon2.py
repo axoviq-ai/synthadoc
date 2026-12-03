@@ -28,11 +28,11 @@ def _hash(store):
 
 def test_user_lifecycle_without_argon2(store, monkeypatch):
     monkeypatch.setattr(passwords, "_argon2", None)
-    store.create_user("alice", "operator", GOOD)
+    store.create_user("alice", "operator", GOOD, rules="length")
     assert _hash(store).startswith("$scrypt$ln=16,r=8,p=2$")
     assert store.verify_user("alice", GOOD) is not None
     assert store.verify_user("alice", "wrong password here") is None
-    store.set_password("alice", "tangerine velocity harbour lamp")
+    store.set_password("alice", "tangerine velocity harbour lamp", rules="length")
     assert store.verify_user("alice", "tangerine velocity harbour lamp") is not None
     assert store.verify_user("nobody", GOOD) is None
 
@@ -41,7 +41,7 @@ def test_a_scrypt_password_becomes_argon2id_at_the_next_good_sign_in(store, monk
     pytest.importorskip("argon2")
     with monkeypatch.context() as m:
         m.setattr(passwords, "_argon2", None)
-        store.create_user("alice", "viewer", GOOD)
+        store.create_user("alice", "viewer", GOOD, rules="length")
     assert _hash(store).startswith("$scrypt$")
     assert store.verify_user("alice", GOOD) is not None
     assert _hash(store).startswith("$argon2id$")
@@ -50,9 +50,9 @@ def test_a_scrypt_password_becomes_argon2id_at_the_next_good_sign_in(store, monk
 
 def test_an_argon2_password_on_a_machine_without_the_library_is_an_error(store, monkeypatch):
     pytest.importorskip("argon2")
-    store.create_user("alice", "viewer", GOOD)
+    store.create_user("alice", "viewer", GOOD, rules="length")
     monkeypatch.setattr(passwords, "_argon2", None)
     with pytest.raises(passwords.AlgorithmUnavailable, match="user passwd"):
         store.verify_user("alice", GOOD)
-    store.set_password("alice", GOOD)                       # the fix the message names
+    store.set_password("alice", GOOD, rules="length")                       # the fix the message names
     assert store.verify_user("alice", GOOD) is not None

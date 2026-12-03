@@ -415,11 +415,11 @@ class AuthStore:
                                (ident,)).fetchone()
         return row
 
-    def create_user(self, username: str, role: str, password: str, *,
-                    actor: Optional[str] = None, rules: str = "length",
-                    temporary: bool = False) -> UserRecord:
+    def create_user(self, username: str, role: str, password: str, *, rules: str,
+                    actor: Optional[str] = None, temporary: bool = False) -> UserRecord:
         """Create a user. Raises ``ValueError`` for a bad name or role, ``PolicyError`` for a
         password the policy refuses, ``NameInUse`` for a taken name (disabled users keep theirs).
+        ``rules`` is required, so a caller cannot skip the configured ``[auth] password_rules``.
         ``temporary`` marks a password an administrator chose: the user must replace it."""
         keys.validate_name(username)
         if role not in keys.ROLE_SCOPES:
@@ -479,8 +479,8 @@ class AuthStore:
             return _user(conn.execute("SELECT * FROM users WHERE user_id = ?",
                                       (row["user_id"],)).fetchone()), True
 
-    def set_password(self, ident: str, password: str, *, actor: Optional[str] = None,
-                     rules: str = "length", temporary: bool = False) -> Optional[UserRecord]:
+    def set_password(self, ident: str, password: str, *, rules: str,
+                     actor: Optional[str] = None, temporary: bool = False) -> Optional[UserRecord]:
         """Replace a password. ``temporary`` marks it as one the user must change; without it
         the flag is cleared, as it is when a user sets their own password."""
         existing = self.get_user(ident)

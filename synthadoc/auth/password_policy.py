@@ -26,7 +26,7 @@ _LEET = str.maketrans({"@": "a", "4": "a", "3": "e", "1": "i", "0": "o", "$": "s
 
 class PolicyError(ValueError):
     """A password the policy refuses. ``rule`` is ``short``, ``long``, ``username``,
-    ``repetitive``, ``common`` or ``complexity``; the message is safe to show."""
+    ``encoding``, ``repetitive``, ``common`` or ``complexity``; the message is safe to show."""
 
     def __init__(self, rule: str, message: str) -> None:
         super().__init__(message)
@@ -83,6 +83,11 @@ def validate_password(password: str, username: str, *, rules: str = "length") ->
         raise PolicyError("short", f"The password is too short: use at least {MIN_LENGTH} characters.")
     if len(p) > MAX_LENGTH:
         raise PolicyError("long", f"The password is too long: use at most {MAX_LENGTH} characters.")
+    try:
+        p.encode("utf-8")
+    except UnicodeEncodeError:               # e.g. a lone surrogate sent in JSON
+        raise PolicyError("encoding", "The password contains characters that cannot be stored; "
+                                      "use ordinary text.") from None
     name = normalise(username).lower()
     if name and (name in p.lower() if len(name) >= 3 else name == p.lower()):
         raise PolicyError("username", "The password must not contain the user name.")
