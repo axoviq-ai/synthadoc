@@ -52,6 +52,8 @@ dependencies = [
     "networkx>=3.0",
     "python-louvain>=0.16",
     "mcp>=1.0,<2.0",
+    # argon2id for user passwords; no wheel for Intel Mac, where the stdlib scrypt fallback is used
+    "argon2-cffi>=23.1; sys_platform != 'darwin' or platform_machine != 'x86_64'",
 ]
 
 [project.urls]
