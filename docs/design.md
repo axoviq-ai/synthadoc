@@ -1099,6 +1099,18 @@ With enforcement on, every HTTP request needs an API key; with it off, requests 
 - **Ingest and analyse** refuse anything under a `.synthadoc` folder or the secret home, with enforcement on or off. With `[server] allow_external_paths = true`, `write` still means any supported file the server can read; `serve` warns when enforcement is on.
 - **Enforcement off:** the local principal holds every scope, so behaviour is unchanged apart from the `.synthadoc` ingest rule.
 
+### Authorization: users and passwords
+
+> 🚧 **In progress (v1.6.0):** not yet available; may change before release.
+
+People who will sign in to the web console are **users**, kept in `auth.db` beside the API keys (schema version 2; an older file is upgraded in place, keys and events kept). A user has a name (unique ignoring case, never reused, even when disabled), one **role** (viewer, contributor, operator or admin; roles are cumulative, so no second role is needed) and a password. Programs keep using API keys, which can carry any set of scopes. This step adds no HTTP endpoint: sign-in is built on it in the next step.
+
+- **Storage.** A password is normalised (Unicode NFKC) and stored only as a salted slow hash in one PHC-style string that names the algorithm and parameters. New hashes use **argon2id** (`m=19456 KiB, t=2, p=1`) when `argon2-cffi` is installed and stdlib **scrypt** (`N=2^16, r=8, p=2`, 64 MiB) when it is not (Intel Macs have no wheel, so the dependency is left out there). Either kind verifies wherever its algorithm exists; an argon2 hash on a machine without the library is an explicit error that names `synthadoc user passwd`, never "wrong password". A hash with weaker parameters, or scrypt where argon2 is now available, is replaced after the user's next good sign-in. Parameters read from a stored string are bounded, so a damaged row cannot make a sign-in allocate gigabytes.
+- **Checking.** `AuthStore.verify_user` answers the same way and does the same work for an unknown name, a disabled user and a wrong password. It does not count failures; sign-in does.
+- **Policy.** 12 to 128 characters; not containing the user name; not a repeated pattern, a run of consecutive characters or a keyboard row; not a common password (a bundled list of the 10,000 most common, matched after lower-casing, undoing the usual character swaps and removing trailing digits and symbols, so `P@ssw0rd2024!` is refused). A refusal names the rule, never the password. `[auth] password_rules = "complexity"` also asks for an uppercase letter, a lowercase letter, a digit and a symbol; the default is `"length"`, which is what current guidance recommends.
+- **Events.** `user_events` is append-only (created, password changed, role changed, disabled, enabled, hash upgraded) with the actor; it never holds a password or hash.
+- **Commands** (hidden until release): `synthadoc user add | passwd | disable | enable | role | list`, on the host only. The password is read from a hidden prompt (twice; a refused password shows the rule and asks again, three times) or `--password-stdin`; there is no `--password` option, so it never reaches shell history or the process list. `add` creates the first admin; `passwd` recovers a lost password. Removing the last enabled admin prints a note rather than refusing, since the host can always create or reset one.
+
 ### Scheduling from chat
 
 Chat can schedule routine maintenance of the current wiki only: `lint run`, `scaffold`, and `ingest` of a URL, a search or a path inside the wiki, each with its own options (`agents/chat_schedule.py`). `-w`, `--wiki` and `--file` are not accepted. Any other command is added on the host with `synthadoc schedule add`.
