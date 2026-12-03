@@ -43,3 +43,26 @@ def test_auth_must_be_a_table(tmp_path):
     f.write_text("auth = true\n" + _BASE)
     with pytest.raises(ConfigError, match=r"\[auth\]"):
         load_config(project_config=f)
+
+
+def test_password_rules_default_to_length(tmp_path):
+    assert _load(tmp_path).auth.password_rules == "length"
+    assert _load(tmp_path, "[auth]\nenforce = true\n").auth.password_rules == "length"
+
+
+def test_password_rules_can_ask_for_complexity(tmp_path):
+    assert _load(tmp_path, '[auth]\npassword_rules = "complexity"\n').auth.password_rules == "complexity"
+
+
+@pytest.mark.parametrize("value", ['"strict"', "true", "1", '""'])
+def test_password_rules_must_be_one_of_the_two_names(tmp_path, value):
+    with pytest.raises(ConfigError) as err:
+        _load(tmp_path, f"[auth]\npassword_rules = {value}\n")
+    assert err.value.code == CFG_INVALID_AUTH
+    assert "length" in f"{err.value} {err.value.hint}" and "complexity" in f"{err.value} {err.value.hint}"
+
+
+def test_the_unknown_setting_hint_lists_both_settings(tmp_path):
+    with pytest.raises(ConfigError) as err:
+        _load(tmp_path, "[auth]\nsomething = 1\n")
+    assert "enforce" in err.value.hint and "password_rules" in err.value.hint

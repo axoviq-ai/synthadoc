@@ -275,6 +275,9 @@ class AuthConfig:
     # When true the server requires a valid API key on every request. Off by default for
     # every install; must be a TOML boolean, not the string "false". Read at startup.
     enforce: bool = False
+    # What a new password must satisfy: "length" (12+ characters, not common) or
+    # "complexity" (also upper, lower, digit and symbol, for sites that require it).
+    password_rules: str = "length"
 
 
 @dataclass
@@ -345,15 +348,19 @@ def _parse_auth(raw: object) -> AuthConfig:
     if not isinstance(raw, dict):
         raise ConfigError(CFG_INVALID_AUTH, "[auth] must be a table.",
                           "Write it as an [auth] section.")
-    unknown = sorted(set(raw) - {"enforce"})
+    unknown = sorted(set(raw) - {"enforce", "password_rules"})
     if unknown:
         raise ConfigError(CFG_INVALID_AUTH, f"Unknown setting in [auth]: {', '.join(unknown)}",
-                          "The only setting is 'enforce'.")
+                          "The settings are 'enforce' and 'password_rules'.")
     enforce = raw.get("enforce", False)
     if not isinstance(enforce, bool):
         raise ConfigError(CFG_INVALID_AUTH,
                           "[auth] enforce must be true or false (a TOML boolean, not a string).")
-    return AuthConfig(enforce=enforce)
+    rules = raw.get("password_rules", "length")
+    if rules not in ("length", "complexity"):
+        raise ConfigError(CFG_INVALID_AUTH, "[auth] password_rules is not valid.",
+                          "Use \"length\" or \"complexity\".")
+    return AuthConfig(enforce=enforce, password_rules=rules)
 
 
 def _parse_agent(raw: dict) -> AgentConfig:
