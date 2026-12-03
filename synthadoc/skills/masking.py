@@ -27,6 +27,7 @@ TOKEN_PATTERNS = tuple(re.compile(p) for p in (
     r"\bAKIA[0-9A-Z]{16}\b",
     r"\beyJ[A-Za-z0-9_\-]{5,}\.[A-Za-z0-9_\-]{5,}\.[A-Za-z0-9_\-]{5,}",
     r"(?<![A-Za-z0-9])sd_[A-Za-z0-9]+_[A-Za-z0-9_\-]{16,}",   # not \b: "MY_KEY_sd_..." must match
+    r"(?<![A-Za-z0-9])sds_[0-9a-f]{12}_[0-9a-f]{64}",           # a sign-in session token
 ))
 
 _PRIVATE_KEY_RE = re.compile(
