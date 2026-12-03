@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Peter White / axoviq.com
-"""The API-key store: ``auth.db`` in the wiki's private secret directory.
+"""The API-key and user store: ``auth.db`` in the wiki's private secret directory.
 
 The database lives under ``paths.secret_dir("auth", wiki_id, wiki_root=...)``, outside the
 wiki folder, so it is never synced, committed or backed up with the wiki. Only a hash of
@@ -14,6 +14,7 @@ import getpass
 import hmac
 import json
 import os
+import secrets
 import sqlite3
 from contextlib import closing
 from dataclasses import dataclass
@@ -22,10 +23,12 @@ from pathlib import Path
 from typing import Callable, Optional
 from urllib.parse import quote
 
-from synthadoc.auth import keys
+from synthadoc.auth import keys, passwords
+from synthadoc.auth.password_policy import validate_password
+from synthadoc.auth.principal import Principal
 from synthadoc.security import paths
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 _BUSY_TIMEOUT_MS = 5000
 
 _SCHEMA = """
@@ -58,6 +61,35 @@ CREATE TRIGGER key_events_no_update BEFORE UPDATE ON key_events
 CREATE TRIGGER key_events_no_delete BEFORE DELETE ON key_events
     BEGIN SELECT RAISE(ABORT, 'key_events is append only'); END;
 """
+
+# Schema upgrades, applied in order to a file older than SCHEMA_VERSION (and to a new file
+# after _SCHEMA). Version 2 adds users.
+_MIGRATIONS: dict[int, str] = {2: """
+CREATE TABLE users (
+    user_id             TEXT PRIMARY KEY,
+    username            TEXT NOT NULL,
+    password_hash       TEXT NOT NULL,
+    role                TEXT NOT NULL CHECK (role IN ('viewer','contributor','operator','admin')),
+    created_at          TEXT NOT NULL,
+    created_by          TEXT NOT NULL,
+    password_changed_at TEXT NOT NULL,
+    disabled_at         TEXT,
+    disabled_by         TEXT
+);
+CREATE UNIQUE INDEX users_name ON users(username COLLATE NOCASE);
+CREATE TABLE user_events (
+    id      INTEGER PRIMARY KEY AUTOINCREMENT,
+    at      TEXT NOT NULL,
+    actor   TEXT NOT NULL,
+    event   TEXT NOT NULL,
+    user_id TEXT,
+    detail  TEXT
+);
+CREATE TRIGGER user_events_no_update BEFORE UPDATE ON user_events
+    BEGIN SELECT RAISE(ABORT, 'user_events is append only'); END;
+CREATE TRIGGER user_events_no_delete BEFORE DELETE ON user_events
+    BEGIN SELECT RAISE(ABORT, 'user_events is append only'); END;
+"""}
 
 # Compared against when a key id is unknown, so a miss costs the same as a wrong secret.
 _DUMMY_HASH = keys.hash_secret("0" * 64)
@@ -111,6 +143,36 @@ class KeyEvent:
     detail: dict
 
 
+@dataclass(frozen=True)
+class UserRecord:
+    """A user as stored, without the password hash."""
+    user_id: str
+    username: str
+    role: str
+    created_at: datetime
+    created_by: str
+    password_changed_at: datetime
+    disabled_at: Optional[datetime]
+    disabled_by: Optional[str]
+
+    def status(self) -> str:
+        return "disabled" if self.disabled_at is not None else "active"
+
+    def principal(self, wiki_id: Optional[str] = None) -> Principal:
+        return Principal(self.user_id, "user", self.username, self.role,
+                         frozenset(keys.ROLE_SCOPES[self.role]), wiki_id)
+
+
+@dataclass(frozen=True)
+class UserEvent:
+    id: int
+    at: datetime
+    actor: str
+    event: str
+    user_id: Optional[str]
+    detail: dict
+
+
 def cli_actor() -> str:
     """``cli:<os user>``. ``os.getlogin`` fails in containers, so use getpass, then the uid."""
     try:
@@ -122,6 +184,14 @@ def cli_actor() -> str:
 
 def _opt_utc(text: Optional[str]) -> Optional[datetime]:
     return keys.parse_utc(text) if text else None
+
+
+def _user(row: sqlite3.Row) -> UserRecord:
+    return UserRecord(
+        user_id=row["user_id"], username=row["username"], role=row["role"],
+        created_at=keys.parse_utc(row["created_at"]), created_by=row["created_by"],
+        password_changed_at=keys.parse_utc(row["password_changed_at"]),
+        disabled_at=_opt_utc(row["disabled_at"]), disabled_by=row["disabled_by"])
 
 
 def _record(row: sqlite3.Row) -> KeyRecord:
@@ -205,12 +275,17 @@ class AuthStore:
                 if not has_meta:
                     for statement in _split_statements(_SCHEMA):
                         conn.execute(statement)
-                    conn.execute("INSERT INTO schema_meta(version) VALUES (?)", (SCHEMA_VERSION,))
+                    conn.execute("INSERT INTO schema_meta(version) VALUES (1)")
+                    version = 1
                 else:
                     version = conn.execute("SELECT version FROM schema_meta").fetchone()[0]
                     if version > SCHEMA_VERSION:
                         raise AuthStoreError(
                             "auth.db was written by a newer Synthadoc; upgrade Synthadoc to use it.")
+                for target in range(version + 1, SCHEMA_VERSION + 1):
+                    for statement in _split_statements(_MIGRATIONS[target]):
+                        conn.execute(statement)
+                    conn.execute("UPDATE schema_meta SET version = ?", (target,))
                 conn.execute("COMMIT")
             except BaseException:
                 conn.execute("ROLLBACK")
@@ -320,6 +395,179 @@ class AuthStore:
             return records
         now = self._clock()
         return [r for r in records if r.status(now) == "active"]
+
+    # --------------------------------------------------------------------- users
+
+    def _user_event(self, conn: sqlite3.Connection, actor: str, event: str,
+                    user_id: Optional[str], detail: dict) -> None:
+        conn.execute(
+            "INSERT INTO user_events(at, actor, event, user_id, detail) VALUES (?,?,?,?,?)",
+            (keys.format_utc(self._clock()), actor, event, user_id, json.dumps(detail, sort_keys=True)))
+
+    @staticmethod
+    def _find_user(conn: sqlite3.Connection, ident: str) -> Optional[sqlite3.Row]:
+        row = conn.execute("SELECT * FROM users WHERE user_id = ?", (ident.lower(),)).fetchone()
+        if row is None:
+            row = conn.execute("SELECT * FROM users WHERE username = ? COLLATE NOCASE",
+                               (ident,)).fetchone()
+        return row
+
+    def create_user(self, username: str, role: str, password: str, *,
+                    actor: Optional[str] = None, rules: str = "length") -> UserRecord:
+        """Create a user. Raises ``ValueError`` for a bad name or role, ``PolicyError`` for a
+        password the policy refuses, ``NameInUse`` for a taken name (disabled users keep theirs)."""
+        keys.validate_name(username)
+        if role not in keys.ROLE_SCOPES:
+            raise ValueError(f"Unknown role: {role}. Choose from {', '.join(keys.ROLE_SCOPES)}.")
+        validate_password(password, username, rules=rules)
+        stored = passwords.hash_password(password)          # slow: before any lock is taken
+        actor = actor or cli_actor()
+        now = keys.format_utc(self._clock())
+        with closing(self._connect()) as conn:
+            for _attempt in range(5):
+                user_id = secrets.token_hex(6)
+                conn.execute("BEGIN IMMEDIATE")
+                try:
+                    conn.execute(
+                        "INSERT INTO users(user_id, username, password_hash, role, created_at,"
+                        " created_by, password_changed_at) VALUES (?,?,?,?,?,?,?)",
+                        (user_id, username, stored, role, now, actor, now))
+                    self._user_event(conn, actor, "user_created", user_id,
+                                     {"username": username, "role": role})
+                    conn.execute("COMMIT")
+                except sqlite3.IntegrityError as exc:
+                    conn.execute("ROLLBACK")
+                    if "users.user_id" in str(exc):
+                        continue
+                    raise NameInUse(f"A user named '{username}' already exists.") from None
+                except BaseException:
+                    conn.execute("ROLLBACK")
+                    raise
+                return _user(conn.execute("SELECT * FROM users WHERE user_id = ?", (user_id,)).fetchone())
+        raise AuthStoreError("Could not generate a unique user id; try again.")
+
+    def _change_user(self, ident: str, actor: Optional[str], event: str, build):
+        """Apply ``build(conn, row) -> (sql, args, detail) | None`` to one user in a
+        transaction and log *event*. ``None`` from ``build`` means "nothing to change"."""
+        actor = actor or cli_actor()
+        with closing(self._connect()) as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                row = self._find_user(conn, ident)
+                if row is None:
+                    conn.execute("ROLLBACK")
+                    return None, False
+                change = build(row)
+                if change is None:
+                    conn.execute("ROLLBACK")
+                    return _user(row), False
+                sql, args, detail = change
+                conn.execute(sql, args)
+                self._user_event(conn, actor, event, row["user_id"], detail)
+                conn.execute("COMMIT")
+            except BaseException:
+                try:
+                    conn.execute("ROLLBACK")
+                except sqlite3.OperationalError:
+                    pass
+                raise
+            return _user(conn.execute("SELECT * FROM users WHERE user_id = ?",
+                                      (row["user_id"],)).fetchone()), True
+
+    def set_password(self, ident: str, password: str, *, actor: Optional[str] = None,
+                     rules: str = "length") -> Optional[UserRecord]:
+        existing = self.get_user(ident)
+        if existing is None:
+            return None
+        validate_password(password, existing.username, rules=rules)
+        stored = passwords.hash_password(password)
+        now = keys.format_utc(self._clock())
+        user, _ = self._change_user(
+            existing.user_id, actor, "password_changed",
+            lambda row: ("UPDATE users SET password_hash = ?, password_changed_at = ? WHERE user_id = ?",
+                         (stored, now, row["user_id"]), {}))
+        return user
+
+    def set_role(self, ident: str, role: str, *, actor: Optional[str] = None) -> Optional[UserRecord]:
+        if role not in keys.ROLE_SCOPES:
+            raise ValueError(f"Unknown role: {role}. Choose from {', '.join(keys.ROLE_SCOPES)}.")
+        user, _ = self._change_user(
+            ident, actor, "role_changed",
+            lambda row: None if row["role"] == role else (
+                "UPDATE users SET role = ? WHERE user_id = ?", (role, row["user_id"]),
+                {"from": row["role"], "to": role}))
+        return user
+
+    def disable_user(self, ident: str, *, actor: Optional[str] = None) -> Optional[tuple[UserRecord, bool]]:
+        who = actor or cli_actor()
+        now = keys.format_utc(self._clock())
+        user, changed = self._change_user(
+            ident, who, "user_disabled",
+            lambda row: None if row["disabled_at"] is not None else (
+                "UPDATE users SET disabled_at = ?, disabled_by = ? WHERE user_id = ?",
+                (now, who, row["user_id"]), {"username": row["username"]}))
+        return None if user is None else (user, changed)
+
+    def enable_user(self, ident: str, *, actor: Optional[str] = None) -> Optional[tuple[UserRecord, bool]]:
+        user, changed = self._change_user(
+            ident, actor, "user_enabled",
+            lambda row: None if row["disabled_at"] is None else (
+                "UPDATE users SET disabled_at = NULL, disabled_by = NULL WHERE user_id = ?",
+                (row["user_id"],), {"username": row["username"]}))
+        return None if user is None else (user, changed)
+
+    def get_user(self, ident: str) -> Optional[UserRecord]:
+        with closing(self._connect()) as conn:
+            row = self._find_user(conn, ident)
+        return None if row is None else _user(row)
+
+    def list_users(self, *, include_disabled: bool = True) -> list[UserRecord]:
+        with closing(self._connect()) as conn:
+            rows = conn.execute("SELECT * FROM users ORDER BY rowid").fetchall()
+        users = [_user(r) for r in rows]
+        return users if include_disabled else [u for u in users if u.status() == "active"]
+
+    def verify_user(self, username: str, password: str) -> Optional[UserRecord]:
+        """The user when *password* is right and the user is enabled, else ``None``.
+
+        An unknown or disabled user costs the same work as a wrong password. A hash made with
+        weaker parameters, or a weaker algorithm than is now available, is replaced after a
+        good check. Failures are not counted here (sign-in does that).
+        ``passwords.AlgorithmUnavailable`` is not caught: it is not a wrong password.
+        """
+        with closing(self._connect()) as conn:
+            row = conn.execute("SELECT * FROM users WHERE username = ? COLLATE NOCASE",
+                               (username,)).fetchone()
+        if row is None or row["disabled_at"] is not None:
+            passwords.verify_dummy(password)
+            return None
+        verdict = passwords.verify_password(password, row["password_hash"])
+        if not verdict.ok:
+            return None
+        if verdict.needs_rehash:
+            self._rehash(row, password)
+        return _user(row)
+
+    def _rehash(self, row: sqlite3.Row, password: str) -> None:
+        replacement = passwords.hash_password(password)
+        with closing(self._connect()) as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                done = conn.execute(
+                    "UPDATE users SET password_hash = ? WHERE user_id = ? AND password_hash = ?",
+                    (replacement, row["user_id"], row["password_hash"])).rowcount
+                if done:
+                    self._user_event(conn, "signin", "password_rehashed", row["user_id"], {})
+                conn.execute("COMMIT")
+            except BaseException:
+                conn.execute("ROLLBACK")
+                raise
+
+    def user_events(self) -> list[UserEvent]:
+        with closing(self._connect()) as conn:
+            rows = conn.execute("SELECT * FROM user_events ORDER BY id").fetchall()
+        return [UserEvent(r["id"], keys.parse_utc(r["at"]), r["actor"], r["event"], r["user_id"],
+                          json.loads(r["detail"] or "{}")) for r in rows]
 
     def events(self) -> list[KeyEvent]:
         with closing(self._connect()) as conn:
