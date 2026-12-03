@@ -195,6 +195,11 @@ class SessionAuthenticator(ApiKeyAuthenticator):
     def _write_use(self, store: AuthStore, ident: str, client_ip: Optional[str]) -> None:
         store.touch_session(ident)
 
+    def store_now(self) -> Optional[tuple[str, AuthStore]]:
+        """``(wiki_id, store)`` for the sign-in routes, or ``None`` when nobody was ever made.
+        Blocking: call it through :meth:`run_blocking`."""
+        return self._current()
+
     def cookie_name_now(self) -> Optional[str]:
         """The sign-in cookie's name for this wiki, or ``None`` while the wiki has no id yet
         (no key or user was ever made, so nobody can be signed in). Looked up per request,
