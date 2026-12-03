@@ -196,3 +196,20 @@ def test_passwd_temporary_sets_the_flag_and_a_plain_passwd_clears_it(env):
     assert "temporary" in row
     run(env, "user", "passwd", "alice", "--password-stdin", input=f"{GOOD}\n")
     assert store_of(env).get_user("alice").must_change_password is False
+
+
+def test_the_last_admin_note_counts_admin_keys_too(env):
+    add(env, "alice", "admin")
+    assert run(env, "key", "create", "--name", "ops", "--role", "admin").exit_code == 0
+    disabled = run(env, "user", "disable", "alice").output.lower()
+    assert "no enabled admin" not in disabled          # an admin key is still there
+
+
+def test_revoking_the_last_admin_key_does_not_warn_while_an_admin_user_exists(env):
+    add(env, "alice", "admin")
+    run(env, "key", "create", "--name", "ops", "--role", "admin")
+    assert "no active admin" not in run(env, "key", "revoke", "ops").output.lower()
+    add(env, "bob", "viewer")
+    run(env, "user", "disable", "alice")
+    run(env, "key", "create", "--name", "ops2", "--role", "admin")
+    assert "no active admin" in run(env, "key", "revoke", "ops2").output.lower()   # none left at all

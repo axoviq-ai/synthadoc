@@ -52,8 +52,11 @@ dependencies = [
     "networkx>=3.0",
     "python-louvain>=0.16",
     "mcp>=1.0,<2.0",
-    # argon2id for user passwords; no wheel for Intel Mac, where the stdlib scrypt fallback is used
-    "argon2-cffi>=23.1; sys_platform != 'darwin' or platform_machine != 'x86_64'",
+    # argon2id for user passwords. argon2-cffi-bindings 26.x has no Intel-Mac wheel (only a source
+    # archive that needs a compiler); 25.1 does, so Intel Macs are held to it. The stdlib scrypt
+    # fallback in synthadoc/auth/passwords.py remains for any machine where the import fails.
+    "argon2-cffi>=23.1",
+    "argon2-cffi-bindings<26; sys_platform == 'darwin' and platform_machine == 'x86_64'",
 ]
 
 [project.urls]

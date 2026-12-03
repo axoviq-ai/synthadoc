@@ -162,9 +162,8 @@ def key_revoke(
         _fail(f"No active key matches '{ident}'.")
     rec, changed = outcome
     typer.echo(f"{'Revoked' if changed else 'Already revoked'}: '{rec.name}' ({rec.key_id})")
-    if changed and "admin" in rec.scopes and not any(
-            "admin" in r.scopes for r in store.list_keys()):
-        typer.echo("Note: no active admin key is left. Run `synthadoc key create --name <name> --role admin` to make one.")
+    if changed and "admin" in rec.scopes and not _admin_exists(store):
+        typer.echo("Note: no active admin key is left, and no enabled admin user. Run `synthadoc key create --name <name> --role admin` to make one.")
 
 
 # ------------------------------------------------------------------------------ users
@@ -225,9 +224,15 @@ def _no_such_user(ident: str) -> None:
     _fail(f"No user matches '{ident}'.")
 
 
+def _admin_exists(store: AuthStore) -> bool:
+    """An active admin API key or an enabled admin user: either one can still administer."""
+    return (any("admin" in k.scopes for k in store.list_keys())
+            or any(u.role == "admin" and u.status() == "active" for u in store.list_users()))
+
+
 def _admin_left_note(store: AuthStore) -> None:
-    if not any(u.role == "admin" and u.status() == "active" for u in store.list_users()):
-        typer.echo("Note: no enabled admin user is left. On this machine, run "
+    if not _admin_exists(store):
+        typer.echo("Note: no enabled admin user or admin key is left. On this machine, run "
                    "`synthadoc user enable <name>`, `synthadoc user role <name> admin` or "
                    "`synthadoc user add --name <name> --role admin` to restore one.")
 
