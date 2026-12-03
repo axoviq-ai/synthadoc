@@ -227,8 +227,9 @@ def _no_such_user(ident: str) -> None:
 
 def _admin_left_note(store: AuthStore) -> None:
     if not any(u.role == "admin" and u.status() == "active" for u in store.list_users()):
-        typer.echo("Note: no enabled admin user is left. Run `synthadoc user add --name <name> "
-                   "--role admin`, or `synthadoc user passwd <name>`, on this machine to restore one.")
+        typer.echo("Note: no enabled admin user is left. On this machine, run "
+                   "`synthadoc user enable <name>`, `synthadoc user role <name> admin` or "
+                   "`synthadoc user add --name <name> --role admin` to restore one.")
 
 
 @user_app.command("add")

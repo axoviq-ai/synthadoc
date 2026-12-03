@@ -145,7 +145,10 @@ def test_removing_the_last_enabled_admin_prints_a_note_but_succeeds(env):
     add(env, "alice", "admin")
     assert "no enabled admin user" in run(env, "user", "role", "alice", "viewer").output.lower()
     run(env, "user", "role", "alice", "admin")
-    assert "no enabled admin user" in run(env, "user", "disable", "alice").output.lower()
+    note = run(env, "user", "disable", "alice").output
+    assert "no enabled admin user" in note.lower()
+    assert "synthadoc user enable" in note and "synthadoc user role" in note and "synthadoc user add" in note
+    assert "passwd" not in note.split("Note:")[-1]       # a password change does not restore an admin
     add(env, "bob", "admin")
     run(env, "user", "enable", "alice")
     assert "no enabled admin user" not in run(env, "user", "disable", "alice").output.lower()
