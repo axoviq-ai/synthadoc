@@ -38,13 +38,13 @@ def _rows(store, sql, *args):
 def test_a_version_1_database_upgrades_keeping_keys_and_events(store):
     created = store.create_key("ci", ("read",), role="viewer")
     with closing(store._connect()) as conn:               # turn it back into a version 1 file
-        for table in ("users", "user_events"):
+        for table in ("sessions", "users", "user_events"):
             conn.execute(f"DROP TABLE {table}")
         conn.execute("UPDATE schema_meta SET version = 1")
     for _ in range(2):                                    # a second open must not fail
         upgraded = AuthStore(store.path)
         upgraded._init_schema()
-        assert _rows(upgraded, "SELECT version FROM schema_meta")[0][0] == SCHEMA_VERSION == 2
+        assert _rows(upgraded, "SELECT version FROM schema_meta")[0][0] == SCHEMA_VERSION == 3
     assert upgraded.verify_key(created.key).name == "ci"
     assert [e.event for e in upgraded.events()] == ["wiki_id_created", "key_created"]
     upgraded.create_user("alice", "viewer", GOOD, rules="length")
