@@ -13,3 +13,6 @@
 *.otf binary
 *.eot binary
 *.pdf binary
+
+# Data built by scripts/build_common_passwords.py, not written by hand: GitHub collapses its diff.
+synthadoc/auth/data/common_passwords.txt linguist-generated=true
