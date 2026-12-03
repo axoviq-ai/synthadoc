@@ -238,6 +238,8 @@ def user_add(
     role: str = typer.Option(..., "--role", help="viewer, contributor, operator or admin"),
     password_stdin: bool = typer.Option(False, "--password-stdin",
                                         help="Read the password from standard input (for scripts)"),
+    temporary: bool = typer.Option(False, "--temporary",
+                                   help="The user must change this password when first signing in"),
     wiki: Optional[str] = typer.Option(None, "--wiki", "-w"),
 ) -> None:
     """Create a user. The password is asked for twice, hidden; it is never an option."""
@@ -252,19 +254,24 @@ def user_add(
     rules = _password_rules(root)
     password = _read_password(password_stdin, name, rules)
     try:
-        user = store.create_user(name, role, password, rules=rules)
+        user = store.create_user(name, role, password, rules=rules, temporary=temporary)
     except (NameInUse, PolicyError, ValueError) as exc:
         _fail(str(exc))
     typer.echo(f"Created user '{user.username}' ({user.user_id}) with role: {user.role}")
+    if temporary:
+        typer.echo("The password is temporary: the user must change it when they first sign in.")
 
 
 @user_app.command("passwd")
 def user_passwd(
     ident: str = typer.Argument(..., metavar="USER_ID|NAME"),
     password_stdin: bool = typer.Option(False, "--password-stdin"),
+    temporary: bool = typer.Option(False, "--temporary",
+                                   help="The user must change this password when next signing in"),
     wiki: Optional[str] = typer.Option(None, "--wiki", "-w"),
 ) -> None:
-    """Set a user's password (also how a lost password is recovered)."""
+    """Set a user's password (also how a lost password is recovered). Without --temporary
+    the password counts as the user's own choice."""
     store, root = _open(wiki, create=False)
     user = store.get_user(ident) if store else None
     if user is None:
@@ -272,10 +279,11 @@ def user_passwd(
     rules = _password_rules(root)
     password = _read_password(password_stdin, user.username, rules)
     try:
-        store.set_password(user.user_id, password, rules=rules)
+        store.set_password(user.user_id, password, rules=rules, temporary=temporary)
     except PolicyError as exc:
         _fail(str(exc))
-    typer.echo(f"Password changed for '{user.username}'.")
+    typer.echo(f"Password changed for '{user.username}'."
+               + (" It is temporary: they must change it when next signing in." if temporary else ""))
 
 
 def _change_status(ident: str, wiki: Optional[str], disable: bool) -> None:
@@ -331,7 +339,9 @@ def user_role(
 
 
 def _user_row(user: UserRecord) -> str:
-    return f"{user.user_id:<13}{user.username:<22}{user.role:<13}{user.status():<10}{_when(user.created_at)}"
+    password = "temporary" if user.must_change_password else "set"
+    return (f"{user.user_id:<13}{user.username:<22}{user.role:<13}{user.status():<10}"
+            f"{password:<11}{_when(user.created_at)}")
 
 
 @user_app.command("list")
@@ -345,7 +355,7 @@ def user_list(
     if not users:
         typer.echo("No users.")
         return
-    typer.echo(f"{'USER ID':<13}{'NAME':<22}{'ROLE':<13}{'STATUS':<10}CREATED")
+    typer.echo(f"{'USER ID':<13}{'NAME':<22}{'ROLE':<13}{'STATUS':<10}{'PASSWORD':<11}CREATED")
     for user in users:
         typer.echo(_user_row(user))
 

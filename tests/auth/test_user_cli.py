@@ -170,3 +170,29 @@ def test_the_user_group_is_hidden_from_help_but_runs(env):
     help_text = runner.invoke(app, ["user", "--help"]).output
     for command in ("add", "passwd", "disable", "enable", "role", "list"):
         assert command in help_text
+
+
+def test_temporary_marks_the_account_and_says_so(env):
+    result = run(env, "user", "add", "--name", "bob", "--role", "viewer", "--temporary",
+                 "--password-stdin", input=f"{GOOD}\n")
+    assert result.exit_code == 0, result.output
+    assert "temporary" in result.output.lower() and "change" in result.output.lower()
+    assert store_of(env).get_user("bob").must_change_password is True
+    assert GOOD not in result.output
+
+
+def test_without_temporary_the_password_is_permanent(env):
+    add(env, "alice")
+    assert store_of(env).get_user("alice").must_change_password is False
+    row = next(line for line in run(env, "user", "list").output.splitlines() if "alice" in line)
+    assert "temporary" not in row
+
+
+def test_passwd_temporary_sets_the_flag_and_a_plain_passwd_clears_it(env):
+    add(env, "alice")
+    run(env, "user", "passwd", "alice", "--temporary", "--password-stdin", input=f"{OTHER}\n")
+    assert store_of(env).get_user("alice").must_change_password is True
+    row = next(line for line in run(env, "user", "list").output.splitlines() if "alice" in line)
+    assert "temporary" in row
+    run(env, "user", "passwd", "alice", "--password-stdin", input=f"{GOOD}\n")
+    assert store_of(env).get_user("alice").must_change_password is False

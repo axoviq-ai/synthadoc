@@ -73,6 +73,7 @@ CREATE TABLE users (
     created_at          TEXT NOT NULL,
     created_by          TEXT NOT NULL,
     password_changed_at TEXT NOT NULL,
+    must_change_password INTEGER NOT NULL DEFAULT 0,
     disabled_at         TEXT,
     disabled_by         TEXT
 );
@@ -154,6 +155,7 @@ class UserRecord:
     password_changed_at: datetime
     disabled_at: Optional[datetime]
     disabled_by: Optional[str]
+    must_change_password: bool = False   # set when an administrator chose the password
 
     def status(self) -> str:
         return "disabled" if self.disabled_at is not None else "active"
@@ -191,7 +193,8 @@ def _user(row: sqlite3.Row) -> UserRecord:
         user_id=row["user_id"], username=row["username"], role=row["role"],
         created_at=keys.parse_utc(row["created_at"]), created_by=row["created_by"],
         password_changed_at=keys.parse_utc(row["password_changed_at"]),
-        disabled_at=_opt_utc(row["disabled_at"]), disabled_by=row["disabled_by"])
+        disabled_at=_opt_utc(row["disabled_at"]), disabled_by=row["disabled_by"],
+        must_change_password=bool(row["must_change_password"]))
 
 
 def _record(row: sqlite3.Row) -> KeyRecord:
@@ -413,9 +416,11 @@ class AuthStore:
         return row
 
     def create_user(self, username: str, role: str, password: str, *,
-                    actor: Optional[str] = None, rules: str = "length") -> UserRecord:
+                    actor: Optional[str] = None, rules: str = "length",
+                    temporary: bool = False) -> UserRecord:
         """Create a user. Raises ``ValueError`` for a bad name or role, ``PolicyError`` for a
-        password the policy refuses, ``NameInUse`` for a taken name (disabled users keep theirs)."""
+        password the policy refuses, ``NameInUse`` for a taken name (disabled users keep theirs).
+        ``temporary`` marks a password an administrator chose: the user must replace it."""
         keys.validate_name(username)
         if role not in keys.ROLE_SCOPES:
             raise ValueError(f"Unknown role: {role}. Choose from {', '.join(keys.ROLE_SCOPES)}.")
@@ -430,10 +435,10 @@ class AuthStore:
                 try:
                     conn.execute(
                         "INSERT INTO users(user_id, username, password_hash, role, created_at,"
-                        " created_by, password_changed_at) VALUES (?,?,?,?,?,?,?)",
-                        (user_id, username, stored, role, now, actor, now))
+                        " created_by, password_changed_at, must_change_password) VALUES (?,?,?,?,?,?,?,?)",
+                        (user_id, username, stored, role, now, actor, now, int(temporary)))
                     self._user_event(conn, actor, "user_created", user_id,
-                                     {"username": username, "role": role})
+                                     {"username": username, "role": role, "temporary": temporary})
                     conn.execute("COMMIT")
                 except sqlite3.IntegrityError as exc:
                     conn.execute("ROLLBACK")
@@ -475,7 +480,9 @@ class AuthStore:
                                       (row["user_id"],)).fetchone()), True
 
     def set_password(self, ident: str, password: str, *, actor: Optional[str] = None,
-                     rules: str = "length") -> Optional[UserRecord]:
+                     rules: str = "length", temporary: bool = False) -> Optional[UserRecord]:
+        """Replace a password. ``temporary`` marks it as one the user must change; without it
+        the flag is cleared, as it is when a user sets their own password."""
         existing = self.get_user(ident)
         if existing is None:
             return None
@@ -484,8 +491,9 @@ class AuthStore:
         now = keys.format_utc(self._clock())
         user, _ = self._change_user(
             existing.user_id, actor, "password_changed",
-            lambda row: ("UPDATE users SET password_hash = ?, password_changed_at = ? WHERE user_id = ?",
-                         (stored, now, row["user_id"]), {}))
+            lambda row: ("UPDATE users SET password_hash = ?, password_changed_at = ?,"
+                         " must_change_password = ? WHERE user_id = ?",
+                         (stored, now, int(temporary), row["user_id"]), {"temporary": temporary}))
         return user
 
     def set_role(self, ident: str, role: str, *, actor: Optional[str] = None) -> Optional[UserRecord]:

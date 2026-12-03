@@ -206,3 +206,31 @@ def test_a_users_principal(store):
         user.user_id, "user", "alice", "operator", "wiki-1")
     assert principal.scopes == frozenset(keys.ROLE_SCOPES["operator"])
     assert principal.subject == f"user:{user.user_id}"
+
+
+def test_a_temporary_password_is_flagged_until_a_new_one_is_set(store):
+    plain = store.create_user("alice", "viewer", GOOD)
+    assert plain.must_change_password is False
+    temp = store.create_user("bob", "viewer", OTHER, temporary=True)
+    assert temp.must_change_password is True
+    assert store.get_user("bob").must_change_password is True
+    assert store.verify_user("bob", OTHER).must_change_password is True   # sign-in can see it
+    assert store.set_password("bob", GOOD + " two").must_change_password is False
+    assert store.set_password("alice", OTHER, temporary=True).must_change_password is True
+    assert store.set_password("alice", GOOD, temporary=False).must_change_password is False
+
+
+def test_the_events_say_a_password_was_temporary_without_holding_it(store):
+    store.create_user("bob", "viewer", OTHER, temporary=True)
+    store.set_password("bob", GOOD, temporary=True)
+    details = [e.detail for e in store.user_events() if e.event in ("user_created", "password_changed")]
+    assert all(d.get("temporary") is True for d in details)
+    assert OTHER not in str(details) and GOOD not in str(details)
+
+
+def test_a_rehash_does_not_change_the_flag(store):
+    store.create_user("bob", "viewer", GOOD, temporary=True)
+    with closing(store._connect()) as conn:
+        conn.execute("UPDATE users SET password_hash = ?", (_scrypt_with(GOOD, ln=14),))
+    assert store.verify_user("bob", GOOD).must_change_password is True
+    assert store.get_user("bob").must_change_password is True
