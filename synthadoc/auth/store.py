@@ -447,7 +447,7 @@ class AuthStore:
         raise AuthStoreError("Could not generate a unique user id; try again.")
 
     def _change_user(self, ident: str, actor: Optional[str], event: str, build):
-        """Apply ``build(conn, row) -> (sql, args, detail) | None`` to one user in a
+        """Apply ``build(row) -> (sql, args, detail) | None`` to one user in a
         transaction and log *event*. ``None`` from ``build`` means "nothing to change"."""
         actor = actor or cli_actor()
         with closing(self._connect()) as conn:
