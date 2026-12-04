@@ -289,3 +289,59 @@ def test_a_lone_surrogate_when_changing_the_password_is_a_clean_400_without_an_e
         response = client.post("/auth/password", headers={**_write(headers, csrf), **JSON}, content=raw)
     assert response.status_code == 400
     assert "ud800" not in response.text
+
+
+@pytest.mark.parametrize("headers", [
+    {"Origin": "http://localhost:3000"},                 # a dev server CORS allows
+    {"Origin": "http://localhost:5173"},
+    {"Origin": "app://obsidian.md"},
+    {"Origin": "http://evil.example"},
+    {"Sec-Fetch-Site": "same-site"},
+    {"Sec-Fetch-Site": "cross-site"},
+])
+def test_login_from_another_origin_is_refused_and_sets_no_cookie(setup, headers):
+    wiki, _, _ = setup
+    with _client(wiki) as client:
+        response = client.post("/auth/login", json={"username": "alice", "password": GOOD},
+                               headers=headers)
+    assert response.status_code == 403 and "set-cookie" not in response.headers
+
+
+@pytest.mark.parametrize("headers", [{}, {"Origin": BASE}, {"Sec-Fetch-Site": "same-origin"}])
+def test_login_from_its_own_origin_or_a_non_browser_client_works(setup, headers):
+    wiki, _, _ = setup
+    with _client(wiki) as client:
+        response = client.post("/auth/login", json={"username": "alice", "password": GOOD},
+                               headers=headers)
+    assert response.status_code == 200 and "set-cookie" in response.headers
+
+
+@pytest.mark.parametrize("content_type", ["text/plain", "application/x-www-form-urlencoded", None])
+def test_login_needs_a_json_content_type(setup, content_type):
+    wiki, _, _ = setup
+    body = b'{"username": "alice", "password": "correct horse battery staple"}'
+    headers = {"Content-Type": content_type} if content_type else {}
+    with _client(wiki) as client:
+        response = client.post("/auth/login", content=body, headers=headers)
+    assert response.status_code == 415 and "set-cookie" not in response.headers
+
+
+def test_the_attempt_is_reserved_before_the_password_is_checked(setup):
+    from synthadoc.auth.throttle import SignInThrottle
+    wiki, _, _ = setup
+    order = []
+    begin, check = SignInThrottle.begin, AuthStore.verify_user
+
+    def spy_begin(self, *a, **k):
+        order.append("reserve")
+        return begin(self, *a, **k)
+
+    def spy_check(self, *a, **k):
+        order.append("check")
+        return check(self, *a, **k)
+
+    with patch.object(SignInThrottle, "begin", spy_begin), patch.object(AuthStore, "verify_user", spy_check):
+        with _client(wiki) as client:
+            assert _login(client).status_code == 200
+    assert order == ["reserve", "check"]
+

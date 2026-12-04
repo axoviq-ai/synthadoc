@@ -113,3 +113,27 @@ def test_memory_is_bounded(clock):
 def test_a_missing_address_is_handled(throttle):
     throttle.record_failure("alice", None)
     assert throttle.retry_after("alice", None) > 0
+
+
+def test_an_attempt_is_reserved_before_it_is_checked_so_a_burst_cannot_all_pass(throttle):
+    assert throttle.begin("alice", "10.0.0.1") == 0          # the first attempt goes ahead ...
+    assert throttle.begin("alice", "10.0.0.1") >= 1          # ... and a parallel one already waits
+
+
+def test_a_success_gives_the_reservation_back(throttle):
+    for _ in range(30):                                      # a person signing in again and again
+        assert throttle.begin("alice", "10.0.0.1") == 0
+        throttle.release("alice", "10.0.0.1")
+    assert throttle.retry_after("bob", "10.0.0.1") == 0      # the address was never charged
+    assert throttle.account_failures("alice") == 0
+
+
+def test_a_reservation_that_is_not_released_is_a_failure(throttle):
+    throttle.begin("alice", "10.0.0.1")
+    assert throttle.account_failures("alice") == 1
+    assert throttle.retry_after("alice", "10.0.0.1") >= 1
+
+
+def test_release_of_nothing_is_harmless(throttle):
+    throttle.release("nobody", "10.0.0.1")
+    assert throttle.size() == 0

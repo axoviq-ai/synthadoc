@@ -71,3 +71,17 @@ def cookie_request_refusal(scope, secret: str, *, proxy_names: Iterable[str] = (
             presented.encode("utf-8", "replace"), csrf_token(secret).encode("ascii")):
         return "missing or wrong CSRF token"
     return None
+
+
+def public_post_refusal(scope, *, proxy_names: Iterable[str] = ()) -> Optional[str]:
+    """Why a public state-changing request (sign-in) is refused, or ``None``. It carries no
+    cookie yet, so there is no token to check, but a page on another origin must not be able
+    to sign the browser in as someone else: the request must come from the server's own
+    origin, or from a client that sends no ``Origin`` at all (a script, not a page)."""
+    fetch_site = header(scope, b"sec-fetch-site")
+    if fetch_site is not None and fetch_site.lower() not in _OWN_FETCH_SITES:
+        return "request marked as coming from another origin"
+    origin = header(scope, b"origin")
+    if origin is not None and not _origin_is_own(origin, scope, proxy_names):
+        return "foreign Origin"
+    return None

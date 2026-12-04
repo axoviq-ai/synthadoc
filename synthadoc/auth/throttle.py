@@ -68,14 +68,53 @@ class SignInThrottle:
         return max(0, math.ceil(max(waits)))
 
     def record_failure(self, name: str, address: Optional[str]) -> None:
-        pair, where, lowered = self._keys(name, address)
+        with self._lock:
+            self._count_attempt(name, address)
+
+    def begin(self, name: str, address: Optional[str]) -> int:
+        """Ask to make an attempt. Returns the seconds to wait, or 0 and **reserves** the attempt
+        as a failure at once, in the same step as the check, so a burst of parallel attempts
+        cannot all pass before the first one is judged. Call ``release`` when it succeeds."""
+        pair, where, _ = self._keys(name, address)
         now = self._clock()
         with self._lock:
-            self._bump(self._pairs, pair, now, lambda n: min(2.0 ** (n - 1), MAX_WINDOW))
-            self._bump(self._addresses, where, now,
-                       lambda n: 0.0 if n <= ADDRESS_FREE_FAILURES
-                       else min(2.0 ** (n - ADDRESS_FREE_FAILURES), MAX_WINDOW))
-            self._bump(self._names, lowered, now, lambda n: 0.0)
+            waits = [0.0]
+            for entry in (self._live(self._pairs.get(pair), now),
+                          self._live(self._addresses.get(where), now)):
+                if entry is not None:
+                    waits.append(entry.until - now)
+            wait = max(0, math.ceil(max(waits)))
+            if wait == 0:
+                self._count_attempt(name, address)
+            return wait
+
+    def release(self, name: str, address: Optional[str]) -> None:
+        """A reserved attempt succeeded: forget that pair and give back the address's and the
+        name's share of the reservation (others may still be guessing, so only that share)."""
+        pair, where, lowered = self._keys(name, address)
+        with self._lock:
+            self._pairs.pop(pair, None)
+            for table, key, window in ((self._addresses, where, self._address_window),
+                                       (self._names, lowered, lambda n: 0.0)):
+                entry = table.get(key)
+                if entry is None:
+                    continue
+                entry.count -= 1
+                if entry.count <= 0:
+                    del table[key]
+                else:
+                    entry.until = entry.last + window(entry.count)
+
+    @staticmethod
+    def _address_window(n: int) -> float:
+        return 0.0 if n <= ADDRESS_FREE_FAILURES else min(2.0 ** (n - ADDRESS_FREE_FAILURES), MAX_WINDOW)
+
+    def _count_attempt(self, name: str, address: Optional[str]) -> None:
+        pair, where, lowered = self._keys(name, address)
+        now = self._clock()
+        self._bump(self._pairs, pair, now, lambda n: min(2.0 ** (n - 1), MAX_WINDOW))
+        self._bump(self._addresses, where, now, self._address_window)
+        self._bump(self._names, lowered, now, lambda n: 0.0)
 
     def record_success(self, name: str, address: Optional[str]) -> None:
         """Forget that pair's failures (not the address's: others may still be guessing)."""

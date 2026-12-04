@@ -21,6 +21,7 @@ from fastapi.responses import JSONResponse
 
 from synthadoc.auth import keys, passwords
 from synthadoc.auth.authenticator import AuthUnavailable, SessionAuthenticator
+from synthadoc.auth.csrf import public_post_refusal
 from synthadoc.auth.middleware import _Quiet
 from synthadoc.auth.password_policy import PolicyError
 from synthadoc.auth.principal import principal_of
@@ -34,6 +35,7 @@ _MAX_BODY_BYTES = 64 * 1024
 _MAX_NAME_CHARS, _MAX_PASSWORD_CHARS = 128, 1024
 _NO_STORE = {"Cache-Control": "no-store"}
 
+FORBIDDEN = {"detail": "Forbidden"}
 NOT_ENABLED = {"detail": "Sign-in is not enabled"}
 INVALID_REQUEST = {"detail": "Invalid request"}
 INVALID_LOGIN = {"detail": "Invalid user name or password"}
@@ -132,6 +134,11 @@ def register_auth_routes(app: FastAPI, *, enforce: bool, session_auth: Optional[
             return _json(409, NOT_ENABLED)
         if not sign_in_transport_ok(request.scope, proxy_names=proxy_names):
             return _json(403, NEEDS_HTTPS)
+        if public_post_refusal(request.scope, proxy_names=proxy_names) is not None:
+            failed("sign-in refused: request from another origin (%s)", address_of(request))
+            return _json(403, FORBIDDEN)
+        if not request.headers.get("content-type", "").split(";")[0].strip().lower() == "application/json":
+            return _json(415, {"detail": "Content-Type must be application/json"})
         fields, refused = await read_fields(request, "username", "password")
         if refused is not None:
             return refused
@@ -139,7 +146,7 @@ def register_auth_routes(app: FastAPI, *, enforce: bool, session_auth: Optional[
             return _json(400, INVALID_REQUEST)
         username, password = fields
         address = address_of(request)
-        wait = throttle.retry_after(username, address)
+        wait = throttle.begin(username, address)      # reserves the attempt as a failure
         if wait:
             return _json(429, TOO_MANY, {"Retry-After": str(wait)})
 
@@ -166,13 +173,13 @@ def register_auth_routes(app: FastAPI, *, enforce: bool, session_auth: Optional[
                 outcome, user, token, wiki_id = "bad", None, None, None
         except (passwords.AlgorithmUnavailable, AuthUnavailable) as exc:
             logger.error("sign-in unavailable: %s", exc.__class__.__name__)
+            throttle.release(username, address)           # not a wrong guess
             return _json(503, UNAVAILABLE)
         if outcome != "ok":
-            throttle.record_failure(username, address)
             failed("sign-in failed for %s from %s (%d failures for this name)", _shown(username),
                    address, throttle.account_failures(username))
             return _json(401, INVALID_LOGIN)
-        throttle.record_success(username, address)
+        throttle.release(username, address)
         return session_response(request, user, token, wiki_id)
 
     @app.post("/auth/logout", include_in_schema=False)
@@ -226,7 +233,7 @@ def register_auth_routes(app: FastAPI, *, enforce: bool, session_auth: Optional[
             return _json(400, INVALID_REQUEST)
         current, new = fields
         address = address_of(request)
-        wait = throttle.retry_after(principal.name, address)
+        wait = throttle.begin(principal.name, address)
         if wait:
             return _json(429, TOO_MANY, {"Retry-After": str(wait)})
 
@@ -252,15 +259,15 @@ def register_auth_routes(app: FastAPI, *, enforce: bool, session_auth: Optional[
             outcome, user_or_message, token, wiki_id = await session_auth.run_blocking(work)
         except (passwords.AlgorithmUnavailable, AuthUnavailable) as exc:
             logger.error("password change unavailable: %s", exc.__class__.__name__)
+            throttle.release(principal.name, address)
             return _json(503, UNAVAILABLE)
-        if outcome == "wrong":
-            throttle.record_failure(principal.name, address)
+        if outcome == "wrong":                          # the reservation stands as the failure
             return _json(400, {"detail": "The current password is not correct"})
+        throttle.release(principal.name, address)       # the current password was right
         if outcome == "same":
             return _json(400, {"detail": "The new password must be different from the current one"})
         if outcome == "policy":
             return _json(400, {"detail": user_or_message})
         if outcome != "ok":
             return _json(401, {"detail": "Authentication required"})
-        throttle.record_success(principal.name, address)
         return session_response(request, user_or_message, token, wiki_id)
