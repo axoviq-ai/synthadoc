@@ -57,3 +57,26 @@ def test_plain_http_sign_in_is_for_this_machine_only(client, host, expected):
 def test_sign_in_over_https_is_fine_from_anywhere():
     assert sign_in_transport_ok(scope(scheme="https", client="10.0.0.9", host="wiki.example.org"),
                                 proxy_names=[])
+
+
+@pytest.mark.parametrize("extra", [
+    {"x_forwarded_for": "203.0.113.5"},
+    {"x_forwarded_host": "wiki.example.org"},
+    {"forwarded": "for=203.0.113.5;proto=https"},
+    {"x_forwarded_proto": "http"},
+])
+def test_any_forwarding_header_means_a_proxy_so_a_local_host_name_is_not_enough(extra):
+    # a proxy that rewrites Host to 127.0.0.1 must not make the request look local
+    assert not sign_in_transport_ok(scope(host="127.0.0.1:7070", **extra), proxy_names=[])
+
+
+def test_a_listed_proxy_that_says_https_is_accepted_whatever_else_it_forwards():
+    assert sign_in_transport_ok(
+        scope(host="wiki.example.org", x_forwarded_for="203.0.113.5", x_forwarded_proto="https"),
+        proxy_names=["wiki.example.org"])
+
+
+def test_a_proxy_that_rewrites_host_to_loopback_is_refused_even_with_https_forwarded():
+    assert not sign_in_transport_ok(
+        scope(host="127.0.0.1:7070", x_forwarded_for="203.0.113.5", x_forwarded_proto="https"),
+        proxy_names=["wiki.example.org"])

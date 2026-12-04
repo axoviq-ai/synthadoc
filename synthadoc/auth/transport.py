@@ -51,8 +51,18 @@ def request_is_https(scope, *, proxy_names: Iterable[str]) -> bool:
             and client_is_loopback(scope) and host_name(scope) in listed)
 
 
+def _came_through_a_proxy(scope) -> bool:
+    return any(key.lower().startswith(b"x-forwarded-") or key.lower() == b"forwarded"
+               for key, _ in scope.get("headers", []))
+
+
 def sign_in_transport_ok(scope, *, proxy_names: Iterable[str]) -> bool:
-    """HTTPS, or a plain connection from this machine to one of its own names."""
+    """HTTPS, or a plain connection from this machine to one of its own names.
+
+    Any forwarding header means a proxy relayed the request, so it is local only if the
+    proxy did not rewrite ``Host`` to a loopback name: it then needs HTTPS to count."""
     if request_is_https(scope, proxy_names=proxy_names):
         return True
+    if _came_through_a_proxy(scope):
+        return False
     return client_is_loopback(scope) and host_name(scope) in LOOPBACK_NAMES
