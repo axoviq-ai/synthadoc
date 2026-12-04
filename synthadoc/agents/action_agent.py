@@ -2,6 +2,7 @@
 # Copyright (C) 2026 William Johnason / axoviq.com
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
@@ -864,9 +865,9 @@ class ActionAgent(BaseAgent):
         if action == "scaffold":
             return await self._do_scaffold(params)
         if action == "schedule_add":
-            return self._do_schedule_add(params)
+            return await self._do_schedule_add(params)
         if action == "schedule_list":
-            return self._do_schedule_list()
+            return await self._do_schedule_list()
         if action == "schedule_history":
             return await self._do_schedule_history()
         if action in ("lifecycle_activate", "lifecycle_archive", "lifecycle_restore"):
@@ -1132,7 +1133,14 @@ class ActionAgent(BaseAgent):
             ),
         )
 
-    def _do_schedule_add(self, params: dict) -> ActionResult:
+    def _enforce_on(self) -> bool:
+        """``self._orch._cfg.auth.enforce`` read defensively: ``is True``, not truthy, so a
+        test double (e.g. a bare MagicMock orchestrator) that never set this up deliberately
+        defaults to enforcement off rather than looking "on" by accident."""
+        cfg = getattr(self._orch, "_cfg", None)
+        return getattr(getattr(cfg, "auth", None), "enforce", False) is True
+
+    async def _do_schedule_add(self, params: dict) -> ActionResult:
         from synthadoc.core.scheduler import Scheduler as ScheduleDB
         op = params.get("op", "")
         # Normalise known ops that require a subcommand: "lint" → "lint run"
@@ -1160,9 +1168,13 @@ class ActionAgent(BaseAgent):
             )
         desc = params.get("schedule_description", cron)
         wiki_name = self._wiki_root.name
-        db = ScheduleDB(wiki=wiki_name, wiki_root=str(self._wiki_root))
-        entry_id = db.add(op=op, cron=cron)
-        schedule_table = _format_schedule_list(db.list())
+        db = ScheduleDB(wiki=wiki_name, wiki_root=str(self._wiki_root), enforce=self._enforce_on())
+        # Capped at this principal's own scopes at creation time (step 7 design doc, 4.1) —
+        # schedule_add itself already requires admin (step 8's convention), so self._owner is
+        # never None/empty here.
+        entry_id = await asyncio.to_thread(
+            db.add, op=op, cron=cron, creator=self._owner or "local:local", scopes=self._scopes)
+        schedule_table = _format_schedule_list(await asyncio.to_thread(db.list))
         return ActionResult(
             action_type="schedule_add",
             success=True,
@@ -1175,11 +1187,16 @@ class ActionAgent(BaseAgent):
             ),
         )
 
-    def _do_schedule_list(self) -> ActionResult:
+    async def _do_schedule_list(self) -> ActionResult:
         from synthadoc.core.scheduler import Scheduler as ScheduleDB
         wiki_name = self._wiki_root.name
-        db = ScheduleDB(wiki=wiki_name, wiki_root=str(self._wiki_root))
-        entries = db.list()
+        db = ScheduleDB(wiki=wiki_name, wiki_root=str(self._wiki_root), enforce=self._enforce_on())
+        # list() must not run directly on this (the server's) event loop: it may open the
+        # secret store and AuthStore (blocking sqlite I/O) to compute each entry's state, and
+        # its own _fetch_last_runs calls asyncio.run() internally, which raises if called on
+        # an already-running loop — silently emptying last-run info otherwise (step 7 design
+        # doc, 4.8; a pre-existing bug this fix also closes).
+        entries = await asyncio.to_thread(db.list)
         schedule_table = _format_schedule_list(entries)
         return ActionResult(
             action_type="schedule_list",

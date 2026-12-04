@@ -1107,7 +1107,8 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
         worker = asyncio.create_task(_worker_loop(orch, _session_state, audit_db))
         scheduler = asyncio.create_task(
             run_scheduler_loop(wiki_root.name, wiki_root, audit_db,
-                               job_timeout_seconds=cfg.server.job_timeout_seconds)
+                               job_timeout_seconds=cfg.server.job_timeout_seconds,
+                               enforce=cfg.auth.enforce)
         )
         scan_loop = asyncio.create_task(
             _run_sensitive_scan_loop(

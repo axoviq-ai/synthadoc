@@ -35,7 +35,7 @@ async def _add(agent, op):
     "scaffold",
     "ingest --batch raw_sources/", "ingest raw_sources/a.pdf --force",
     "ingest https://example.com/page?x=1", "ingest 'search for: Alan Turing' -n 5",
-    "ingest raw_sources/big.pdf --max-source-chars 128000 --analyse-only",
+    "ingest raw_sources/big.pdf --max-source-chars 128000",
 ])
 async def test_routine_commands_are_scheduled(agent, op):
     chat, root = agent
@@ -59,6 +59,11 @@ async def test_routine_commands_are_scheduled(agent, op):
     "ingest raw_sources/../../a.txt", "ingest --batch /home", "ingest a.txt b.txt",
     # malformed
     "lint run --scope", "lint run --unknown", "scaffold extra", "ingest", "lint run 'open",
+    # --analyse-only never enqueues a job (it POSTs synchronously to /analyse) and is removed
+    # from the allowlist entirely — step 7 made the allowlist and the in-process dispatcher
+    # read the same parser, so a shape that can't be dispatched can't be allowed either.
+    "ingest raw_sources/big.pdf --analyse-only",
+    "ingest raw_sources/big.pdf --max-source-chars 128000 --analyse-only",
 ])
 async def test_everything_else_is_not(agent, op):
     chat, root = agent
