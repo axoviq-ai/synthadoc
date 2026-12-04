@@ -23,6 +23,8 @@ LEFT_OUT = {
     ("queue", "max_parallel_ingest"), ("cost", "auto_resolve_confidence_threshold"),
     ("content_health", "token_budget"), ("lint", "contradiction_resolver_timeout_seconds"),
     ("web_search", "provider"), ("security", "custom_patterns"),
+    # Authentication settings are not offered until v1.6.0 ships.
+    ("server", "admin_host"), ("server", "admin_port"), ("server", "allow_plain_http"),
 }
 SECTIONS = ["wiki", "server", "ingest", "query", "search", "lint", "content_health", "chat",
             "cost", "queue", "web_search", "audit", "logs", "security"]
@@ -32,7 +34,7 @@ AGENT_SETTINGS = ["llm_timeout_seconds", "scaffold_max_tokens", "query_max_token
 
 @pytest.fixture
 def loaded(tmp_path, monkeypatch):
-    for name in ("ALLOW_EXTERNAL_PATHS", "ALLOW_PRIVATE_URLS", "TRUST_PROXY_ENV"):
+    for name in ("ALLOW_EXTERNAL_PATHS", "ALLOW_PRIVATE_URLS", "TRUST_PROXY_ENV", "ALLOW_PLAIN_HTTP"):
         monkeypatch.delenv(f"SYNTHADOC_{name}", raising=False)
     path = tmp_path / "config.toml"
     path.write_text(TEXT, encoding="utf-8")
