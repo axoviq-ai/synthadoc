@@ -47,6 +47,8 @@ def test_on_lists_the_limits(capsys, wiki):
     assert "401" in err and "full access" not in err
     # chat sessions have owners now: the notice must not say every key sees every session
     assert "chat session" not in err
+    # the plugin reads a key file now, so it is no longer listed as sending no key
+    assert "Obsidian plugin" not in err
     assert "no active API key" not in err and "reachable from the network" not in err
 
 

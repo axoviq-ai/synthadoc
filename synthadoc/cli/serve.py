@@ -408,7 +408,7 @@ def _auth_startup_notice(cfg, root: Path, wiki: str, mcp_only: bool) -> None:
 
     typer.echo(
         "Authentication is ON for this wiki (in progress, v1.6.0):\n"
-        "  - CLI commands, the web UI, the Obsidian plugin, scheduled jobs and cross-wiki\n"
+        "  - CLI commands, the web UI, scheduled jobs and cross-wiki\n"
         "    queries send no key yet, so they get 401.",
         err=True,
     )
