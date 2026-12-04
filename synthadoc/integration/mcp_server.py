@@ -109,7 +109,7 @@ def create_mcp_server(orchestrator):
     # ``RequestGuard`` already runs in front of this mount and is the one Host check for the
     # whole server (loopback names, the configured proxy names, any name on a wide bind).
     # FastMCP's own stricter check would disagree with it: it answers 421 to every name but
-    # loopback, even with ``serve --host 0.0.0.0``.
+    # loopback, even when the server is bound to every interface.
     from mcp.server.transport_security import TransportSecuritySettings
     mcp = _ScopedFastMCP(
         _server_name,
