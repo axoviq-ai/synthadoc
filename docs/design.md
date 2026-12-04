@@ -1134,6 +1134,15 @@ With enforcement on, the server also listens on a second, loopback-only port tha
 - **Plain HTTP.** With enforcement on, a server that would listen beyond loopback over plain HTTP does not start unless the operator accepts it on purpose (`allow_plain_http`), for example inside Docker behind a published loopback port. Behind a TLS proxy the server stays on loopback and nothing changes.
 - **`/mcp`.** Message bodies are capped like every other request, and the server has one Host check, not two.
 
+### Authorization: per-principal ownership and fairness
+
+> 🚧 **In progress (v1.6.0):** not yet available; may change before release.
+
+Every job records who submitted it (`Principal.subject`, the same convention chat sessions already use). A non-operator sees only their own jobs — through the job routes, chat and MCP alike — and a job that exists but belongs to someone else reads the same as one that doesn't exist. Operators and admins see every job, matching their existing wider access elsewhere. The per-submitter cap and round-robin dequeue that back this are a queue behaviour, not an authorization one — see *Job Queue*.
+
+- **Stdio MCP** sees every job regardless of enforcement — the local process is trusted like the CLI, the same rule the rest of authorization already gives it elsewhere.
+- **Upgrade note.** Jobs queued before enforcement was turned on are recorded as `local:local`; once enforcement is on, only operators and admins can see them — the same shift step 4's chat sessions went through.
+
 ### Scheduling from chat
 
 Chat can schedule routine maintenance of the current wiki only: `lint run`, `scaffold`, and `ingest` of a URL, a search or a path inside the wiki, each with its own options (`agents/chat_schedule.py`). `-w`, `--wiki` and `--file` are not accepted. Any other command is added on the host with `synthadoc schedule add`.
@@ -2074,6 +2083,12 @@ When a URL fetch returns HTTP 401, 403, or 429, Synthadoc raises `DomainBlockedE
 **Shared implementation:** `synthadoc/core/domain_guard.py` exports `load_blocked_domains(root)` and `is_domain_blocked(url, root)`. All three paths above import from this single module so the logic stays in one place.
 
 **Re-enabling a domain:** The blocked list is append-only by design — Synthadoc never removes entries automatically. If a domain was blocked due to a transient error (e.g. a temporary 429 rate-limit that has since lifted), you can re-enable it by editing `.synthadoc/blocked_domains.json` and removing the domain string, then retrying the ingest.
+
+### Per-principal ownership and fairness
+
+> 🚧 **In progress (v1.6.0):** not yet available; may change before release.
+
+Each job records its submitter (`Principal.subject`). `dequeue()` round-robins by submitter, oldest-eligible job first within each, instead of plain FIFO, so one submitter's backlog can't starve another's. A flat cap of 200 pending jobs per submitter applies only when `[auth] enforce` is on; a child job the worker spawns mid-run (e.g. a manifest's fan-out) is exempt from the cap but still counts toward it. Who may *see* a job (as opposed to run or queue one) is an authorization rule, not a queue one — see *Authorization: per-principal ownership and fairness* under Security.
 
 ---
 
