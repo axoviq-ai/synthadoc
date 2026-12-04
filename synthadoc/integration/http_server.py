@@ -603,6 +603,16 @@ def _parse_retry_after(exc: Exception, default: float = 60.0) -> float:
     return default
 
 
+def _request_server_stop(state) -> None:
+    """Stop every listener (``serve`` installs ``stop_listeners``: the admin one first), or
+    the single uvicorn server when this app is run another way."""
+    stop = getattr(state, "stop_listeners", None)
+    if stop is not None:
+        stop()
+    else:
+        state.uvicorn_server.should_exit = True
+
+
 async def _get_job_or_404(queue: "JobQueue", job_id: str) -> "Job":
     """Fetch a job by ID from the queue, raising HTTP 404 if it does not exist."""
     job = await queue.get_job(job_id)
@@ -1202,7 +1212,7 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
         import asyncio as _asyncio
         async def _stop():
             await _asyncio.sleep(0.1)
-            app.state.uvicorn_server.should_exit = True
+            _request_server_stop(app.state)
         _asyncio.create_task(_stop())
         return {"status": "stopping"}
 

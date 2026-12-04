@@ -2,7 +2,10 @@
 # Copyright (C) 2026 Paul Chen / axoviq.com
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import os
+import signal
 import socket
 import sys
 import time
@@ -53,12 +56,18 @@ def _plugin_url(host: str, port: int) -> str:
     return f"http://{host}:{port}"
 
 
-def _sync_plugin_config(wiki_root: Path, host: str, port: int) -> None:
+def _sync_plugin_config(wiki_root: Path, host: str, port: int, *,
+                        admin_url: Optional[str] = None,
+                        key_file: Optional[Path] = None) -> None:
     """Update the Obsidian plugin data.json if its serverUrl differs from the served address.
 
     Called at startup so that manual config.toml edits are automatically
     reflected in the plugin — the user only needs to reload Obsidian.
     Silently no-ops if the plugin is not installed in this vault.
+
+    With enforcement on, ``admin_url`` and ``key_file`` (a **path**; the key itself is never
+    written to the vault) tell the plugin where the admin listener and its key are. They are
+    left alone when not given.
     """
     import json
     data_json = wiki_root / ".obsidian" / "plugins" / "synthadoc" / "data.json"
@@ -75,20 +84,185 @@ def _sync_plugin_config(wiki_root: Path, host: str, port: int) -> None:
                 f"Notice: plugin server URL updated {old_url!r} → {expected_url!r}.\n"
                 f"Reload Obsidian (Cmd+R / Ctrl+R) if it is already open."
             )
+        if admin_url is not None and key_file is not None:
+            wanted = {"adminUrl": admin_url, "keyFile": str(key_file)}
+            if any(data.get(k) != v for k, v in wanted.items()):
+                data.update(wanted)
+                data_json.write_text(json.dumps(data, indent=2), encoding="utf-8", newline="\n")
     except Exception:
         pass  # never block startup due to a plugin config issue
 
 
-def _sync_registry_port(wiki_name: str, port: int) -> None:
-    """Update the registry port for a wiki when it differs (e.g. config.toml edited manually)."""
+def _sync_registry_port(wiki_name: str, port: int, admin_port: Optional[int] = None) -> None:
+    """Update the registry port for a wiki when it differs (e.g. config.toml edited manually).
+    With ``admin_port`` the admin listener's port is recorded too, so other servers keep
+    URL fetches away from it; an earlier value is never removed."""
     from synthadoc.cli.install import _read_registry, _write_registry
     try:
         registry = _read_registry()
-        if wiki_name in registry and registry[wiki_name].get("port") != port:
-            registry[wiki_name]["port"] = port
-            _write_registry(registry)
+        entry = registry.get(wiki_name)
+        if entry is not None:
+            changed = False
+            if entry.get("port") != port:
+                entry["port"] = port
+                changed = True
+            if admin_port is not None and entry.get("admin_port") != admin_port:
+                entry["admin_port"] = admin_port
+                changed = True
+            if changed:
+                _write_registry(registry)
     except Exception:
         pass
+
+
+# ------------------------------------------------------------------ the two listeners
+
+@contextlib.contextmanager
+def _no_signals():
+    """uvicorn's ``Server.serve()`` installs its own SIGINT/SIGTERM handlers, and with two
+    servers in one process the second would replace the first's. One handler for all of them
+    is installed by ``_install_stop_handler`` instead."""
+    yield
+
+
+def _make_server(config):
+    import uvicorn
+    server = uvicorn.Server(config)
+    server.capture_signals = _no_signals
+    return server
+
+
+class _Listeners:
+    """The public server and, with enforcement on, the loopback admin server.
+
+    The admin server starts only after the public one is up (it shares the app, whose
+    startup the public server runs) and stops first, so it never answers before the app is
+    ready or after it is torn down. A failed bind raises ``SystemExit`` inside uvicorn; it is
+    turned into a clean result here, the other server is stopped, and the first failure is
+    the one reported.
+    """
+
+    def __init__(self, public, admin=None) -> None:
+        self.public, self.admin = public, admin
+        self._loop = None
+        self._stop_requests = 0
+
+    def request_stop(self) -> None:
+        """Safe from a signal handler or another thread; a second call forces."""
+        loop = self._loop
+        if loop is None or loop.is_closed():
+            self._begin_stop()
+        else:
+            loop.call_soon_threadsafe(self._begin_stop)
+
+    def _begin_stop(self) -> None:
+        self._stop_requests += 1
+        first = self.admin if self.admin is not None else self.public
+        first.should_exit = True                    # the public one follows once admin ended
+        if self._stop_requests > 1:                 # a second Ctrl-C: do not wait for requests
+            for server in (self.admin, self.public):
+                if server is not None:
+                    server.force_exit = True
+                    server.should_exit = True
+
+    async def _serve(self, server) -> None:
+        try:
+            await server.serve()
+        except SystemExit as exc:                   # a bind failure (uvicorn logged it)
+            raise _ListenerFailed(exc.code if isinstance(exc.code, int) else 1) from None
+
+    async def run(self) -> None:
+        self._loop = asyncio.get_running_loop()
+        public_task = asyncio.ensure_future(self._serve(self.public))
+        admin_task = None
+        failure: Optional[_ListenerFailed] = None
+        try:
+            while not self.public.started and not public_task.done():
+                await asyncio.sleep(0.01)
+            if not public_task.done() and self.admin is not None:
+                admin_task = asyncio.ensure_future(self._serve(self.admin))
+            waiting = {t for t in (public_task, admin_task) if t is not None}
+            done, _ = await asyncio.wait(waiting, return_when=asyncio.FIRST_COMPLETED)
+            for task in done:
+                if task.exception() is not None and failure is None:
+                    failure = task.exception()
+        finally:
+            if admin_task is not None:              # admin first, then the app underneath it
+                self.admin.should_exit = True
+                await asyncio.gather(admin_task, return_exceptions=True)
+            self.public.should_exit = True
+            await asyncio.gather(public_task, return_exceptions=True)
+        if failure is None:
+            for task in (public_task, admin_task):
+                if task is not None and task.done() and not task.cancelled() \
+                        and task.exception() is not None:
+                    failure = task.exception()
+        if isinstance(failure, _ListenerFailed):
+            raise SystemExit(failure.code)
+        if failure is not None:
+            raise failure
+
+
+class _ListenerFailed(Exception):
+    def __init__(self, code: int) -> None:
+        super().__init__(code)
+        self.code = code
+
+
+def _install_stop_handler(listeners: "_Listeners") -> None:
+    """One handler for Ctrl-C, ``docker stop`` and (Windows) Ctrl-Break, for every server."""
+    names = ["SIGINT", "SIGTERM"] + (["SIGBREAK"] if sys.platform == "win32" else [])
+
+    def handle(signum, frame):
+        listeners.request_stop()
+
+    for name in names:
+        sig = getattr(signal, name, None)
+        if sig is None:
+            continue
+        try:
+            signal.signal(sig, handle)
+        except (ValueError, OSError):               # not the main thread
+            pass
+
+
+def _prepare_admin_listener(cfg, root: Path, *, mcp_only: bool):
+    """The admin key status when the admin listener is wanted, else ``None``.
+
+    Wanted: enforcement on and an HTTP server (stdio has no HTTP surface). The key is made
+    here, owner-only and outside the wiki, on the first start; its **path** is printed once
+    when made, never its value. A key that cannot be used skips only the admin listener.
+    """
+    if not cfg.auth.enforce or mcp_only:
+        return None
+    from synthadoc.auth.admin_key import ensure_admin_key
+    from synthadoc.security.secret_store import SecretStoreError
+    try:
+        status = ensure_admin_key(root)
+    except SecretStoreError as exc:
+        typer.echo(f"Error: the admin listener is not started: {exc.public_message} "
+                   f"{exc.hint}".rstrip(), err=True)
+        return None
+    if status.created and status.path is not None:
+        typer.echo(f"Notice: local admin key created at {status.path}", err=True)
+    return status
+
+
+def _make_listeners(http_app, cfg, port: int, *, admin_wanted: Optional[bool] = None) -> "_Listeners":
+    """The servers for *http_app*: the public one, and the admin one when wanted (default:
+    enforcement on). Both run the same app; each request is marked with its listener."""
+    import uvicorn
+    from synthadoc.integration.listeners import ListenerMark
+    public = _make_server(uvicorn.Config(ListenerMark(http_app, "public"), host=cfg.server.host,
+                                         port=port, log_level="warning", log_config=None))
+    wanted = cfg.auth.enforce if admin_wanted is None else admin_wanted
+    admin = None
+    if wanted:
+        admin = _make_server(uvicorn.Config(
+            ListenerMark(http_app, "admin"), host=cfg.server.admin_host,
+            port=cfg.server.effective_admin_port, lifespan="off",   # the app starts once
+            log_level="warning", log_config=None))
+    return _Listeners(public, admin)
 
 
 def _check_port(port: int, host: str = "127.0.0.1") -> None:
@@ -620,9 +794,20 @@ def serve_cmd(
 
     _auth_startup_notice(cfg, abs_root, wiki, mcp_only)
 
+    # With enforcement on there is a second, loopback-only listener that takes only the
+    # local admin key; make the key now and tell the plugin where both are.
+    admin_status = _prepare_admin_listener(cfg, abs_root, mcp_only=mcp_only)
+    admin_wanted = admin_status is not None
+
     # Keep registry and plugin in sync if config.toml port was manually changed
-    _sync_registry_port(wiki or "", effective_port)
-    _sync_plugin_config(root, cfg.server.host, effective_port)
+    _sync_registry_port(wiki or "", effective_port,
+                        admin_port=cfg.server.effective_admin_port if admin_wanted else None)
+    if admin_wanted and admin_status.path is not None:
+        _sync_plugin_config(root, cfg.server.host, effective_port,
+                            admin_url=_plugin_url(cfg.server.admin_host, cfg.server.effective_admin_port),
+                            key_file=admin_status.path)
+    else:
+        _sync_plugin_config(root, cfg.server.host, effective_port)
 
     # Pre-flight checks — run before binding the port or starting workers
     _check_wiki(root, wiki_arg=wiki or "")
@@ -646,6 +831,8 @@ def serve_cmd(
 
     if not mcp_only:
         _check_port(effective_port, host=cfg.server.host)
+        if admin_wanted:
+            _check_port(cfg.server.effective_admin_port, host=cfg.server.admin_host)
 
     # Docker port-mismatch hint — visible in `docker logs` before anything else.
     # /.dockerenv is created by the Docker runtime in every container.
@@ -682,32 +869,17 @@ def serve_cmd(
         print_banner(**_banner_kwargs) # type: ignore
 
     if not mcp_only:
-        import asyncio
-        import signal
         from synthadoc.integration.http_server import create_app
         http_app = create_app(wiki_root=root, enable_mcp=not http_only,
                               bind_host=cfg.server.host)
-        config = uvicorn.Config(http_app, host=cfg.server.host, port=effective_port,
-                                log_level="warning", log_config=None)
-        server = uvicorn.Server(config)
-        http_app.state.uvicorn_server = server
-        if sys.platform == "win32":  # pragma: no cover
-            # On Windows asyncio cannot install signal handlers via
-            # add_signal_handler(), so uvicorn only catches SIGINT via the
-            # default KeyboardInterrupt path — which can get stuck when
-            # background tasks are running.  Register both SIGINT and
-            # SIGBREAK (Ctrl+Break) explicitly so either key combo delivers
-            # a clean shutdown via uvicorn's own should_exit flag.
-            def _win_exit(sig, frame):
-                server.should_exit = True
-            signal.signal(signal.SIGINT, _win_exit)
-            try:
-                signal.signal(signal.SIGBREAK, _win_exit)
-            except (AttributeError, OSError):
-                pass
-        asyncio.run(server.serve())
+        listeners = _make_listeners(http_app, cfg, effective_port, admin_wanted=admin_wanted)
+        http_app.state.uvicorn_server = listeners.public          # kept for callers of the old name
+        http_app.state.stop_listeners = listeners.request_stop    # /shutdown stops admin, then public
+        # One handler for Ctrl-C, Ctrl-Break (Windows) and `docker stop` (SIGTERM): uvicorn
+        # would otherwise let the last server started own them.
+        _install_stop_handler(listeners)
+        asyncio.run(listeners.run())
     else:
-        import asyncio
         from synthadoc.core.orchestrator import Orchestrator
         from synthadoc.integration.mcp_server import create_mcp_server
 
