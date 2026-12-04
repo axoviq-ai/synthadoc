@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Paul Chen / axoviq.com
 import { App, FileSystemAdapter, MarkdownRenderer, MarkdownView, Modal, Notice, Plugin, PluginSettingTab, Setting, TFile } from "obsidian";
 import { api, setBase, getBase } from "./api";
+import { authHeaders, configureConnection } from "./credentials";
 import { GraphModal } from "./graph-modal";
 
 const SUPPORTED_EXTENSIONS = new Set([
@@ -33,11 +34,17 @@ function stripFrontmatter(raw: string): string {
 
 interface SynthadocSettings {
     serverUrl: string;
+    /** The loopback admin listener (written by `synthadoc serve` when authentication is on). */
+    adminUrl: string;
+    /** Path of a file holding a key (never the key itself): the admin key or an API key. */
+    keyFile: string;
     rawSourcesFolder: string;
 }
 
 const DEFAULT_SETTINGS: SynthadocSettings = {
     serverUrl: "http://127.0.0.1:7070",
+    adminUrl: "",
+    keyFile: "",
     rawSourcesFolder: "raw_sources",
 };
 
@@ -60,7 +67,7 @@ export default class SynthadocPlugin extends Plugin {
 
     async onload() {
         await this.loadSettings();
-        setBase(this.settings.serverUrl);
+        this.applyConnection();
         // Register export file extensions so Obsidian indexes and shows them in the
         // file explorer without the user needing to enable "Detect all file extensions".
         this.registerExtensions(["json", "txt", "graphml"], "markdown");
@@ -139,7 +146,7 @@ export default class SynthadocPlugin extends Plugin {
                 const slug = activeFile ? activeFile.basename : "";
                 const wikiRoot = this.app.vault.adapter instanceof FileSystemAdapter
                     ? this.app.vault.adapter.getBasePath() : "";
-                new ProvenanceModal(this.app, this.settings.serverUrl, wikiRoot, slug).open();
+                new ProvenanceModal(this.app, getBase(), wikiRoot, slug).open();
             },
         });
 
@@ -149,7 +156,7 @@ export default class SynthadocPlugin extends Plugin {
             callback: () => {
                 const wikiRoot = this.app.vault.adapter instanceof FileSystemAdapter
                     ? this.app.vault.adapter.getBasePath() : "";
-                new LifecycleModal(this.app, wikiRoot, this.settings.serverUrl).open();
+                new LifecycleModal(this.app, wikiRoot, getBase()).open();
             },
         });
 
@@ -162,7 +169,7 @@ export default class SynthadocPlugin extends Plugin {
         this.addCommand({
             id: "synthadoc-graph",
             name: "Graph: show knowledge graph",
-            callback: () => new GraphModal(this.app, this.settings.serverUrl).open(),
+            callback: () => new GraphModal(this.app, getBase()).open(),
         });
 
         this.addRibbonIcon("book-open", "Synthadoc status", async () => {
@@ -325,6 +332,11 @@ export default class SynthadocPlugin extends Plugin {
             void this._flushDirtySlug(slug);
         }, SNAPSHOT_IDLE_MS);
         this._idleTimers.set(slug, timer);
+    }
+
+    /** Point the API at the right server for the key in the key file. */
+    applyConnection(): void {
+        setBase(configureConnection(this.settings));
     }
 
     async loadSettings() {
@@ -1029,7 +1041,21 @@ class SynthadocSettingTab extends PluginSettingTab {
                 .setValue(this.plugin.settings.serverUrl)
                 .onChange(async (value) => {
                     this.plugin.settings.serverUrl = value;
-                    setBase(value);
+                    this.plugin.applyConnection();
+                    await this.plugin.saveSettings();
+                }));
+
+        new Setting(containerEl)
+            .setName("Key file")
+            .setDesc("Path of a file that holds a key: the admin key (filled in by `synthadoc serve` when "
+                + "authentication is on) or an API key. The plugin reads it each time it connects and "
+                + "never stores the key in the vault.")
+            .addText(text => text
+                .setPlaceholder("(none)")
+                .setValue(this.plugin.settings.keyFile)
+                .onChange(async (value) => {
+                    this.plugin.settings.keyFile = value.trim();
+                    this.plugin.applyConnection();
                     await this.plugin.saveSettings();
                 }));
 
@@ -4347,7 +4373,8 @@ class ProvenanceModal extends Modal {
         });
         if (this.filter) params.set("page", this.filter);
         try {
-            const resp = await fetch(`${this.serverUrl}/provenance/citations?${params}`);
+            const target = `${this.serverUrl}/provenance/citations?${params}`;
+            const resp = await fetch(target, { headers: authHeaders(target) });
             const data = await resp.json() as { citations: Record<string, unknown>[]; total: number };
             this.allRows = data.citations || [];
             this.total = data.total || 0;

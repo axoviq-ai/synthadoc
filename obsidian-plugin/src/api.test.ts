@@ -763,3 +763,32 @@ describe("api.getFaithfulnessCache", () => {
         );
     });
 });
+
+describe("credentials on requests", () => {
+    it("sends the key file's key as a bearer header and none when there is no key", async () => {
+        const fs = await import("fs");
+        const os = await import("os");
+        const path = await import("path");
+        const { configureConnection } = await import("./credentials");
+        const key = "sd_0123456789ab_" + "e".repeat(64);
+        const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "sd-api-")), "key");
+        fs.writeFileSync(file, key);
+        setBase(configureConnection({ serverUrl: "http://127.0.0.1:7070", keyFile: file }));
+        mockResponse({ status: "ok" });
+        await api.health();
+        expect(mockRequestUrl).toHaveBeenCalledWith(expect.objectContaining({
+            headers: expect.objectContaining({ Authorization: `Bearer ${key}` }) }));
+        setBase(configureConnection({ serverUrl: "http://127.0.0.1:7070", keyFile: "" }));
+        mockResponse({ status: "ok" });
+        await api.health();
+        const headers = mockRequestUrl.mock.calls[1][0].headers;
+        expect(headers.Authorization).toBeUndefined();
+    });
+
+    it("turns a 401 into a message that says what to do", async () => {
+        const { configureConnection } = await import("./credentials");
+        setBase(configureConnection({ serverUrl: "http://127.0.0.1:7070", keyFile: "" }));
+        mockResponse({}, 401);
+        await expect(api.health()).rejects.toThrow(/401.*key file/i);
+    });
+});
