@@ -1170,7 +1170,8 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
     from synthadoc.integration.auth_routes import register_auth_routes
     register_auth_routes(app, enforce=cfg.auth.enforce, session_auth=session_authenticator,
                          throttle=SignInThrottle(), password_rules=cfg.auth.password_rules,
-                         proxy_names=cfg.server.allowed_hosts)
+                         proxy_names=cfg.server.allowed_hosts,
+                         allow_plain_http=cfg.server.allow_plain_http)
 
     if enable_mcp:
         from synthadoc.integration.mcp_server import create_mcp_server

@@ -104,7 +104,7 @@ def _shown(username: str) -> str:
 
 def register_auth_routes(app: FastAPI, *, enforce: bool, session_auth: Optional[SessionAuthenticator],
                          throttle: SignInThrottle, password_rules: str,
-                         proxy_names: Iterable[str] = ()) -> None:
+                         proxy_names: Iterable[str] = (), allow_plain_http: bool = False) -> None:
     proxy_names = tuple(proxy_names)
     failed = _Quiet(logging.INFO)
 
@@ -136,7 +136,8 @@ def register_auth_routes(app: FastAPI, *, enforce: bool, session_auth: Optional[
     async def login(request: Request):
         if disabled():
             return _json(409, NOT_ENABLED)
-        if not sign_in_transport_ok(request.scope, proxy_names=proxy_names):
+        if not sign_in_transport_ok(request.scope, proxy_names=proxy_names,
+                                    allow_plain_http=allow_plain_http):
             return _json(403, NEEDS_HTTPS)
         if public_post_refusal(request.scope, proxy_names=proxy_names) is not None:
             failed("sign-in refused: request from another origin (%s)", address_of(request))

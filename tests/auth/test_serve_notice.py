@@ -72,8 +72,11 @@ def test_the_hint_quotes_a_path_with_spaces(capsys, wiki):
     assert '-w "C:/my wikis/a"' in capsys.readouterr().err
 
 
-def test_on_external_warns_of_plain_http(capsys, wiki):
-    err = _say(capsys, wiki, True, "0.0.0.0")
+def test_on_external_with_the_opt_out_warns_of_plain_http(capsys, wiki):
+    cfg = _cfg(True, "0.0.0.0")
+    cfg.server.allow_plain_http = True
+    _auth_startup_notice(cfg, wiki, "my-wiki", False)
+    err = capsys.readouterr().err
     assert "plain HTTP" in err and "TLS" in err
     assert "no built-in authentication" not in err
 

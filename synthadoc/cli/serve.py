@@ -334,10 +334,48 @@ def _check_network(provider: str) -> None:
         )
 
 
+def _is_loopback_bind(host: str) -> bool:
+    return host.strip("[]").lower() in _LOOPBACK_ADDRS
+
+
+def plain_http_refusal(cfg) -> Optional[str]:
+    """Why this server must not start, or ``None``.
+
+    With enforcement on, keys, passwords and session cookies would cross the network
+    readable if the server listens beyond loopback over plain HTTP. The operator can accept
+    that on purpose (``[server] allow_plain_http`` / ``SYNTHADOC_ALLOW_PLAIN_HTTP``): a lab,
+    or Docker with a published loopback port, where the bind inside the container must be
+    ``0.0.0.0``. The admin listener's bind counts too.
+    """
+    if not cfg.auth.enforce or cfg.server.allow_plain_http:
+        return None
+    wide = [h for h in (cfg.server.host, cfg.server.admin_host) if not _is_loopback_bind(h)]
+    if not wide:
+        return None
+    return (
+        f"authentication is on, but the server would listen on {', '.join(sorted(set(wide)))} "
+        "over plain HTTP, so keys, passwords and sessions would cross the network readable.\n"
+        "  Either bind to a loopback address and put a TLS proxy in front (list its name in "
+        "[server] allowed_hosts),\n"
+        "  or accept plain HTTP on purpose with [server] allow_plain_http = true "
+        "(or SYNTHADOC_ALLOW_PLAIN_HTTP=1), for example in Docker behind a published loopback port.")
+
+
 def _auth_startup_notice(cfg, root: Path, wiki: str, mcp_only: bool) -> None:
     """What the operator should know about who can reach this server. Writes to stderr only:
     in MCP stdio mode stdout carries the protocol."""
     enforce = cfg.auth.enforce and not mcp_only       # stdio has no HTTP surface to protect
+    refusal = plain_http_refusal(cfg) if enforce else None
+    if refusal is not None:
+        typer.echo(f"Error: {refusal}", err=True)
+        raise typer.Exit(1)
+    if enforce and cfg.server.allow_plain_http and not (
+            _is_loopback_bind(cfg.server.host) and _is_loopback_bind(cfg.server.admin_host)):
+        typer.echo(
+            "WARNING: plain HTTP beyond loopback is allowed ([server] allow_plain_http).\n"
+            "  Keys, passwords and session cookies cross the network readable. Use this only in a\n"
+            "  lab, or in Docker behind a published loopback port; otherwise put a TLS proxy in front.",
+            err=True)
     if cfg.server.host not in _LOOPBACK_ADDRS:
         advice = (
             "The connection is plain HTTP, so API keys cross the network readable. Put a TLS\n"
