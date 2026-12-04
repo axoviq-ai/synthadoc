@@ -49,8 +49,11 @@ dependencies = [
     # positionally and crashes every request with that version — an upstream FastAPI/
     # OpenTelemetry incompatibility (reproduced directly, 2026-12-04), not anything of
     # ours. Revisit this cap once FastAPI's native telemetry catches up.
-    "opentelemetry-sdk>=1.25,<1.46",
-    "opentelemetry-api>=1.25,<1.46",
+    # >=1.45.2: floor raised past two DoS CVEs otherwise still in range (CVE-2026-114603,
+    # tracestate parsing, fixed 1.45.1; CVE-2026-126360, quadratic-time traceparent
+    # parsing, fixed 1.45.2) — the old >=1.25 floor technically allowed either.
+    "opentelemetry-sdk>=1.45.2,<1.46",
+    "opentelemetry-api>=1.45.2,<1.46",
     "pydantic>=2.7",
     "pyyaml>=6.0",
     "tavily-python>=0.5",
