@@ -480,6 +480,15 @@ def _parse_admin_host(value: object) -> str:
     return value.strip()
 
 
+def admin_port_range_error(server: "ServerConfig") -> Optional[str]:
+    """Why the admin port in effect is unusable, or ``None``. Checked when the config is read
+    and again by ``serve`` after ``--port`` changes the port the admin port is derived from."""
+    if 1024 <= server.effective_admin_port <= 65535:
+        return None
+    return (f"[server] port {server.port} leaves no room for the default admin port "
+            f"({server.effective_admin_port}); set [server] admin_port to a port between 1024 and 65535.")
+
+
 def _parse_admin_port(value: object, port: object) -> int:
     """``[server] admin_port``: 0 (the default, server port plus 10000) or 1024-65535."""
     if isinstance(value, bool) or not isinstance(value, int):
@@ -734,10 +743,8 @@ def _raw_to_config(raw: dict, source_has_agents: bool) -> Config:
 
     # --- auth ---
     auth = _parse_auth(raw.get("auth", {}))
-    if auth.enforce and not 1024 <= server.effective_admin_port <= 65535:
-        raise ValueError(
-            f"[server] port {server.port} leaves no room for the default admin port "
-            f"({server.effective_admin_port}); set [server] admin_port to a port between 1024 and 65535.")
+    if auth.enforce and (problem := admin_port_range_error(server)):
+        raise ValueError(problem)
 
     return Config(
         agents=agents,

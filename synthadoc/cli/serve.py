@@ -839,6 +839,12 @@ def serve_cmd(
     # The admin port is derived from the port the server really listens on, so two servers
     # that differ only by --port cannot collide on it.
     cfg.server.port = effective_port
+    if cfg.auth.enforce:
+        from synthadoc.config import admin_port_range_error
+        problem = admin_port_range_error(cfg.server)       # the config-time check ran on the file's port
+        if problem:
+            E.cli_error(E.SRV_PORT_IN_USE, problem,
+                        "Use a lower --port, or set [server] admin_port in the wiki's config.toml.")
     if cfg.auth.enforce and cfg.server.admin_port and cfg.server.admin_port == effective_port:
         E.cli_error(E.SRV_PORT_IN_USE,
                     f"[server] admin_port {cfg.server.admin_port} is the same as the port in use.",

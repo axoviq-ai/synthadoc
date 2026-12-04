@@ -364,3 +364,15 @@ def test_the_port_in_use_hint_for_the_admin_port_says_to_set_admin_port(capsys):
                 assert "--port" in text and "admin_port" not in text
     finally:
         holder.close()
+
+
+def test_a_port_option_that_leaves_no_room_for_the_admin_port_is_a_clear_error_not_an_overflow():
+    result, calls = _serve_with(_cfg(True, port=7070), ["--port", "60000"], status=_status())
+    assert result.exit_code != 0
+    assert "admin_port" in result.output and "between 1024 and 65535" in result.output
+    assert not isinstance(result.exception, OverflowError) and calls["listeners"] == []
+    # an explicit admin_port makes the same --port fine, and enforcement off never needs the check
+    ok, _ = _serve_with(_cfg(True, port=7070, admin_port=61000), ["--port", "60000"], status=_status())
+    assert ok.exit_code == 0, ok.output
+    off, _ = _serve_with(_cfg(False, port=7070), ["--port", "60000"])
+    assert off.exit_code == 0, off.output
