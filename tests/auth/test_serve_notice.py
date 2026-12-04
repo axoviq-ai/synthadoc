@@ -44,7 +44,9 @@ def test_off_on_an_external_address_keeps_the_warning(capsys, wiki):
 def test_on_lists_the_limits(capsys, wiki):
     AuthStore.open(wiki).create_key("ci", ("read",))
     err = _say(capsys, wiki, True)
-    assert "401" in err and "chat session" in err and "full access" not in err
+    assert "401" in err and "full access" not in err
+    # chat sessions have owners now: the notice must not say every key sees every session
+    assert "chat session" not in err
     assert "no active API key" not in err and "reachable from the network" not in err
 
 
@@ -89,3 +91,21 @@ def test_unusable_secret_storage_stops_without_naming_paths(capsys, wiki, tmp_pa
     assert exit_info.value.exit_code == 1
     err = capsys.readouterr().err
     assert "rebind" in err and str(tmp_path) not in err
+
+
+GOOD = "correct horse battery staple"
+
+
+def test_an_enabled_user_is_enough_so_there_is_no_warning(capsys, wiki):
+    AuthStore.open(wiki).create_user("alice", "viewer", GOOD, rules="length")
+    assert "no active API key" not in _say(capsys, wiki, True)
+
+
+def test_only_a_disabled_user_still_warns_and_names_both_commands(capsys, wiki):
+    store = AuthStore.open(wiki)
+    store.create_user("alice", "viewer", GOOD, rules="length")
+    store.disable_user("alice")
+    err = _say(capsys, wiki, True)
+    assert "no active API key and no enabled user" in err
+    assert "synthadoc key create --name <name> --role admin -w my-wiki" in err
+    assert "synthadoc user add --name <name> --role admin -w my-wiki" in err

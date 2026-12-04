@@ -16,6 +16,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable, Optional, Protocol
 
+from synthadoc.auth import session_token
 from synthadoc.auth.principal import Principal
 from synthadoc.auth.store import AuthStore
 from synthadoc.security import paths
@@ -99,6 +100,11 @@ class ApiKeyAuthenticator:
         current = self._current()
         return len(current[1].list_keys()) if current else 0
 
+    def active_user_count(self) -> int:
+        """Enabled users, for the startup notice. Synchronous and read-only."""
+        current = self._current()
+        return len(current[1].list_users(include_disabled=False)) if current else 0
+
     # ----------------------------------------------------------------- serving
 
     async def authenticate(self, credential: str, client_ip: Optional[str]) -> Optional[Principal]:
@@ -108,6 +114,11 @@ class ApiKeyAuthenticator:
         store, principal = found
         self._record_use(store, principal.id, client_ip)
         return principal
+
+    async def run_blocking(self, work: Callable):
+        """Run blocking work (SQLite, password hashing) on this authenticator's bounded pool,
+        for the sign-in routes, so a flood of sign-ins cannot starve the rest of the server."""
+        return await self._run_bounded(work)
 
     async def _run_bounded(self, work: Callable):
         loop = asyncio.get_running_loop()
@@ -139,6 +150,9 @@ class ApiKeyAuthenticator:
         running.add_done_callback(release)
         return await asyncio.wrap_future(running)
 
+    def _write_use(self, store: AuthStore, ident: str, client_ip: Optional[str]) -> None:
+        store.touch(ident, client_ip)
+
     def _record_use(self, store: AuthStore, key_id: str, client_ip: Optional[str]) -> None:
         """``last_used_*``, off the response path and at most once per interval per key."""
         now = time.monotonic()
@@ -149,9 +163,9 @@ class ApiKeyAuthenticator:
 
         def touch() -> None:
             try:
-                store.touch(key_id, client_ip)
+                self._write_use(store, key_id, client_ip)
             except Exception as exc:
-                logger.warning("could not record the last use of key %s: %s", key_id, exc)
+                logger.warning("could not record the last use of %s: %s", key_id, exc)
 
         if self._touch_pool is None:
             self._touch_pool = ThreadPoolExecutor(1, thread_name_prefix="auth-touch")
@@ -162,3 +176,46 @@ class ApiKeyAuthenticator:
             if pool is not None:
                 pool.shutdown(wait=False, cancel_futures=True)
         self._pool = self._touch_pool = self._slots = self._loop = None
+
+
+class SessionAuthenticator(ApiKeyAuthenticator):
+    """Sign-in sessions from the wiki's ``auth.db``, with the same store cache, bounded
+    pool and off-path "last seen" write as the API-key authenticator."""
+
+    def _verify(self, credential: str) -> Optional[tuple[AuthStore, Principal]]:
+        try:
+            current = self._current()
+            if current is None:
+                return None
+            wiki_id, store = current
+            found = store.verify_session(credential)
+        except Exception:
+            self._cached = None
+            raise
+        if found is None:
+            return None
+        record, user, _secret = found
+        return store, user.principal(wiki_id, session_id=record.session_id)
+
+    def _write_use(self, store: AuthStore, ident: str, client_ip: Optional[str]) -> None:
+        store.touch_session(ident)
+
+    def store_now(self) -> Optional[tuple[str, AuthStore]]:
+        """``(wiki_id, store)`` for the sign-in routes, or ``None`` when nobody was ever made.
+        Blocking: call it through :meth:`run_blocking`."""
+        return self._current()
+
+    def cookie_name_now(self) -> Optional[str]:
+        """The sign-in cookie's name for this wiki, or ``None`` while the wiki has no id yet
+        (no key or user was ever made, so nobody can be signed in). Looked up per request,
+        because the id appears when the CLI first creates one while the server runs."""
+        wiki_id = paths.read_wiki_id(self._root)
+        return session_token.cookie_name(wiki_id) if wiki_id else None
+
+    async def authenticate(self, credential: str, client_ip: Optional[str]) -> Optional[Principal]:
+        found = await self._run_bounded(lambda: self._verify(credential))
+        if found is None:
+            return None
+        store, principal = found
+        self._record_use(store, principal.session_id, client_ip)
+        return principal

@@ -1082,35 +1082,48 @@ With enforcement on, every HTTP request needs an API key; with it off, requests 
 
 > 🚧 **In progress (v1.6.0):** not yet available; may change before release.
 
-`auth/scope_map.py` is the whole policy: each route, MCP tool and mounted path names one scope, and **anything not listed is refused to every role**. A test keeps table and app matched both ways. The route is chosen with the app's own router, as it will be when it runs. A scope does not imply another.
+`auth/scope_map.py` is the whole policy: each route, MCP tool and mounted path names one scope, and **anything not listed is refused to every role**. A test keeps the table and the app matched both ways. A scope does not imply another.
 
 | Role | Scopes | Adds |
 |---|---|---|
-| viewer | `read` | queries, search, pages, lint report, jobs, lifecycle and provenance views, snapshot listings |
+| viewer | `read` | queries, search, pages, reports, job and provenance views |
 | contributor | `read write` | ingest, analyse, MCP page writes |
-| operator | `read write operate` | lint, scaffold, workflows and confirmations, job control, staged pages (viewing, promoting, discarding), page lifecycle, page history (old page text), rollback, export |
-| admin | all | shutdown, registry, audit views, staging policy, routing, purges, API documentation pages |
+| operator | `read write operate` | lint, scaffold, workflows, job control, staged pages, page lifecycle and history, rollback, export |
+| admin | all | shutdown, registry, audit views, staging policy, routing, purges |
 
-- **Chat.** The query endpoints pass the caller's scopes to the action agent, so the permission check sits where an action **runs** (`ActionAgent._dispatch` and the workflow runner), not where it is detected. `ACTION_SCOPES` in `auth/scope_map.py` says what each chat action needs, and chat is never wider than the equivalent route: `lint_report`, `wiki_status`, `job_list`, `job_status` need `read`; `ingest` needs `write`; `lint`, `scaffold`, `orchestrate` (the notice that workflows need the streaming chat), `lifecycle_*`, `schedule_list`, `schedule_history` and every workflow need `operate`; `schedule_add` needs `admin`. An action or workflow not listed is refused to every role (a workflow with no entry needs `operate`). The refusal names the missing scope and is never cached. A test keeps the table and the actions matched both ways.
-- **Chat sessions** belong to the principal that made them (`Principal.subject`, `api_key:<id>`; `chat_sessions.owner`). A session id is letters, digits, `_` and `-`, at most 64, otherwise `400`. Listing, reading, continuing (`/query/stream`, `/cross-wiki/query/stream`) and confirming a workflow step (`/action/confirm*`, by the owner recorded for that run) are for the owner only. An unknown id and someone else's give the same `404 Unknown session`. An administrator can list and read other sessions, never continue or confirm them: the read is masked for credentials, in the list and every message field, and recorded. Sessions made before owners existed are administrators' to read. A key and a later sign-in are separate owners, on purpose: linking them would let a leaked key reach a person's sign-in history. A test finds every route that takes a session id and runs it as another principal.
-- **Stored page text** can outlive an edit or a retract of the page, so it needs `operate`: page history, the claim excerpt in `/provenance/citations` (left empty for others; source and line numbers stay) and the citation faithfulness results, whose `reason` text can quote a claim.
-- **Server paths** are shown only to `admin`: `/status` gives the folder name, and job listings, chat job answers, MCP `synthadoc_jobs` and the live data given to the LLM show paths relative to the wiki or just the file name. Cached answers are kept apart for the two. Page content and audit-derived views can still carry source paths.
-- **MCP.** Connecting needs `read`; each tool call is checked against the sender's key. A session belongs to the key that opened it: a message POST from another key, or with an unknown or repeated `session_id`, is `403`. `mcp` does not do this itself.
-- **Ingest and analyse** refuse anything under a `.synthadoc` folder or the secret home, with enforcement on or off. With `[server] allow_external_paths = true`, `write` still means any supported file the server can read; `serve` warns when enforcement is on.
-- **Enforcement off:** the local principal holds every scope, so behaviour is unchanged apart from the `.synthadoc` ingest rule.
+- **Chat** is never wider than the equivalent route: the caller's scopes reach the action agent, so the check sits where an action runs, not where it is detected. An action or workflow not listed is refused, and the refusal names the missing scope.
+- **Chat sessions** belong to the principal that made them. Only the owner can list, read, continue or confirm a session; another principal's id looks the same as an unknown one. An administrator can read other sessions, masked for credentials and recorded, but never continue them.
+- **Stored page text** (history, claim excerpts) can outlive an edit, so it needs `operate`; **server paths** are shown only to `admin`.
+- **MCP.** Connecting needs `read`, each tool call is checked against the sender's key, and a session belongs to the key that opened it.
+- **Ingest and analyse** refuse anything under a `.synthadoc` folder or the secret home, with enforcement on or off.
+- **Enforcement off:** the local principal holds every scope, so behaviour is unchanged apart from that ingest rule.
 
 ### Authorization: users and passwords
 
 > 🚧 **In progress (v1.6.0):** not yet available; may change before release.
 
-People who will sign in to the web console are **users**, kept in `auth.db` beside the API keys (schema version 2; an older file is upgraded in place, keys and events kept). A user has a name (unique ignoring case, never reused, even when disabled), one **role** (viewer, contributor, operator or admin; roles are cumulative, so no second role is needed) and a password. Programs keep using API keys, which can carry any set of scopes. This step adds no HTTP endpoint: sign-in is built on it in the next step.
+People who will sign in to the web console are **users**, kept in `auth.db` beside the API keys. A user has a unique name (never reused), one role (viewer, contributor, operator or admin; roles are cumulative) and a password. Programs keep using API keys. This step adds no HTTP endpoint: sign-in is built on it in the next step.
 
-- **Storage.** A password is normalised (Unicode NFKC) and stored only as a salted slow hash in one PHC-style string that names the algorithm and parameters. New hashes use **argon2id** (`m=19456 KiB, t=2, p=1`) when `argon2-cffi` is installed and stdlib **scrypt** (`N=2^16, r=8, p=2`, 64 MiB) when the library cannot be imported. `argon2-cffi` is a dependency on every platform; on Intel Macs `argon2-cffi-bindings` is held below 26, because 26.x ships no wheel there and would need a compiler. Either kind verifies wherever its algorithm exists; an argon2 hash on a machine without the library is an explicit error that names `synthadoc user passwd`, never "wrong password". A hash with weaker parameters, or scrypt where argon2 is now available, is replaced after the user's next good sign-in. Parameters read from a stored string are bounded (scrypt at most 128 MiB, argon2 at most 256 MiB), and a row the library will not run is simply "wrong", so a damaged row can neither allocate gigabytes nor crash a sign-in. A password that cannot be encoded as UTF-8 (a lone surrogate, which JSON allows) is refused by the policy and is a wrong password everywhere else, the same on every platform.
-- **Checking.** `AuthStore.verify_user` answers the same way and does the same work for an unknown name, a disabled user and a wrong password. It does not count failures; sign-in does.
-- **Policy.** 12 to 128 characters; not containing the user name; not a repeated pattern, a run of consecutive characters or a keyboard row; not a common password (a bundled list of the 10,000 most common (SecLists, MIT; its notice ships beside it in `synthadoc/auth/data/common_passwords.NOTICE.txt`), matched after lower-casing, undoing the usual character swaps and removing trailing digits and symbols, so `P@ssw0rd2024!` is refused). A refusal names the rule, never the password. `[auth] password_rules = "complexity"` also asks for an uppercase letter, a lowercase letter, a digit and a symbol; the default is `"length"`, which is what current guidance recommends.
-- **Temporary passwords.** A person never creates their own account: an administrator does, on the host, and so knows the first password. `user add --temporary` and `user passwd --temporary` mark the password as one the user must replace (`must_change_password`); a later `passwd` without it, or the user setting their own password, clears the mark, and `user list` shows which accounts still have a temporary one. Sign-in (next step) then lets such a user do nothing except change their password.
-- **Events.** `user_events` is append-only (created, password changed, role changed, disabled, enabled, hash upgraded) with the actor and whether a password was temporary; it never holds a password or hash.
-- **Commands** (hidden until release): `synthadoc user add | passwd | disable | enable | role | list`, on the host only. The password is read from a hidden prompt (twice; a refused password shows the rule and asks again, three times) or `--password-stdin`; there is no `--password` option, so it never reaches shell history or the process list. `add` creates the first admin; `passwd` recovers a lost password. Removing the last enabled admin prints a note rather than refusing, since the host can always create or reset one.
+- **Storage.** A password is stored only as a salted slow hash in one string that names the algorithm and its parameters: argon2id, with scrypt as the fallback where the library cannot be imported. A weaker hash is replaced after the user's next good sign-in.
+- **Checking** does the same work for an unknown name, a disabled user and a wrong password, so neither the answer nor the timing says whether a name exists.
+- **Policy.** Length and common-password rules; a refusal names the rule, never the password. A stricter composition option is available.
+- **Temporary passwords.** An administrator creates every account on the host and can mark its password as one the user must replace before doing anything else.
+- **Commands** (hidden until release): `synthadoc user add | passwd | disable | enable | role | list`, on the host only. A password is never a command-line option, so it never reaches shell history or the process list. Every change is recorded in an append-only event table that never holds a password or hash.
+
+### Authorization: sign-in sessions
+
+> 🚧 **In progress (v1.6.0):** not yet available; may change before release.
+
+A user signs in with a name and password and stays signed in by cookie. API keys keep working unchanged, and `/mcp` stays bearer-only. The sign-in page is a later step; this is the server side.
+
+- **Session.** `POST /auth/login` checks the password and starts a session: a random token whose hash only is kept in `auth.db`. A session ends after 12 hours without a request or 7 days in all, and at once when the user is disabled or the password changes, from the CLI too. The role is read on every request, so a role change applies on the next one.
+- **Cookie.** One cookie per wiki, `HttpOnly`, `SameSite=Strict`, host-only, `Secure` over HTTPS, ended when the browser closes. An `Authorization` header means keys only; the cookie never counts on `/mcp`.
+- **Same-origin only.** A cookie is sent whoever caused the request, so a cookie request must come from the server's own page, and a state-changing one also needs the session's CSRF token. Sign-in itself needs the server's own origin and a JSON body.
+- **Failures.** One `401` and one body for every sign-in failure. Repeated failures slow sign-in down (`429` with `Retry-After`) without ever locking an account, so nobody can lock the real user out.
+- **Temporary passwords.** A session whose user must change the password can reach only `/auth/me`, `/auth/password` and `/auth/logout`.
+- **Plain HTTP.** Sign-in is refused unless the connection is HTTPS or comes from this machine; behind a proxy only HTTPS counts.
+- **Routes.** `/auth/login` (public), `/auth/logout`, `/auth/me`, `/auth/password`. Passwords, tokens and CSRF tokens never reach a log, error or URL.
+- **Known limits.** No cap on a user's live sessions, and the failure counters are in memory; both are revisited with rate limits.
 
 ### Scheduling from chat
 

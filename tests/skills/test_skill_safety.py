@@ -254,3 +254,12 @@ def test_run_commands_keep_the_value_in_single_quotes(name):
     block = re.search(r"```bash\n(.*?)\n```", section, re.S).group(1)
     assert block.endswith(" 'SOURCE'"), name
     assert "never switch to double quotes" in section, name
+
+
+def test_redact_credentials_masks_a_session_token_and_still_masks_a_key():
+    token = "sds_0123456789ab_" + "f" * 64
+    key = "sd_0123456789ab_" + "e" * 64
+    for text in (f"the token is {token} here", f"Cookie: synthadoc_sid_x={token}; other=1"):
+        out = redact_credentials(text)
+        assert token not in out and "[REDACTED]" in out
+    assert key not in redact_credentials(f"use {key} please")

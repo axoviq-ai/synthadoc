@@ -18,17 +18,22 @@ import secrets
 import sqlite3
 from contextlib import closing
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable, Optional
 from urllib.parse import quote
 
-from synthadoc.auth import keys, passwords
+from synthadoc.auth import keys, passwords, session_token
 from synthadoc.auth.password_policy import validate_password
 from synthadoc.auth.principal import Principal
 from synthadoc.security import paths
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
+
+# A sign-in session ends after 12 hours without a request, and 7 days after it began
+# whatever happens in between. Fixed values.
+IDLE_LIMIT = timedelta(hours=12)
+ABSOLUTE_LIMIT = timedelta(days=7)
 _BUSY_TIMEOUT_MS = 5000
 
 _SCHEMA = """
@@ -90,10 +95,22 @@ CREATE TRIGGER user_events_no_update BEFORE UPDATE ON user_events
     BEGIN SELECT RAISE(ABORT, 'user_events is append only'); END;
 CREATE TRIGGER user_events_no_delete BEFORE DELETE ON user_events
     BEGIN SELECT RAISE(ABORT, 'user_events is append only'); END;
+""", 3: """
+CREATE TABLE sessions (
+    session_id   TEXT PRIMARY KEY,
+    token_hash   TEXT NOT NULL,
+    user_id      TEXT NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+    created_at   TEXT NOT NULL,
+    last_seen_at TEXT NOT NULL,
+    expires_at   TEXT NOT NULL,
+    created_ip   TEXT
+);
+CREATE INDEX sessions_user ON sessions(user_id);
 """}
 
 # Compared against when a key id is unknown, so a miss costs the same as a wrong secret.
 _DUMMY_HASH = keys.hash_secret("0" * 64)
+_DUMMY_SESSION_HASH = session_token.hash_secret("0" * 64)
 
 
 class AuthStoreError(Exception):
@@ -160,9 +177,21 @@ class UserRecord:
     def status(self) -> str:
         return "disabled" if self.disabled_at is not None else "active"
 
-    def principal(self, wiki_id: Optional[str] = None) -> Principal:
+    def principal(self, wiki_id: Optional[str] = None, *,
+                  session_id: Optional[str] = None) -> Principal:
         return Principal(self.user_id, "user", self.username, self.role,
-                         frozenset(keys.ROLE_SCOPES[self.role]), wiki_id)
+                         frozenset(keys.ROLE_SCOPES[self.role]), wiki_id,
+                         session_id=session_id, must_change_password=self.must_change_password)
+
+
+@dataclass(frozen=True)
+class SessionRecord:
+    """A sign-in session as stored, without its token hash."""
+    session_id: str
+    user_id: str
+    created_at: datetime
+    last_seen_at: datetime
+    expires_at: datetime
 
 
 @dataclass(frozen=True)
@@ -186,6 +215,11 @@ def cli_actor() -> str:
 
 def _opt_utc(text: Optional[str]) -> Optional[datetime]:
     return keys.parse_utc(text) if text else None
+
+
+def _session(row: sqlite3.Row) -> SessionRecord:
+    return SessionRecord(row["session_id"], row["user_id"], keys.parse_utc(row["created_at"]),
+                         keys.parse_utc(row["last_seen_at"]), keys.parse_utc(row["expires_at"]))
 
 
 def _user(row: sqlite3.Row) -> UserRecord:
@@ -468,6 +502,9 @@ class AuthStore:
                     return _user(row), False
                 sql, args, detail = change
                 conn.execute(sql, args)
+                if event in ("password_changed", "user_disabled"):
+                    # In the same transaction, so a CLI change ends a running server's sessions.
+                    conn.execute("DELETE FROM sessions WHERE user_id = ?", (row["user_id"],))
                 self._user_event(conn, actor, event, row["user_id"], detail)
                 conn.execute("COMMIT")
             except BaseException:
@@ -570,6 +607,78 @@ class AuthStore:
             except BaseException:
                 conn.execute("ROLLBACK")
                 raise
+
+    # ------------------------------------------------------------------ sessions
+
+    def create_session(self, user_id: str, ip: Optional[str]) -> tuple[str, SessionRecord]:
+        """Start a session for *user_id*. Returns the token (shown once; only its hash is
+        kept) and the record. Expired sessions are removed on the way."""
+        made = session_token.generate_session()
+        now = self._clock()
+        with closing(self._connect()) as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                self._purge(conn, now)
+                conn.execute(
+                    "INSERT INTO sessions(session_id, token_hash, user_id, created_at,"
+                    " last_seen_at, expires_at, created_ip) VALUES (?,?,?,?,?,?,?)",
+                    (made.session_id, made.secret_hash, user_id, keys.format_utc(now),
+                     keys.format_utc(now), keys.format_utc(now + ABSOLUTE_LIMIT), ip))
+                conn.execute("COMMIT")
+            except BaseException:
+                conn.execute("ROLLBACK")
+                raise
+            row = conn.execute("SELECT * FROM sessions WHERE session_id = ?",
+                               (made.session_id,)).fetchone()
+        return made.token, _session(row)
+
+    def verify_session(self, token: object) -> Optional[tuple[SessionRecord, UserRecord, str]]:
+        """``(session, user, secret)`` for a live session of an enabled user, else ``None``.
+
+        One answer for a malformed token, an unknown id, a wrong secret, an expired session
+        and a disabled user. The role is the user's role **now**, not when the session began.
+        """
+        parsed = session_token.parse_session_token(token)
+        if parsed is None:
+            return None
+        session_id, secret = parsed
+        with closing(self._connect()) as conn:
+            row = conn.execute("SELECT * FROM sessions WHERE session_id = ?", (session_id,)).fetchone()
+            user_row = (conn.execute("SELECT * FROM users WHERE user_id = ?", (row["user_id"],)).fetchone()
+                        if row is not None else None)
+        stored = row["token_hash"] if row is not None else _DUMMY_SESSION_HASH
+        matched = hmac.compare_digest(stored, session_token.hash_secret(secret))
+        if row is None or not matched or user_row is None or user_row["disabled_at"] is not None:
+            return None
+        record, now = _session(row), self._clock()
+        if now >= record.expires_at or now - record.last_seen_at >= IDLE_LIMIT:
+            return None
+        return record, _user(user_row), secret
+
+    def touch_session(self, session_id: str) -> None:
+        """Note that the session was used just now (the caller limits how often)."""
+        with closing(self._connect(create=False)) as conn:
+            conn.execute("UPDATE sessions SET last_seen_at = ? WHERE session_id = ?",
+                         (keys.format_utc(self._clock()), session_id))
+
+    def end_session(self, session_id: str) -> bool:
+        with closing(self._connect()) as conn:
+            return conn.execute("DELETE FROM sessions WHERE session_id = ?",
+                                (session_id,)).rowcount > 0
+
+    def end_user_sessions(self, user_id: str) -> int:
+        with closing(self._connect()) as conn:
+            return conn.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,)).rowcount
+
+    def purge_expired_sessions(self) -> int:
+        with closing(self._connect()) as conn:
+            return self._purge(conn, self._clock())
+
+    @staticmethod
+    def _purge(conn: sqlite3.Connection, now: datetime) -> int:
+        return conn.execute(
+            "DELETE FROM sessions WHERE expires_at <= ? OR last_seen_at <= ?",
+            (keys.format_utc(now), keys.format_utc(now - IDLE_LIMIT))).rowcount
 
     def user_events(self) -> list[UserEvent]:
         with closing(self._connect()) as conn:

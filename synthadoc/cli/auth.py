@@ -182,8 +182,10 @@ def _password_rules(root: Path) -> str:
     raise AssertionError("unreachable")
 
 
-def _read_password(from_stdin: bool, username: str, rules: str) -> str:
-    """The new password, checked against the policy before anything is stored.
+def _read_password(from_stdin: bool, username: str, rules: str, *, new: bool = False) -> str:
+    """The password to store, checked against the policy before anything is stored.
+
+    *new* is for a reset: the prompts say "New password" because nothing asks for the old one.
 
     From standard input there is one try. At the prompt a refused password shows which
     rule it broke and asks again, up to three times. The password is never echoed, and
@@ -199,13 +201,15 @@ def _read_password(from_stdin: bool, username: str, rules: str) -> str:
             _fail(str(exc))
         return password
     for _attempt in range(_PASSWORD_ATTEMPTS):
-        password = typer.prompt("Password", hide_input=True)
+        password = typer.prompt(f"{'New password' if new else 'Password'} for {username}",
+                                hide_input=True)
         try:
             validate_password(password, username, rules=rules)
         except PolicyError as exc:
             typer.echo(f"Error: {exc}", err=True)
             continue
-        if typer.prompt("Repeat the password", hide_input=True) != password:
+        if typer.prompt("Repeat the new password" if new else "Repeat the password",
+                        hide_input=True) != password:
             typer.echo("Error: The two passwords do not match.", err=True)
             continue
         return password
@@ -282,7 +286,7 @@ def user_passwd(
     if user is None:
         _no_such_user(ident)
     rules = _password_rules(root)
-    password = _read_password(password_stdin, user.username, rules)
+    password = _read_password(password_stdin, user.username, rules, new=True)
     try:
         store.set_password(user.user_id, password, rules=rules, temporary=temporary)
     except PolicyError as exc:

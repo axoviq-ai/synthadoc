@@ -213,3 +213,12 @@ def test_revoking_the_last_admin_key_does_not_warn_while_an_admin_user_exists(en
     run(env, "user", "disable", "alice")
     run(env, "key", "create", "--name", "ops2", "--role", "admin")
     assert "no active admin" in run(env, "key", "revoke", "ops2").output.lower()   # none left at all
+
+
+def test_the_prompts_say_which_user_and_whether_the_password_is_new(env):
+    created = run(env, "user", "add", "--name", "alice", "--role", "viewer", input=f"{GOOD}\n{GOOD}\n")
+    assert "Password for alice" in created.output and "Repeat the password" in created.output
+    changed = run(env, "user", "passwd", "alice", input=f"{OTHER}\n{OTHER}\n")
+    assert "New password for alice" in changed.output
+    assert "Repeat the new password" in changed.output
+    assert GOOD not in changed.output and OTHER not in changed.output
