@@ -25,7 +25,7 @@ from synthadoc.security.secret_store import (Secret, SecretRef, SecretStore, Sec
 PREFIX = "sda_"
 ADMIN_KEY_NAME = "admin-key"
 _SHAPE = re.compile(r"^sda_[A-Za-z0-9_-]{43}$")
-_BOM = "﻿"
+_BOM = chr(0xFEFF)                   # a byte-order mark, spelt out so no invisible character is in the source
 _NEVER_MATCHES = "\x00" * 48          # compared when no key is set, so a miss costs the same
 
 

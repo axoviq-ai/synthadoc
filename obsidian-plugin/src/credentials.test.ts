@@ -11,6 +11,8 @@ import {
 
 const ADMIN = "sda_" + "A1b2C3d4".repeat(5) + "xyz";          // 4 + 43 characters
 const API = "sd_0123456789ab_" + "e".repeat(64);
+// A byte-order mark, built from its code so no invisible character sits in the source.
+const BOM = String.fromCharCode(0xFEFF);
 let dir: string;
 
 beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), "sd-key-")); });
@@ -24,7 +26,7 @@ function write(name: string, content: string | Buffer): string {
 
 describe("readKey", () => {
     it("reads and trims a key with a newline, CRLF or BOM", () => {
-        for (const text of [`${ADMIN}\n`, `${ADMIN}\r\n`, `﻿${ADMIN}  \r\n`]) {
+        for (const text of [`${ADMIN}\n`, `${ADMIN}\r\n`, `${BOM}${ADMIN}  \r\n`]) {
             expect(readKey(write("k", text))).toBe(ADMIN);
         }
         expect(readKey(write("k2", API))).toBe(API);
