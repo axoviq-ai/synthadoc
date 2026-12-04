@@ -33,6 +33,9 @@ logger = logging.getLogger(__name__)
 
 _MAX_BODY_BYTES = 64 * 1024
 _MAX_NAME_CHARS, _MAX_PASSWORD_CHARS = 128, 1024
+# A stored password is at most 128 characters after normalisation, which can halve the length
+# of what was typed (composed accents), so no current password is longer than 256 as sent.
+_MAX_CURRENT_PASSWORD_CHARS = 256
 _NO_STORE = {"Cache-Control": "no-store"}
 
 FORBIDDEN = {"detail": "Forbidden"}
@@ -73,7 +76,8 @@ def _strings(data: Optional[dict], *names: str) -> Optional[tuple[str, ...]]:
     values = []
     for name in names:
         value = data.get(name)
-        limit = _MAX_NAME_CHARS if name == "username" else _MAX_PASSWORD_CHARS
+        limit = (_MAX_NAME_CHARS if name == "username"
+                 else _MAX_CURRENT_PASSWORD_CHARS if name == "current_password" else _MAX_PASSWORD_CHARS)
         if not isinstance(value, str) or not value or len(value) > limit:
             return None
         values.append(value)

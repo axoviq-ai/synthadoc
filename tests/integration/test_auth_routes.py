@@ -345,3 +345,16 @@ def test_the_attempt_is_reserved_before_the_password_is_checked(setup):
             assert _login(client).status_code == 200
     assert order == ["reserve", "check"]
 
+
+
+def test_a_current_password_longer_than_any_stored_one_is_refused_without_hashing(setup):
+    wiki, _, _ = setup
+    with _client(wiki) as client:
+        headers, csrf = _signed_in(client, "dan", OTHER)
+        with patch.object(AuthStore, "verify_user") as check:
+            long = client.post("/auth/password", headers=_write(headers, csrf),
+                               json={"current_password": "x" * 257, "new_password": THIRD})
+            assert long.status_code == 400 and check.call_count == 0
+        fits = client.post("/auth/password", headers=_write(headers, csrf),
+                           json={"current_password": "x" * 256, "new_password": THIRD})
+        assert fits.status_code == 400 and "current password" in fits.json()["detail"]
