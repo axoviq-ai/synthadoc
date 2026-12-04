@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 William Johnason / axoviq.com
 
+import { authHeaders } from "./credentials";
+
 export interface SSECallbacks {
     onStatus?: (phase: string, sources?: number) => void;
     onToolProgress?: (tool: string, message: string) => void;
@@ -18,7 +20,9 @@ export interface SSECallbacks {
  * Uses fetch() with a ReadableStream reader — works in Obsidian's browser context.
  */
 export async function consumeSSE(url: string, callbacks: SSECallbacks): Promise<void> {
-    const resp = await fetch(url, { method: "GET", headers: { Accept: "text/event-stream" } });
+    const resp = await fetch(url, {
+        method: "GET", headers: { Accept: "text/event-stream", ...authHeaders(url) },
+    });
     if (!resp.ok || !resp.body) {
         callbacks.onError?.(`HTTP ${resp.status}`);
         return;

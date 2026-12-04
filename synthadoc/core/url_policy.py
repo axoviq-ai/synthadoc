@@ -77,11 +77,24 @@ def url_policy_from_config(cfg: object, *, registry: Optional[dict] = None) -> U
 
     own_host = getattr(server, "host", None)
     block_port(getattr(server, "port", None), _host_addresses(own_host) if isinstance(own_host, str) else [])
+    # The admin listener (loopback, local admin key only) must never be reachable by a fetch.
+    auth = getattr(cfg, "auth", None)
+    if auth is not None and getattr(auth, "enforce", False) is True and server is not None:
+        admin_port = getattr(server, "effective_admin_port", None)
+        admin_host = getattr(server, "admin_host", "127.0.0.1")
+        block_port(admin_port, _host_addresses(admin_host) if isinstance(admin_host, str) else [])
     for entry in (_read_registry() if registry is None else registry).values():
         if not isinstance(entry, dict):
             continue
         host = entry.get("host", "127.0.0.1")
-        block_port(entry.get("port"), _host_addresses(host) if isinstance(host, str) else [])
+        addresses = _host_addresses(host) if isinstance(host, str) else []
+        block_port(entry.get("port"), addresses)
+        # That wiki's admin listener: the port it recorded, and the default (port + 10000) for
+        # a wiki registered but not yet started on a version that records it.
+        block_port(entry.get("admin_port"), addresses)
+        wiki_port = _valid_port(entry.get("port"))
+        if wiki_port is not None and wiki_port + 10000 <= 65535:
+            block_port(wiki_port + 10000, addresses)
 
     return UrlPolicy(
         allow_private=_flag(server, "allow_private_urls"),

@@ -273,7 +273,11 @@ class ContentSizeLimitMiddleware:
         self._max_bytes = max_bytes
 
     async def __call__(self, scope, receive, send):
-        if scope["type"] == "http" and not scope.get("path", "").startswith("/mcp"):
+        # An MCP *stream* (GET) is long-lived and has no body, so it is not counted; a POST
+        # to /mcp (a message) is capped like every other request.
+        skipped = (scope["type"] == "http" and scope.get("path", "").startswith("/mcp")
+                   and scope.get("method", "").upper() != "POST")
+        if scope["type"] == "http" and not skipped:
             headers = dict(scope.get("headers", []))
             content_length = headers.get(b"content-length")
             if content_length is not None:
@@ -601,6 +605,16 @@ def _parse_retry_after(exc: Exception, default: float = 60.0) -> float:
     if m:
         return float(m.group(1) or 0) * 60 + float(m.group(2))
     return default
+
+
+def _request_server_stop(state) -> None:
+    """Stop every listener (``serve`` installs ``stop_listeners``: the admin one first), or
+    the single uvicorn server when this app is run another way."""
+    stop = getattr(state, "stop_listeners", None)
+    if stop is not None:
+        stop()
+    else:
+        state.uvicorn_server.should_exit = True
 
 
 async def _get_job_or_404(queue: "JobQueue", job_id: str) -> "Job":
@@ -1065,6 +1079,8 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
     # Read once: changing [auth] enforce needs a restart. Off means no auth state is touched.
     authenticator = ApiKeyAuthenticator(wiki_root) if cfg.auth.enforce else None
     session_authenticator = SessionAuthenticator(wiki_root) if cfg.auth.enforce else None
+    from synthadoc.auth.admin_key import load_admin_authenticator
+    admin_authenticator = load_admin_authenticator(wiki_root) if cfg.auth.enforce else None
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -1127,7 +1143,7 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
         AuthMiddleware, authenticator=authenticator, enforce=cfg.auth.enforce,
         session_authenticator=session_authenticator,
         cookie_name=session_authenticator.cookie_name_now if session_authenticator else None,
-        proxy_names=cfg.server.allowed_hosts)
+        proxy_names=cfg.server.allowed_hosts, admin_authenticator=admin_authenticator)
 
     # Per-session state: mode + hint rotation cursor
     _session_state: dict[str, dict] = {}  # session_id -> {"mode": str, "cursor": int}
@@ -1143,7 +1159,10 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
     # request never reaches a key check or a route.
     app.add_middleware(RequestGuard, allowed_origins=_origins,
                        allowed_hosts=_answering_names(wiki_root, bind_host),
-                       proxy_names=cfg.server.allowed_hosts)
+                       proxy_names=cfg.server.allowed_hosts,
+                       # The admin listener answers only to this machine's names, whatever the
+                       # public bind is, unless the operator bound it elsewhere on purpose.
+                       admin_hosts=_answering_names(wiki_root, cfg.server.admin_host))
     app.add_middleware(
         CORSMiddleware,
         allow_origins=_origins,
@@ -1155,7 +1174,8 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
     from synthadoc.integration.auth_routes import register_auth_routes
     register_auth_routes(app, enforce=cfg.auth.enforce, session_auth=session_authenticator,
                          throttle=SignInThrottle(), password_rules=cfg.auth.password_rules,
-                         proxy_names=cfg.server.allowed_hosts)
+                         proxy_names=cfg.server.allowed_hosts,
+                         allow_plain_http=cfg.server.allow_plain_http)
 
     if enable_mcp:
         from synthadoc.integration.mcp_server import create_mcp_server
@@ -1197,7 +1217,7 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
         import asyncio as _asyncio
         async def _stop():
             await _asyncio.sleep(0.1)
-            app.state.uvicorn_server.should_exit = True
+            _request_server_stop(app.state)
         _asyncio.create_task(_stop())
         return {"status": "stopping"}
 

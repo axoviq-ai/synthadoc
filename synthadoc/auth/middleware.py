@@ -169,7 +169,8 @@ class AuthMiddleware:
                  authorize: Callable = is_allowed, *,
                  session_authenticator: Optional[Authenticator] = None,
                  cookie_name: Optional[object] = None,          # a name, or a callable giving it
-                 proxy_names: Iterable[str] = ()) -> None:
+                 proxy_names: Iterable[str] = (),
+                 admin_authenticator: Optional[Authenticator] = None) -> None:
         if enforce and authenticator is None:
             raise ValueError("enforcement needs an authenticator")
         self.app = app
@@ -177,6 +178,8 @@ class AuthMiddleware:
         # A signed-in user's cookie: honoured only when no Authorization header is sent and
         # never on /mcp, which stays bearer-only.
         self._cookie_auth = session_authenticator
+        # The only credential the admin listener accepts (``scope["state"]["listener"]``).
+        self._admin_auth = admin_authenticator
         self._cookie_name = cookie_name
         self._proxy_names = tuple(proxy_names)
         self._enforce = enforce
@@ -213,12 +216,14 @@ class AuthMiddleware:
         cookie_token: Optional[str] = None
         authenticator = self._authenticator
         cookie_name = self._cookie_name() if callable(self._cookie_name) else self._cookie_name
-        if (credential is None and not _has_authorization(scope) and not _is_mcp(path)
+        if scope["state"].get("listener") == "admin":
+            authenticator = self._admin_auth          # may be None: then nothing authenticates
+        elif (credential is None and not _has_authorization(scope) and not _is_mcp(path)
                 and self._cookie_auth is not None and cookie_name):
             cookie_token = _session_cookie(scope, cookie_name)
             if cookie_token is not None:
                 credential, authenticator = cookie_token, self._cookie_auth
-        if credential is not None:
+        if credential is not None and authenticator is not None:
             try:
                 principal = await authenticator.authenticate(credential, client_ip)
             except Exception as exc:                        # not CancelledError

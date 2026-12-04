@@ -831,3 +831,41 @@ def test_allowed_hosts_must_be_a_list_of_plain_names(tmp_path, value):
                  f"[server]\nallowed_hosts = {value}\n")
     with pytest.raises(ValueError, match="allowed_hosts"):
         load_config(project_config=f)
+
+
+def _server_cfg(tmp_path, body: str):
+    cfg_file = tmp_path / "config.toml"
+    cfg_file.write_text(
+        '[agents]\ndefault = { provider = "anthropic", model = "claude-opus-4-6" }\n' + body)
+    return load_config(project_config=cfg_file)
+
+
+def test_admin_settings_default_to_loopback_and_port_plus_10000(tmp_path):
+    server = _server_cfg(tmp_path, "").server
+    assert server.admin_host == "127.0.0.1"
+    assert server.admin_port == 0 and server.effective_admin_port == 7070 + 10000
+    assert server.allow_plain_http is False
+
+
+def test_admin_port_can_be_set_and_must_differ_from_the_port_and_be_valid(tmp_path):
+    assert _server_cfg(tmp_path, "[server]\nport = 7071\nadmin_port = 18000\n").server.effective_admin_port == 18000
+    for bad in ("7070", "70000", "80", '"x"'):
+        with pytest.raises(Exception, match="admin_port"):
+            _server_cfg(tmp_path, f"[server]\nadmin_port = {bad}\n")
+
+
+def test_a_port_that_makes_the_default_admin_port_overflow_is_a_clear_error(tmp_path):
+    with pytest.raises(Exception, match="admin_port"):
+        _server_cfg(tmp_path, "[auth]\nenforce = true\n[server]\nport = 60000\n")
+    # no admin listener without enforcement, so an old config with a high port still loads
+    assert _server_cfg(tmp_path, "[server]\nport = 60000\n").server.port == 60000
+    assert _server_cfg(tmp_path, "[auth]\nenforce = true\n[server]\nport = 60000\nadmin_port = 61000\n").server.effective_admin_port == 61000
+
+
+def test_allow_plain_http_from_file_and_env(tmp_path, monkeypatch):
+    monkeypatch.delenv("SYNTHADOC_ALLOW_PLAIN_HTTP", raising=False)
+    assert _server_cfg(tmp_path, "[server]\nallow_plain_http = true\n").server.allow_plain_http is True
+    monkeypatch.setenv("SYNTHADOC_ALLOW_PLAIN_HTTP", "1")
+    assert _server_cfg(tmp_path, "").server.allow_plain_http is True
+    monkeypatch.setenv("SYNTHADOC_ALLOW_PLAIN_HTTP", "0")
+    assert _server_cfg(tmp_path, "[server]\nallow_plain_http = true\n").server.allow_plain_http is False

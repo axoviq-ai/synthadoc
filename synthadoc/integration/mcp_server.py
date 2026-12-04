@@ -106,7 +106,14 @@ def create_mcp_server(orchestrator):
                 _SUBMITTER.reset(submitter_token)
                 _SCOPES.reset(scopes_token)
 
-    mcp = _ScopedFastMCP(_server_name)
+    # ``RequestGuard`` already runs in front of this mount and is the one Host check for the
+    # whole server (loopback names, the configured proxy names, any name on a wide bind).
+    # FastMCP's own stricter check would disagree with it: it answers 421 to every name but
+    # loopback, even when the server is bound to every interface.
+    from mcp.server.transport_security import TransportSecuritySettings
+    mcp = _ScopedFastMCP(
+        _server_name,
+        transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False))
 
     @mcp.tool()
     async def synthadoc_ingest(

@@ -358,3 +358,15 @@ def test_a_current_password_longer_than_any_stored_one_is_refused_without_hashin
         fits = client.post("/auth/password", headers=_write(headers, csrf),
                            json={"current_password": "x" * 256, "new_password": THIRD})
         assert fits.status_code == 400 and "current password" in fits.json()["detail"]
+
+
+def test_with_the_plain_http_opt_out_sign_in_works_from_another_machine_and_the_cookie_is_not_secure(tmp_wiki, home):
+    _enforce(tmp_wiki)
+    config = tmp_wiki / ".synthadoc" / "config.toml"
+    config.write_text(config.read_text() + "\n[server]\nallow_plain_http = true\n")
+    AuthStore.open(tmp_wiki).create_user("alice", "operator", GOOD, rules="length")
+    with _client(tmp_wiki, base="http://wiki.lan:7070", client=("10.0.0.9", 50000)) as client:
+        response = _login(client)
+    assert response.status_code == 200
+    cookie = response.headers["set-cookie"].lower()
+    assert "secure" not in cookie and "httponly" in cookie

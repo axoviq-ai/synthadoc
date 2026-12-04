@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 Paul Chen / axoviq.com
 import { requestUrl } from "obsidian";
+import { adminListenerInUse, authHeaders, describeAdminDown, describeAuthFailure } from "./credentials";
 
 let BASE = "http://127.0.0.1:7070";
 
@@ -13,18 +14,29 @@ export function getBase(): string {
 }
 
 async function _callInner(path: string, method = "GET", body?: object) {
-    const res = await requestUrl({
-        url: `${BASE}${path}`,
-        method,
-        headers: { "Content-Type": "application/json" },
-        body: body ? JSON.stringify(body) : undefined,
-        throw: false,
-    });
+    const url = `${BASE}${path}`;
+    let res;
+    try {
+        res = await requestUrl({
+            url,
+            method,
+            headers: { "Content-Type": "application/json", ...authHeaders(url) },
+            body: body ? JSON.stringify(body) : undefined,
+            throw: false,
+        });
+    } catch (err) {
+        // A connection failure while the admin URL is in use usually means the admin
+        // listener did not start (for example, its key could not be used).
+        if (adminListenerInUse(BASE)) throw new Error(describeAdminDown());
+        throw err;
+    }
     if (res.status < 200 || res.status >= 300) {
-        throw new Error(`synthadoc API ${res.status}`);
+        const hint = describeAuthFailure(res.status);
+        throw new Error(hint ? `synthadoc API ${res.status}: ${hint}` : `synthadoc API ${res.status}`);
     }
     return res;
 }
+
 
 async function call(path: string, method = "GET", body?: object) {
     return (await _callInner(path, method, body)).json;
@@ -103,7 +115,7 @@ export const api = {
         return import("./sse").then(({ consumeSSE }) => consumeSSE(url, callbacks));
     },
     createSession: (): Promise<{ session_id: string; mode: string; initial_hints: string[] }> => {
-        return fetch(`${BASE}/sessions`, { method: "POST" }).then(r => r.json());
+        return fetch(`${BASE}/sessions`, { method: "POST", headers: authHeaders(`${BASE}/sessions`) }).then(r => r.json());
     },
     graph:        ()                          => call("/graph"),
 

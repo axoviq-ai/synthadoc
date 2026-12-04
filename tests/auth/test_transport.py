@@ -80,3 +80,11 @@ def test_a_proxy_that_rewrites_host_to_loopback_is_refused_even_with_https_forwa
     assert not sign_in_transport_ok(
         scope(host="127.0.0.1:7070", x_forwarded_for="203.0.113.5", x_forwarded_proto="https"),
         proxy_names=["wiki.example.org"])
+
+
+def test_the_operator_opt_out_accepts_plain_http_from_anywhere_even_through_a_proxy():
+    assert sign_in_transport_ok(scope(client="10.0.0.9", host="wiki.example.org"),
+                                proxy_names=[], allow_plain_http=True)
+    assert sign_in_transport_ok(scope(host="127.0.0.1:7070", x_forwarded_for="203.0.113.5"),
+                                proxy_names=[], allow_plain_http=True)
+    assert not sign_in_transport_ok(scope(client="10.0.0.9", host="wiki.example.org"), proxy_names=[])

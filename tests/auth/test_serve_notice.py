@@ -47,6 +47,8 @@ def test_on_lists_the_limits(capsys, wiki):
     assert "401" in err and "full access" not in err
     # chat sessions have owners now: the notice must not say every key sees every session
     assert "chat session" not in err
+    # the plugin reads a key file now, so it is no longer listed as sending no key
+    assert "Obsidian plugin" not in err
     assert "no active API key" not in err and "reachable from the network" not in err
 
 
@@ -72,8 +74,11 @@ def test_the_hint_quotes_a_path_with_spaces(capsys, wiki):
     assert '-w "C:/my wikis/a"' in capsys.readouterr().err
 
 
-def test_on_external_warns_of_plain_http(capsys, wiki):
-    err = _say(capsys, wiki, True, "0.0.0.0")
+def test_on_external_with_the_opt_out_warns_of_plain_http(capsys, wiki):
+    cfg = _cfg(True, "0.0.0.0")
+    cfg.server.allow_plain_http = True
+    _auth_startup_notice(cfg, wiki, "my-wiki", False)
+    err = capsys.readouterr().err
     assert "plain HTTP" in err and "TLS" in err
     assert "no built-in authentication" not in err
 
@@ -109,3 +114,11 @@ def test_only_a_disabled_user_still_warns_and_names_both_commands(capsys, wiki):
     assert "no active API key and no enabled user" in err
     assert "synthadoc key create --name <name> --role admin -w my-wiki" in err
     assert "synthadoc user add --name <name> --role admin -w my-wiki" in err
+
+
+def test_the_opt_out_shows_one_plain_http_warning_not_two(capsys, wiki):
+    cfg = _cfg(True, "0.0.0.0")
+    cfg.server.allow_plain_http = True
+    _auth_startup_notice(cfg, wiki, "my-wiki", False)
+    err = capsys.readouterr().err
+    assert err.count("plain HTTP") == 1 and "The connection is plain HTTP" not in err

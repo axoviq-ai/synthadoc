@@ -204,6 +204,18 @@ class ServerConfig:
     # connection cannot be pinned to the validated address (best-effort pre-check only).
     trust_proxy_env: bool = False
 
+    # Admin listener (exists only with [auth] enforce): a second, loopback-only port that
+    # accepts only the local admin key. 0 means "the server port plus 10000".
+    admin_host: str = "127.0.0.1"
+    admin_port: int = 0
+    # Operator accepts plain HTTP beyond loopback (a lab, or Docker behind a published port).
+    # Allows a non-loopback bind and lifts the sign-in refusal over plain HTTP; one switch.
+    allow_plain_http: bool = False
+
+    @property
+    def effective_admin_port(self) -> int:
+        return self.admin_port or self.port + 10000
+
 
 @dataclass
 class ScheduleJob:
@@ -462,6 +474,34 @@ def _parse_allowed_hosts(value: object) -> list[str]:
     return [v.lower() for v in value]
 
 
+def _parse_admin_host(value: object) -> str:
+    if not isinstance(value, str) or not value.strip() or any(c in value for c in "/ @"):
+        raise ValueError('[server] admin_host must be an address, for example "127.0.0.1".')
+    return value.strip()
+
+
+def admin_port_range_error(server: "ServerConfig") -> Optional[str]:
+    """Why the admin port in effect is unusable, or ``None``. Checked when the config is read
+    and again by ``serve`` after ``--port`` changes the port the admin port is derived from."""
+    if 1024 <= server.effective_admin_port <= 65535:
+        return None
+    return (f"[server] port {server.port} leaves no room for the default admin port "
+            f"({server.effective_admin_port}); set [server] admin_port to a port between 1024 and 65535.")
+
+
+def _parse_admin_port(value: object, port: object) -> int:
+    """``[server] admin_port``: 0 (the default, server port plus 10000) or 1024-65535."""
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError("[server] admin_port must be a whole number.")
+    if value == 0:
+        return 0
+    if not 1024 <= value <= 65535:
+        raise ValueError("[server] admin_port must be between 1024 and 65535.")
+    if value == port:
+        raise ValueError("[server] admin_port must differ from [server] port.")
+    return value
+
+
 def _parse_server_flag(sv: dict, key: str, env_var: str) -> bool:
     """Resolve a boolean [server] security flag with correct precedence.
 
@@ -612,6 +652,10 @@ def _raw_to_config(raw: dict, source_has_agents: bool) -> Config:
             sv, "allow_private_urls", "SYNTHADOC_ALLOW_PRIVATE_URLS"),
         trust_proxy_env=_parse_server_flag(
             sv, "trust_proxy_env", "SYNTHADOC_TRUST_PROXY_ENV"),
+        admin_host=_parse_admin_host(sv.get("admin_host", "127.0.0.1")),
+        admin_port=_parse_admin_port(sv.get("admin_port", 0), sv.get("port", 7070)),
+        allow_plain_http=_parse_server_flag(
+            sv, "allow_plain_http", "SYNTHADOC_ALLOW_PLAIN_HTTP"),
     )
 
     # --- cache ---
@@ -699,6 +743,8 @@ def _raw_to_config(raw: dict, source_has_agents: bool) -> Config:
 
     # --- auth ---
     auth = _parse_auth(raw.get("auth", {}))
+    if auth.enforce and (problem := admin_port_range_error(server)):
+        raise ValueError(problem)
 
     return Config(
         agents=agents,

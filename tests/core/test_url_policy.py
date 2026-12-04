@@ -117,3 +117,45 @@ def test_registered_wiki_ports_are_blocked_on_every_private_address():
 def test_public_hosts_on_a_wiki_port_stay_reachable():
     policy = url_policy_from_config(_Cfg(ServerConfig(port=7070, allow_private_urls=True)), registry={})
     assert classify_address("8.8.8.8", policy, port=7070) is None
+
+
+class _AuthCfg(_Cfg):
+    def __init__(self, enforce: bool, server: ServerConfig | None = None):
+        super().__init__(server)
+        from synthadoc.config import AuthConfig
+        self.auth = AuthConfig(enforce=enforce)
+
+
+def test_the_admin_port_is_blocked_with_enforcement_on_and_not_otherwise():
+    on = url_policy_from_config(_AuthCfg(True, ServerConfig(port=7070, allow_private_urls=True)), registry={})
+    assert classify_address("127.0.0.1", on, port=17070) == "always-block"
+    off = url_policy_from_config(_AuthCfg(False, ServerConfig(port=7070, allow_private_urls=True)), registry={})
+    assert classify_address("127.0.0.1", off, port=17070) != "always-block"
+
+
+def test_a_custom_admin_port_is_blocked_on_every_local_address():
+    cfg = _AuthCfg(True, ServerConfig(port=7070, admin_port=18123, allow_private_urls=True))
+    policy = url_policy_from_config(cfg, registry={})
+    assert classify_address("127.0.0.1", policy, port=18123) == "always-block"
+    assert classify_address("192.168.1.5", policy, port=18123) == "always-block"
+
+
+def test_a_registered_wikis_recorded_admin_port_is_blocked_and_so_is_its_default():
+    registry = {"a": {"host": "127.0.0.1", "port": 7071, "admin_port": 18500},
+                "b": {"host": "127.0.0.1", "port": 7072}}          # not yet started on this version
+    policy = url_policy_from_config(_AuthCfg(False, ServerConfig(allow_private_urls=True)), registry=registry)
+    assert classify_address("127.0.0.1", policy, port=18500) == "always-block"
+    assert classify_address("127.0.0.1", policy, port=17072) == "always-block"   # 7072 + 10000
+
+
+async def test_a_url_fetch_cannot_reach_the_admin_port_even_with_private_urls_allowed():
+    import pytest
+    from synthadoc.security.ssrf import SsrfBlocked, validate_url
+
+    async def resolver(host, port):
+        return ["127.0.0.1"]
+
+    cfg = _AuthCfg(True, ServerConfig(port=7070, allow_private_urls=True))
+    policy = url_policy_from_config(cfg, registry={})
+    with pytest.raises(SsrfBlocked):
+        await validate_url("http://127.0.0.1:17070/status", policy, resolver=resolver)
