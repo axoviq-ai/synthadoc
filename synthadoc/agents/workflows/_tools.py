@@ -37,7 +37,7 @@ from synthadoc.agents.lint_agent import (
 )
 from synthadoc.agents.scaffold_agent import scaffold_output_paths
 from synthadoc.core.domain_guard import is_domain_blocked
-from synthadoc.core.queue import JobStatus
+from synthadoc.core.queue import JobStatus, QueueFull
 
 
 def _rescan_content_health(
@@ -268,9 +268,15 @@ async def tool_ingest_source(ctx: "WorkflowContext", source_path: str) -> dict:
         try:
             assert ctx.queue is not None
             job_id = await ctx.queue.enqueue(
-                "ingest", {"source": source_path, "force": True, "bust_cache": False}
+                "ingest", {"source": source_path, "force": True, "bust_cache": False},
+                submitter=ctx.submitter,
             )
             break
+        except QueueFull as exc:
+            # Retrying won't help within one tool call — the cap won't clear in
+            # seconds — so fail immediately with a clear message instead of
+            # burning through the retry delays first (review: William).
+            return {"error": f"Queue is full for this submitter: {exc}"}
         except Exception as exc:  # noqa: BLE001
             last_error = str(exc)
 
@@ -383,7 +389,10 @@ async def tool_run_lint(ctx: "WorkflowContext", scope: str = "all") -> dict:
                 "adversarial": False,
                 "lifecycle": True,
             },
+            submitter=ctx.submitter,
         )
+    except QueueFull as exc:
+        return {"error": f"Queue is full for this submitter: {exc}"}
     except Exception as exc:  # noqa: BLE001
         return {"error": str(exc)}
 
@@ -900,7 +909,10 @@ async def tool_run_scaffold(ctx: "WorkflowContext", domain: str) -> dict:
     )
     try:
         assert ctx.queue is not None
-        job_id = await ctx.queue.enqueue("scaffold", {"domain": domain})
+        job_id = await ctx.queue.enqueue(
+            "scaffold", {"domain": domain}, submitter=ctx.submitter)
+    except QueueFull as exc:
+        return {"error": f"Queue is full for this submitter: {exc}"}
     except Exception as exc:  # noqa: BLE001
         return {"error": str(exc)}
 
@@ -1269,7 +1281,11 @@ async def tool_run_scoped_lint(ctx: "WorkflowContext", slug: str) -> dict:
         job_id = await ctx.queue.enqueue(
             "lint",
             {"scope": "slug", "slug": slug, "adversarial": True, "lifecycle": False},
+            submitter=ctx.submitter,
         )
+    except QueueFull as exc:
+        return {"pass": False, "warnings_count": 0, "contradiction_note": None,
+                "error": f"Queue is full for this submitter: {exc}"}
     except Exception as exc:  # noqa: BLE001
         return {"pass": False, "warnings_count": 0, "contradiction_note": None,
                 "error": str(exc)}

@@ -12,6 +12,7 @@ from pathlib import Path
 
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Query, Request, Response
 from synthadoc.auth.authenticator import ApiKeyAuthenticator, SessionAuthenticator
+from synthadoc.auth.jobs import job_or_404, visible_jobs
 from synthadoc.auth.middleware import AuthMiddleware
 from synthadoc.auth.path_view import hide_server_paths
 from synthadoc.auth.principal import principal_of
@@ -24,7 +25,7 @@ from synthadoc.core.source_guard import REFUSAL as PROTECTED_REFUSAL, is_protect
 from synthadoc.core.graph_views import cluster_detail, cluster_overview, enrich_graph
 from synthadoc.utils import load_yaml
 from synthadoc.agents.content_health_scanner import REPORT_ONLY_ISSUE_TYPES
-from synthadoc.core.queue import JobStatus
+from synthadoc.core.queue import JobStatus, QueueFull
 from synthadoc.security.redact import redact_obj
 from synthadoc.storage.wiki import SYSTEM_PAGE_SLUGS
 from fastapi.responses import JSONResponse
@@ -625,6 +626,7 @@ def _job_to_dict(j: "Job") -> dict:
         "error": j.error,
         "result": j.result,
         "progress": j.progress,
+        "submitter": j.submitter,
     })
 
 
@@ -686,7 +688,10 @@ async def _worker_loop(orch, session_state: dict, audit_db) -> None:
                     bust_cache = job.payload.get("bust_cache", force)
                     max_results = job.payload.get("max_results")
                     max_source_chars = job.payload.get("max_source_chars")
+                    # A pre-migration job has no submitter — fall back to local:local,
+                    # the one conversion point for this case (step 8, 7b-3).
                     job_coro = orch._run_ingest(job.id, source, auto_confirm=True, force=force,
+                                                submitter=job.submitter or "local:local",
                                                 bust_cache=bust_cache,
                                                 max_results=max_results,
                                                 max_source_chars=max_source_chars)
@@ -1209,7 +1214,9 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
     async def status(request: Request):
         from synthadoc.agents.lint_agent import LINT_SKIP_SLUGS
         orch = app.state.orch
+        principal = principal_of(request.scope)
         jobs = await orch.queue.list_jobs()
+        jobs = visible_jobs(jobs, submitter=principal.subject, scopes=principal.scopes)
         pending = sum(1 for j in jobs if j.status == JobStatus.PENDING)
         pages = [s for s in orch._store.list_pages() if s not in LINT_SKIP_SLUGS]
         return {
@@ -1238,11 +1245,21 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
         }
 
     def _query_rights(request: Request) -> dict:
-        """What the query agent may do for this caller."""
+        """What the query agent may do for this caller.
+
+        ``principal_of`` returning None means the request bypassed AuthMiddleware
+        entirely (its own docstring: treat that as deny, never as a silent local
+        caller) — AuthMiddleware is always installed and sets ``principal=LOCAL``
+        whenever ``[auth] enforce`` is off, so a normal request, enforcement on or
+        off, always has a principal here. Raising keeps a real owner string flowing
+        to orchestrator.query()/query_stream() and everything built on it (step 8's
+        job submitter), instead of a `None` that would silently record an untracked job.
+        """
         principal = principal_of(request.scope)
-        scopes = principal.scopes if principal is not None else frozenset()
-        return {"scopes": scopes, "show_server_paths": "admin" in scopes,
-                "owner": principal.subject if principal is not None else None}
+        if principal is None:
+            raise HTTPException(status_code=403, detail="Authentication required")
+        return {"scopes": principal.scopes, "show_server_paths": principal.has_scope("admin"),
+                "owner": principal.subject}
 
     def _cache_model(model: str, rights: dict) -> str:
         """An answer that may name server paths must not be served from the cache to a
@@ -1999,11 +2016,15 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
             payload["max_results"] = req.max_results
         if req.max_source_chars is not None:
             payload["max_source_chars"] = req.max_source_chars
-        job_id = await app.state.orch.queue.enqueue("ingest", payload)
+        try:
+            job_id = await app.state.orch.queue.enqueue(
+                "ingest", payload, submitter=principal_of(request.scope).subject)
+        except QueueFull:
+            raise HTTPException(status_code=429, detail="Queue is full — retry later")
         return {"job_id": job_id}
 
     @app.post("/jobs/lint")
-    async def enqueue_lint(req: LintRequest):
+    async def enqueue_lint(request: Request, req: LintRequest):
         payload: dict = {
             "scope": req.scope,
             "auto_resolve": req.auto_resolve,
@@ -2012,7 +2033,11 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
         }
         if req.check_url_availability is not None:
             payload["check_url_availability"] = req.check_url_availability
-        job_id = await app.state.orch.queue.enqueue("lint", payload)
+        try:
+            job_id = await app.state.orch.queue.enqueue(
+                "lint", payload, submitter=principal_of(request.scope).subject)
+        except QueueFull:
+            raise HTTPException(status_code=429, detail="Queue is full — retry later")
         return {"job_id": job_id}
 
     @app.post("/ingest")
@@ -2030,8 +2055,9 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
         if not src.exists():
             raise HTTPException(status_code=404, detail=f"File not found: {req.source_path}")
         try:
-            job_id = await app.state.orch.queue.enqueue("ingest", {"source": str(src)})
-        except Exception:
+            job_id = await app.state.orch.queue.enqueue(
+                "ingest", {"source": str(src)}, submitter=principal_of(request.scope).subject)
+        except QueueFull:
             raise HTTPException(status_code=429, detail="Queue is full — retry later")
         return {"job_id": job_id}
 
@@ -2235,11 +2261,15 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
         except ValueError:
             raise HTTPException(status_code=400, detail=f"Invalid status {status!r}. Valid values: {[s.value for s in JobStatus]}")
         jobs = await app.state.orch.queue.list_jobs(status=job_status, sort_by=sort, order=order)
+        principal = principal_of(request.scope)
+        jobs = visible_jobs(jobs, submitter=principal.subject, scopes=principal.scopes)
         return _visible(request, [_job_to_dict(j) for j in jobs])
 
     @app.get("/jobs/{job_id}")
     async def get_job(job_id: str, request: Request):
         j = await _get_job_or_404(app.state.orch.queue, job_id)
+        principal = principal_of(request.scope)
+        j = job_or_404(j, job_id, submitter=principal.subject, scopes=principal.scopes)
         return _visible(request, _job_to_dict(j))
 
     @app.delete("/jobs/{job_id}")
@@ -2268,10 +2298,14 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
         return {"purged": count, "older_than_days": older_than}
 
     @app.post("/jobs/scaffold")
-    async def enqueue_scaffold(req: ScaffoldRequest):
-        job_id = await app.state.orch.queue.enqueue(
-            "scaffold", {"domain": req.domain}
-        )
+    async def enqueue_scaffold(request: Request, req: ScaffoldRequest):
+        try:
+            job_id = await app.state.orch.queue.enqueue(
+                "scaffold", {"domain": req.domain},
+                submitter=principal_of(request.scope).subject,
+            )
+        except QueueFull:
+            raise HTTPException(status_code=429, detail="Queue is full — retry later")
         return {"job_id": job_id}
 
     @app.get("/audit/history")
@@ -2321,7 +2355,7 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
     # ── Citation Faithfulness Audit ────────────────────────────────────────────
 
     @app.post("/audit/citations/faithfulness")
-    async def audit_citations_faithfulness(req: CitationFaithfulnessRequest):
+    async def audit_citations_faithfulness(request: Request, req: CitationFaithfulnessRequest):
         from synthadoc.agents.citation_faithfulness_agent import estimate_faithfulness_tokens
         from synthadoc.providers.pricing import estimate_cost as _estimate_cost
         from synthadoc.storage.wiki import WikiStorage as _WikiStorage
@@ -2351,13 +2385,17 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
             }
 
         # Enqueue as a background job so the server stays responsive during long audits
-        job_id = await orch.queue.enqueue(
-            "faithfulness",
-            {
-                "page_slug": req.page_slug,
-                "stale_only": req.stale_only,
-            },
-        )
+        try:
+            job_id = await orch.queue.enqueue(
+                "faithfulness",
+                {
+                    "page_slug": req.page_slug,
+                    "stale_only": req.stale_only,
+                },
+                submitter=principal_of(request.scope).subject,
+            )
+        except QueueFull:
+            raise HTTPException(status_code=429, detail="Queue is full — retry later")
         return {
             "job_id": job_id,
             "message": "Citation faithfulness audit started — poll /jobs/{job_id} for progress.",

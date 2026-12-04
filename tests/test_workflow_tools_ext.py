@@ -136,6 +136,22 @@ async def test_run_scoped_lint_enqueues_correct_payload(tmp_path):
     assert payload["lifecycle"] is False
 
 
+@pytest.mark.asyncio
+async def test_run_scoped_lint_queue_full_returns_failed_pass(tmp_path):
+    """QueueFull (step 8, 4.4) surfaces through the same error path as any other
+    enqueue failure — pass=False with the error, not an unhandled exception."""
+    from synthadoc.core.queue import QueueFull
+    store = _make_store(tmp_path, {"t": _page()})
+    ctx = _ctx(tmp_path, store)
+    ctx.queue.enqueue = AsyncMock(side_effect=QueueFull("api_key:busy"))
+
+    from synthadoc.agents.workflows._tools import tool_run_scoped_lint
+    result = await tool_run_scoped_lint(ctx, slug="t")
+
+    assert result["pass"] is False
+    assert "pending-job limit" in result["error"]
+
+
 # ── tool_propose_and_apply ────────────────────────────────────────────────────
 
 @pytest.mark.asyncio

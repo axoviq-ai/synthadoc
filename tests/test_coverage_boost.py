@@ -349,7 +349,7 @@ async def test_run_scaffold_completes_job(tmp_wiki):
     orch = Orchestrator(wiki_root=tmp_wiki, config=load_config())
     await orch.init()
     try:
-        job_id = await orch._queue.enqueue("scaffold", {"domain": "Test Domain"})
+        job_id = await orch._queue.enqueue("scaffold", {"domain": "Test Domain"}, submitter="test:queue")
 
         _agents = (
             "# AGENTS.md — Test Domain Wiki\n\n## Domain Guidelines\n- Summarize.\n\n"
@@ -390,7 +390,7 @@ async def test_run_scaffold_fails_job_on_exception(tmp_wiki):
     orch = Orchestrator(wiki_root=tmp_wiki, config=load_config())
     await orch.init()
     try:
-        job_id = await orch._queue.enqueue("scaffold", {"domain": "Test Domain"})
+        job_id = await orch._queue.enqueue("scaffold", {"domain": "Test Domain"}, submitter="test:queue")
 
         with patch("synthadoc.core.orchestrator.make_provider", return_value=MagicMock()), \
              patch("synthadoc.agents.scaffold_agent.ScaffoldAgent") as MockAgent:
@@ -415,7 +415,7 @@ async def test_run_lint_daily_quota_fails_permanent(tmp_wiki):
     orch = Orchestrator(wiki_root=tmp_wiki, config=load_config())
     await orch.init()
     try:
-        job_id = await orch._queue.enqueue("lint", {"scope": "all"})
+        job_id = await orch._queue.enqueue("lint", {"scope": "all"}, submitter="test:queue")
 
         with patch("synthadoc.core.orchestrator.make_provider", return_value=MagicMock()), \
              patch("synthadoc.agents.lint_agent.LintAgent") as MockLint:
@@ -439,7 +439,7 @@ async def test_run_lint_generic_exception_reraises(tmp_wiki):
     orch = Orchestrator(wiki_root=tmp_wiki, config=load_config())
     await orch.init()
     try:
-        job_id = await orch._queue.enqueue("lint", {"scope": "all"})
+        job_id = await orch._queue.enqueue("lint", {"scope": "all"}, submitter="test:queue")
 
         with patch("synthadoc.core.orchestrator.make_provider", return_value=MagicMock()), \
              patch("synthadoc.agents.lint_agent.LintAgent") as MockLint:
@@ -464,7 +464,7 @@ async def test_run_ingest_rate_limit_requeues_and_raises(tmp_wiki):
     orch = Orchestrator(wiki_root=tmp_wiki, config=load_config())
     await orch.init()
     try:
-        job_id = await orch._queue.enqueue("ingest", {"source": "https://example.com", "force": False})
+        job_id = await orch._queue.enqueue("ingest", {"source": "https://example.com", "force": False}, submitter="test:queue")
 
         # Build an exception with status_code=429
         rate_exc = Exception("rate limited")
@@ -475,7 +475,7 @@ async def test_run_ingest_rate_limit_requeues_and_raises(tmp_wiki):
         with patch("synthadoc.core.orchestrator.make_provider", return_value=MagicMock()), \
              patch("synthadoc.agents.ingest_agent.IngestAgent", return_value=mock_agent):
             with pytest.raises(Exception):
-                await orch._run_ingest(job_id, "https://example.com", auto_confirm=True)
+                await orch._run_ingest(job_id, "https://example.com", auto_confirm=True, submitter="test:queue")
     finally:
         await orch.close()
 
@@ -582,7 +582,7 @@ async def test_run_ingest_vector_embed_on_complete(tmp_wiki):
         )
         orch._store.write_page("new-page", page)
 
-        job_id = await orch._queue.enqueue("ingest", {"source": "https://ex.com", "force": False})
+        job_id = await orch._queue.enqueue("ingest", {"source": "https://ex.com", "force": False}, submitter="test:queue")
 
         result = IngestResult(source="https://ex.com")
         result.pages_created = ["new-page"]
@@ -600,7 +600,7 @@ async def test_run_ingest_vector_embed_on_complete(tmp_wiki):
         with patch("synthadoc.core.orchestrator.make_provider", return_value=MagicMock()), \
              patch("synthadoc.agents.ingest_agent.IngestAgent", return_value=mock_agent), \
              patch.object(orch._search, "schedule_embedding_sync") as schedule:
-            await orch._run_ingest(job_id, "https://ex.com", auto_confirm=True)
+            await orch._run_ingest(job_id, "https://ex.com", auto_confirm=True, submitter="test:queue")
 
         schedule.assert_called_once()
     finally:
@@ -1622,7 +1622,11 @@ async def test_fetch_live_wiki_data_job_by_id_found(tmp_wiki):
     mock_orch = MagicMock()
     mock_orch._queue = mock_queue
 
-    agent = QueryAgent(provider=AsyncMock(), store=store, search=search, orchestrator=mock_orch)
+    # operate scope: the job has no submitter (a NULL-submitter row), which is
+    # operator/admin-only under step 8's ownership rule (4.6) — unrelated to what
+    # this test checks (job-context formatting), so grant the scope that sees all.
+    agent = QueryAgent(provider=AsyncMock(), store=store, search=search, orchestrator=mock_orch,
+                       scopes=frozenset({"operate"}))
 
     with patch.object(AuditDB, "get_lifecycle_summary",
                       new=AsyncMock(return_value={"active": 1})):
@@ -1692,7 +1696,11 @@ async def test_fetch_live_wiki_data_jobs_list(tmp_wiki):
     mock_orch = MagicMock()
     mock_orch._queue = mock_queue
 
-    agent = QueryAgent(provider=AsyncMock(), store=store, search=search, orchestrator=mock_orch)
+    # operate scope: the job has no submitter (a NULL-submitter row), which is
+    # operator/admin-only under step 8's ownership rule (4.6) — unrelated to what
+    # this test checks (job-context formatting), so grant the scope that sees all.
+    agent = QueryAgent(provider=AsyncMock(), store=store, search=search, orchestrator=mock_orch,
+                       scopes=frozenset({"operate"}))
 
     with patch.object(AuditDB, "get_lifecycle_summary",
                       new=AsyncMock(return_value={"active": 1})):
@@ -1700,6 +1708,93 @@ async def test_fetch_live_wiki_data_jobs_list(tmp_wiki):
 
     assert "abc12345" in result
     assert "ingest" in result
+
+
+# ── query_agent job context filters by submitter (step 8, 4.6) ---------------
+
+@pytest.mark.asyncio
+async def test_fetch_live_wiki_data_job_by_id_foreign_looks_not_found(tmp_wiki):
+    """A job that exists but belongs to someone else must read as 'not found', the
+    same as a genuinely unknown id — never surfaced through the LLM context."""
+    from synthadoc.storage.wiki import WikiStorage
+    from synthadoc.storage.search import HybridSearch
+    from synthadoc.storage.log import AuditDB
+    from synthadoc.agents.query_agent import QueryAgent
+    from synthadoc.core.queue import Job, JobStatus
+
+    audit_path = tmp_wiki / ".synthadoc" / "audit.db"
+    audit_path.parent.mkdir(parents=True, exist_ok=True)
+    db = AuditDB(audit_path)
+    await db.init()
+
+    store = WikiStorage(tmp_wiki / "wiki")
+    search = HybridSearch(store, tmp_wiki / ".synthadoc" / "embeddings.db")
+
+    foreign_job = Job(
+        id="baf72992", operation="ingest",
+        payload={"source": "https://example.com"},
+        status=JobStatus.COMPLETED, retries=0, error=None,
+        created_at="2026-06-03T10:00:00", submitter="api_key:someone-else",
+    )
+    mock_queue = AsyncMock()
+    mock_queue.get_job = AsyncMock(return_value=foreign_job)
+    mock_orch = MagicMock()
+    mock_orch._queue = mock_queue
+
+    agent = QueryAgent(provider=AsyncMock(), store=store, search=search, orchestrator=mock_orch,
+                       scopes=frozenset({"read"}), owner="api_key:me")
+
+    with patch.object(AuditDB, "get_lifecycle_summary",
+                      new=AsyncMock(return_value={"active": 1})):
+        result = await agent._fetch_live_wiki_data(
+            "What is the status of my jobs? Job ID: baf72992"
+        )
+
+    assert "not found" in result.lower()
+    assert "completed" not in result.lower()
+
+
+@pytest.mark.asyncio
+async def test_fetch_live_wiki_data_jobs_list_omits_foreign_jobs(tmp_wiki):
+    """The 'recent jobs' listing must not surface another principal's job."""
+    from synthadoc.storage.wiki import WikiStorage
+    from synthadoc.storage.search import HybridSearch
+    from synthadoc.storage.log import AuditDB
+    from synthadoc.agents.query_agent import QueryAgent
+    from synthadoc.core.queue import Job, JobStatus
+
+    audit_path = tmp_wiki / ".synthadoc" / "audit.db"
+    audit_path.parent.mkdir(parents=True, exist_ok=True)
+    db = AuditDB(audit_path)
+    await db.init()
+
+    store = WikiStorage(tmp_wiki / "wiki")
+    search = HybridSearch(store, tmp_wiki / ".synthadoc" / "embeddings.db")
+
+    own_job = Job(
+        id="own11111", operation="ingest", payload={"source": "https://example.com"},
+        status=JobStatus.PENDING, retries=0, error=None,
+        created_at="2026-06-03T09:00:00", submitter="api_key:me",
+    )
+    foreign_job = Job(
+        id="foreign1", operation="lint", payload={},
+        status=JobStatus.PENDING, retries=0, error=None,
+        created_at="2026-06-03T09:01:00", submitter="api_key:someone-else",
+    )
+    mock_queue = AsyncMock()
+    mock_queue.list_jobs = AsyncMock(return_value=[own_job, foreign_job])
+    mock_orch = MagicMock()
+    mock_orch._queue = mock_queue
+
+    agent = QueryAgent(provider=AsyncMock(), store=store, search=search, orchestrator=mock_orch,
+                       scopes=frozenset({"read"}), owner="api_key:me")
+
+    with patch.object(AuditDB, "get_lifecycle_summary",
+                      new=AsyncMock(return_value={"active": 1})):
+        result = await agent._fetch_live_wiki_data("What is the status of my jobs?")
+
+    assert "own11111" in result
+    assert "foreign1" not in result
 
 
 @pytest.mark.asyncio
@@ -1861,7 +1956,7 @@ async def test_run_faithfulness_empty_wiki_completes_job(tmp_wiki):
     orch = Orchestrator(wiki_root=tmp_wiki, config=load_config())
     await orch.init()
     try:
-        job_id = await orch._queue.enqueue("faithfulness", {})
+        job_id = await orch._queue.enqueue("faithfulness", {}, submitter="test:queue")
 
         with patch("synthadoc.providers.make_provider", return_value=MagicMock()):
             await orch._run_faithfulness(job_id)
@@ -1891,7 +1986,7 @@ async def test_run_faithfulness_with_page_slug_filter(tmp_wiki):
     orch = Orchestrator(wiki_root=tmp_wiki, config=load_config())
     await orch.init()
     try:
-        job_id = await orch._queue.enqueue("faithfulness", {"page_slug": "bell-labs"})
+        job_id = await orch._queue.enqueue("faithfulness", {"page_slug": "bell-labs"}, submitter="test:queue")
 
         with patch("synthadoc.providers.make_provider", return_value=MagicMock()), \
              patch("synthadoc.agents.citation_faithfulness_agent.FaithfulnessAuditAgent.run",
@@ -1919,7 +2014,7 @@ async def test_run_faithfulness_exception_fails_job(tmp_wiki):
     orch = Orchestrator(wiki_root=tmp_wiki, config=load_config())
     await orch.init()
     try:
-        job_id = await orch._queue.enqueue("faithfulness", {})
+        job_id = await orch._queue.enqueue("faithfulness", {}, submitter="test:queue")
 
         with patch("synthadoc.providers.make_provider",
                    side_effect=RuntimeError("no provider")):
@@ -1948,7 +2043,7 @@ async def test_run_faithfulness_stale_only_empty_stale(tmp_wiki):
     orch = Orchestrator(wiki_root=tmp_wiki, config=load_config())
     await orch.init()
     try:
-        job_id = await orch._queue.enqueue("faithfulness", {"stale_only": True})
+        job_id = await orch._queue.enqueue("faithfulness", {"stale_only": True}, submitter="test:queue")
 
         with patch("synthadoc.providers.make_provider", return_value=MagicMock()):
             await orch._run_faithfulness(job_id, stale_only=True)
@@ -1975,7 +2070,7 @@ async def test_run_faithfulness_exception_inside_try_fails_job(tmp_wiki):
     orch = Orchestrator(wiki_root=tmp_wiki, config=load_config())
     await orch.init()
     try:
-        job_id = await orch._queue.enqueue("faithfulness", {})
+        job_id = await orch._queue.enqueue("faithfulness", {}, submitter="test:queue")
 
         with patch("synthadoc.providers.make_provider", return_value=MagicMock()), \
              patch("synthadoc.agents.citation_faithfulness_agent.FaithfulnessAuditAgent.run",

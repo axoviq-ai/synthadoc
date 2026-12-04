@@ -872,11 +872,16 @@ class QueryAgent(BaseAgent):
 
             # Job status — detect a specific 8-char hex job ID or list recent jobs
             if any(kw in q_lower for kw in _JOB_TRIGGERS) and self._orchestrator is not None:
+                from synthadoc.auth.jobs import may_see_job, visible_jobs
                 _queue = self._orchestrator._queue # type: ignore
                 _job_id_match = re.search(r'\b([0-9a-f]{8})\b', q_lower)
                 if _job_id_match:
                     _job_id = _job_id_match.group(1)
                     _job = await _queue.get_job(_job_id)
+                    if _job is not None and not may_see_job(
+                        _job.submitter, submitter=self._owner, scopes=self._scopes
+                    ):
+                        _job = None  # a foreign job is indistinguishable from an unknown one
                     if _job:
                         lines.append(f"\n### Job {_job_id}")
                         lines.append(f"  operation : {_job.operation}")
@@ -890,6 +895,8 @@ class QueryAgent(BaseAgent):
                         lines.append(f"\n### Job {_job_id}\n  (not found)")
                 else:
                     _recent_jobs = await _queue.list_jobs(order="desc")
+                    _recent_jobs = visible_jobs(
+                        _recent_jobs, submitter=self._owner, scopes=self._scopes)
                     if _recent_jobs:
                         lines.append("\n### Recent jobs")
                         for _j in _recent_jobs[:10]:

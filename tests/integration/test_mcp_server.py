@@ -920,7 +920,8 @@ async def test_mcp_ingest_calls_ingest_without_auto_confirm(mock_orch):
         result = await mcp._tool_manager.call_tool(
             "synthadoc_ingest", {"source": "paper.pdf"}, convert_result=False
         )
-    mock_ingest.assert_called_once_with("paper.pdf", max_results=None, max_source_chars=None)
+    mock_ingest.assert_called_once_with(
+        "paper.pdf", max_results=None, max_source_chars=None, owner="local:local")
     assert result["job_id"] == "job-abc"
 
 
@@ -961,8 +962,117 @@ async def test_mcp_lint_all_scope_skips_page_check(mock_orch):
             "synthadoc_lint", {"scope": "all"}, convert_result=False
         )
     mock_read.assert_not_called()  # read_page must not be called for scope="all"
-    mock_lint.assert_called_once_with(scope="all")
+    mock_lint.assert_called_once_with(scope="all", owner="local:local")
     assert result["job_id"] == "job-lint"
+
+
+# ── QueueFull surfaces as an error dict, not an exception (step 8, 4.4) ──────
+
+@pytest.mark.asyncio
+async def test_mcp_ingest_queue_full_returns_error_dict(mock_orch):
+    from synthadoc.integration.mcp_server import create_mcp_server
+    from synthadoc.core.queue import QueueFull
+    mcp = create_mcp_server(mock_orch)
+    with patch("synthadoc.core.orchestrator.Orchestrator.ingest",
+               new=AsyncMock(side_effect=QueueFull("local:local"))):
+        result = await mcp._tool_manager.call_tool(
+            "synthadoc_ingest", {"source": "paper.pdf"}, convert_result=False
+        )
+    assert "error" in result
+    assert "queue is full" in result["error"].lower()
+
+
+@pytest.mark.asyncio
+async def test_mcp_lint_queue_full_returns_error_dict(mock_orch):
+    from synthadoc.integration.mcp_server import create_mcp_server
+    from synthadoc.core.queue import QueueFull
+    mcp = create_mcp_server(mock_orch)
+    with patch("synthadoc.core.orchestrator.Orchestrator.lint",
+               new=AsyncMock(side_effect=QueueFull("local:local"))):
+        result = await mcp._tool_manager.call_tool(
+            "synthadoc_lint", {"scope": "all"}, convert_result=False
+        )
+    assert "error" in result
+    assert "queue is full" in result["error"].lower()
+
+
+# ── synthadoc_jobs/synthadoc_status filter by submitter (step 8, 4.6) ───────
+#
+# mcp._tool_manager.call_tool(...) bypasses _ScopedFastMCP.call_tool's wrapper (the
+# tests above already rely on that to exercise the stdio defaults), so these set the
+# module's _SUBMITTER/_SCOPES ContextVars directly to simulate an HTTP-originated
+# call with a specific caller, the same values _ScopedFastMCP.call_tool would set.
+
+@pytest.mark.asyncio
+async def test_mcp_jobs_shows_only_own_jobs_for_a_non_operator(mock_orch):
+    from synthadoc.integration.mcp_server import create_mcp_server, _SUBMITTER, _SCOPES
+    from synthadoc.core.queue import Job, JobStatus
+    mcp = create_mcp_server(mock_orch)
+    own = Job(id="own1", operation="ingest", payload={}, status=JobStatus.PENDING,
+              retries=0, error=None, submitter="api_key:a")
+    foreign = Job(id="foreign1", operation="ingest", payload={}, status=JobStatus.PENDING,
+                  retries=0, error=None, submitter="api_key:b")
+    mock_orch.queue.list_jobs = AsyncMock(return_value=[own, foreign])
+    sub_token = _SUBMITTER.set("api_key:a")
+    scopes_token = _SCOPES.set(frozenset({"read"}))
+    try:
+        result = await mcp._tool_manager.call_tool(
+            "synthadoc_jobs", {"status": "all"}, convert_result=False
+        )
+    finally:
+        _SUBMITTER.reset(sub_token)
+        _SCOPES.reset(scopes_token)
+    ids = [j["id"] for j in result["jobs"]]
+    assert ids == ["own1"]
+    assert result["jobs"][0]["submitter"] == "api_key:a"
+
+
+@pytest.mark.asyncio
+async def test_mcp_jobs_shows_all_jobs_for_an_operator(mock_orch):
+    from synthadoc.integration.mcp_server import create_mcp_server, _SUBMITTER, _SCOPES
+    from synthadoc.core.queue import Job, JobStatus
+    mcp = create_mcp_server(mock_orch)
+    own = Job(id="own1", operation="ingest", payload={}, status=JobStatus.PENDING,
+              retries=0, error=None, submitter="api_key:a")
+    foreign = Job(id="foreign1", operation="ingest", payload={}, status=JobStatus.PENDING,
+                  retries=0, error=None, submitter="api_key:b")
+    mock_orch.queue.list_jobs = AsyncMock(return_value=[own, foreign])
+    sub_token = _SUBMITTER.set("api_key:a")
+    scopes_token = _SCOPES.set(frozenset({"read", "operate"}))
+    try:
+        result = await mcp._tool_manager.call_tool(
+            "synthadoc_jobs", {"status": "all"}, convert_result=False
+        )
+    finally:
+        _SUBMITTER.reset(sub_token)
+        _SCOPES.reset(scopes_token)
+    ids = {j["id"] for j in result["jobs"]}
+    assert ids == {"own1", "foreign1"}
+
+
+@pytest.mark.asyncio
+async def test_mcp_status_counts_reflect_only_visible_jobs(mock_orch):
+    from synthadoc.integration.mcp_server import create_mcp_server, _SUBMITTER, _SCOPES
+    from synthadoc.core.queue import Job, JobStatus
+    mcp = create_mcp_server(mock_orch)
+    own = Job(id="own1", operation="ingest", payload={}, status=JobStatus.PENDING,
+              retries=0, error=None, submitter="api_key:a")
+    foreign = Job(id="foreign1", operation="ingest", payload={}, status=JobStatus.PENDING,
+                  retries=0, error=None, submitter="api_key:b")
+    lc = {"active": 0, "draft": 0, "stale": 0, "contradicted": 0, "archived": 0}
+    sub_token = _SUBMITTER.set("api_key:a")
+    scopes_token = _SCOPES.set(frozenset({"read"}))
+    try:
+        with patch.object(mock_orch.queue, "list_jobs", new=AsyncMock(return_value=[own, foreign])), \
+             patch.object(mock_orch._audit, "get_live_lifecycle_summary", new=AsyncMock(return_value=lc)):
+            result = await mcp._tool_manager.call_tool(
+                "synthadoc_status", {}, convert_result=False
+            )
+    finally:
+        _SUBMITTER.reset(sub_token)
+        _SCOPES.reset(scopes_token)
+    assert result["jobs_pending"] == 1
+    assert result["jobs_total"] == 1
 
 
 # ── Wiki name injection ───────────────────────────────────────────────────────

@@ -146,6 +146,9 @@ def test_status_gives_the_folder_path_only_to_admin(enforced):
 
 
 def test_job_listings_hide_server_paths_from_non_admins(enforced):
+    """Server paths stay hidden from a non-admin even reading their own job (step 8
+    adds ownership on top of this, it doesn't replace it) — and a different,
+    non-operator principal must not see the job at all (step 8, 4.6)."""
     wiki, made, _ = enforced
     (wiki / "raw_sources" / "a.txt").write_text("text")
     with TestClient(create_app(wiki_root=wiki), base_url=BASE) as client:
@@ -153,11 +156,13 @@ def test_job_listings_hide_server_paths_from_non_admins(enforced):
                               headers=_bearer(made["contributor"]))
         assert created.status_code == 200
         job_id = created.json()["job_id"]
-        viewer = client.get("/jobs", headers=_bearer(made["viewer"])).text
-        one = client.get(f"/jobs/{job_id}", headers=_bearer(made["viewer"])).json()
+        own_listing = client.get("/jobs", headers=_bearer(made["contributor"])).text
+        own = client.get(f"/jobs/{job_id}", headers=_bearer(made["contributor"])).json()
+        foreign = client.get(f"/jobs/{job_id}", headers=_bearer(made["viewer"]))
         admin = client.get(f"/jobs/{job_id}", headers=_bearer(made["admin"])).json()
-    assert str(wiki) not in viewer and str(wiki).replace("\\", "\\\\") not in viewer
-    assert one["payload"]["source"] == "raw_sources/a.txt"
+    assert str(wiki) not in own_listing and str(wiki).replace("\\", "\\\\") not in own_listing
+    assert own["payload"]["source"] == "raw_sources/a.txt"
+    assert foreign.status_code == 404, "a non-owner, non-operator must not see someone else's job"
     assert admin["payload"]["source"].endswith("a.txt") and str(wiki.name) in admin["payload"]["source"]
 
 

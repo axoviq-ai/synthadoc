@@ -16,9 +16,12 @@ from synthadoc.agents._base import BaseAgent
 from synthadoc.agents.hint_engine import HintEngine
 from synthadoc.agents.workflows._base import AgenticWorkflow
 from synthadoc.agents.workflows._registry import ROUTED_WORKFLOWS
+from synthadoc.core.queue import QueueFull
 from synthadoc.providers.base import LLMProvider, Message
 from synthadoc.storage.wiki import LifecycleState
 from synthadoc.utils import fmt_ts
+
+_MSG_QUEUE_FULL = "Queue is full — too many pending jobs for this caller. Retry later."
 
 logger = logging.getLogger(__name__)
 
@@ -640,6 +643,7 @@ class ActionAgent(BaseAgent):
             run_id=_run_id,
             thin_section_min_words=getattr(
                 getattr(_cfg, "content_health", None), "thin_section_min_words", 40),
+            submitter=self._owner,
         )
 
         # Cancel any previous workflow still running on this session so its
@@ -1064,7 +1068,10 @@ class ActionAgent(BaseAgent):
     async def _do_lint(self, params: dict) -> ActionResult:
         scope = params.get("scope", "all")
         auto_resolve = bool(params.get("auto_resolve", False))
-        job_id = await self._orch.lint(scope=scope, auto_resolve=auto_resolve)
+        try:
+            job_id = await self._orch.lint(scope=scope, auto_resolve=auto_resolve, owner=self._owner)
+        except QueueFull:
+            return ActionResult(action_type="lint", success=False, message=_MSG_QUEUE_FULL)
         flags = []
         if scope != "all":
             flags.append(f"--scope {scope}")
@@ -1089,7 +1096,10 @@ class ActionAgent(BaseAgent):
             return ActionResult(action_type="ingest", success=False,
                                 message=_MSG_NO_INGEST_SOURCE)
         force = bool(params.get("force", False))
-        job_id = await self._orch.ingest(source=source, force=force)
+        try:
+            job_id = await self._orch.ingest(source=source, force=force, owner=self._owner)
+        except QueueFull:
+            return ActionResult(action_type="ingest", success=False, message=_MSG_QUEUE_FULL)
         flag_str = " --force" if force else ""
         return ActionResult(
             action_type="ingest",
@@ -1106,7 +1116,11 @@ class ActionAgent(BaseAgent):
         domain = params.get("domain") or getattr(
             getattr(self._orch, "_cfg", None), "wiki", None
         ) and self._orch._cfg.wiki.domain or ""
-        job_id = await self._orch._queue.enqueue("scaffold", {"domain": domain or ""})
+        try:
+            job_id = await self._orch._queue.enqueue(
+                "scaffold", {"domain": domain or ""}, submitter=self._owner)
+        except QueueFull:
+            return ActionResult(action_type="scaffold", success=False, message=_MSG_QUEUE_FULL)
         return ActionResult(
             action_type="scaffold",
             success=True,
@@ -1299,7 +1313,9 @@ class ActionAgent(BaseAgent):
     # ── job helpers ───────────────────────────────────────────────────────────
 
     async def _fetch_jobs(self):
-        return await self._orch.queue.list_jobs()
+        from synthadoc.auth.jobs import visible_jobs
+        jobs = await self._orch.queue.list_jobs()
+        return visible_jobs(jobs, submitter=self._owner, scopes=self._scopes)
 
     @staticmethod
     def _fmt_job_status(status) -> str:
@@ -1314,7 +1330,9 @@ class ActionAgent(BaseAgent):
         statuses: list[JobStatus] | None = None
         if raw_filter:
             statuses = [JobStatus(s) for s in raw_filter if s in JobStatus._value2member_map_]
+        from synthadoc.auth.jobs import visible_jobs
         jobs = await self._orch.queue.list_jobs(status=statuses or None)
+        jobs = visible_jobs(jobs, submitter=self._owner, scopes=self._scopes)
         label = "/".join(s.value for s in statuses) + " " if statuses else ""
         if not jobs:
             return ActionResult(action_type="job_list", success=True,

@@ -604,6 +604,7 @@ async def test_tool_run_lint_enqueues_job():
     queue.enqueue.assert_called_once_with(
         "lint",
         {"scope": "all", "auto_resolve": False, "adversarial": False, "lifecycle": True},
+        submitter=None,
     )
 
 
@@ -620,6 +621,7 @@ async def test_tool_run_lint_custom_scope():
     queue.enqueue.assert_called_once_with(
         "lint",
         {"scope": "page-a", "auto_resolve": False, "adversarial": False, "lifecycle": True},
+        submitter=None,
     )
 
 
@@ -653,7 +655,10 @@ async def test_ingest_source_enqueues_valid_file(tmp_path):
     result = await tool_ingest_source(ctx, str(source_file))
     assert result["status"] == "success"
     assert result["job_id"] == "job-xyz"
-    queue.enqueue.assert_called_once_with("ingest", {"source": str(source_file), "force": True, "bust_cache": False})
+    queue.enqueue.assert_called_once_with(
+        "ingest", {"source": str(source_file), "force": True, "bust_cache": False},
+        submitter=None,
+    )
     queue.get_job.assert_called_once_with("job-xyz")
 
 
@@ -992,6 +997,27 @@ async def test_ingest_source_all_retries_fail_returns_error(tmp_path):
     assert "queue down" in result["error"]
 
 
+async def test_ingest_source_queue_full_returns_error(tmp_path):
+    """QueueFull from the cap (step 8, 4.4) fails immediately with a clear message,
+    not retried like a transient error (review: William) — retrying within one tool
+    call won't help, since the cap won't clear in the few seconds of retry delay."""
+    from synthadoc.core.queue import QueueFull
+    source_file = tmp_path / "doc.md"
+    source_file.write_text("content")
+
+    queue = MagicMock()
+    queue.enqueue = AsyncMock(side_effect=QueueFull("api_key:busy"))
+
+    ctx, _ = _make_ctx(queue=queue)
+    with patch("synthadoc.agents.workflows._tools.asyncio.sleep", AsyncMock()) as mock_sleep:
+        result = await tool_ingest_source(ctx, str(source_file))
+
+    assert "error" in result
+    assert "pending-job limit" in result["error"]
+    queue.enqueue.assert_awaited_once()  # no retry — QueueFull fails fast
+    mock_sleep.assert_not_awaited()
+
+
 async def test_ingest_source_failed_poll_returns_failed_status(tmp_path):
     """Enqueue succeeds but job ends with DEAD status → failure SSE progress and failed result."""
     source_file = tmp_path / "doc.md"
@@ -1043,6 +1069,18 @@ async def test_tool_run_lint_returns_error_when_enqueue_fails():
     result = await tool_run_lint(ctx)
     assert "error" in result
     assert "queue unavailable" in result["error"]
+
+
+async def test_tool_run_lint_queue_full_returns_error(tmp_path):
+    """QueueFull (step 8, 4.4) surfaces through the same error path as any other
+    enqueue failure."""
+    from synthadoc.core.queue import QueueFull
+    queue = MagicMock()
+    queue.enqueue = AsyncMock(side_effect=QueueFull("api_key:busy"))
+    ctx, _ = _make_ctx(queue=queue)
+    result = await tool_run_lint(ctx)
+    assert "error" in result
+    assert "pending-job limit" in result["error"]
 
 
 # ---------------------------------------------------------------------------
@@ -1440,6 +1478,24 @@ async def test_tool_run_scaffold_returns_error_when_enqueue_fails(mock_confirm, 
 
     assert "error" in result
     assert "scaffold queue full" in result["error"]
+
+
+@patch("synthadoc.agents.workflows._tools.scaffold_output_paths",
+       return_value=[Path("/wiki/index.md")])
+@patch("synthadoc.agents.workflows._tools.tool_confirm",
+       new_callable=AsyncMock, return_value={"confirmed": True})
+async def test_tool_run_scaffold_queue_full_returns_error(mock_confirm, mock_paths):
+    """QueueFull (step 8, 4.4) surfaces through the same error path as any other
+    enqueue failure."""
+    from synthadoc.core.queue import QueueFull
+    queue = MagicMock()
+    queue.enqueue = AsyncMock(side_effect=QueueFull("api_key:busy"))
+
+    ctx, _ = _make_ctx(queue=queue)
+    result = await tool_run_scaffold(ctx, "Science")
+
+    assert "error" in result
+    assert "pending-job limit" in result["error"]
 
 
 @patch("synthadoc.agents.workflows._tools.scaffold_output_paths",

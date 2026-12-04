@@ -60,7 +60,7 @@ async def test_orchestrator_query_records_nonzero_cost_for_known_model(tmp_wiki)
              patch("synthadoc.core.orchestrator.make_provider", return_value=MagicMock(spec=[])), \
              patch.object(orch._audit, "record_query", side_effect=capture_record_query), \
              patch.object(orch._log, "log_query"):
-            await orch.query("test question")
+            await orch.query("test question", owner="test:queue")
 
         assert "cost_usd" in recorded
         assert recorded["cost_usd"] > 0.0, "Known paid model must produce non-zero cost"
@@ -88,7 +88,7 @@ async def test_orchestrator_query_records_zero_cost_for_ollama(tmp_wiki):
              patch("synthadoc.core.orchestrator.make_provider", return_value=mock_ollama_provider), \
              patch.object(orch._audit, "record_query", side_effect=capture_record_query), \
              patch.object(orch._log, "log_query"):
-            await orch.query("test question")
+            await orch.query("test question", owner="test:queue")
 
         assert recorded["cost_usd"] == 0.0, "Ollama (local) must always record $0.00"
     finally:
@@ -118,7 +118,7 @@ async def test_orchestrator_query_cost_scales_with_token_count(tmp_wiki):
                  patch("synthadoc.core.orchestrator.make_provider", return_value=MagicMock(spec=[])), \
                  patch.object(orch._audit, "record_query", side_effect=capture), \
                  patch.object(orch._log, "log_query"):
-                await orch.query("test question")
+                await orch.query("test question", owner="test:queue")
 
             costs.append(recorded["cost_usd"])
 
@@ -134,7 +134,7 @@ async def test_orchestrator_query_cost_scales_with_token_count(tmp_wiki):
 async def _run_and_capture_ingest_cost(orch, input_tokens: int, output_tokens: int) -> float:
     """Run _run_ingest with a mock agent and return the cost_usd passed to queue.complete."""
     mock_agent = _mock_ingest_agent(input_tokens=input_tokens, output_tokens=output_tokens)
-    job_id = await orch._queue.enqueue("ingest", {"source": "test.md", "force": False})
+    job_id = await orch._queue.enqueue("ingest", {"source": "test.md", "force": False}, submitter="test:queue")
 
     captured: dict = {}
     original_complete = orch._queue.complete
@@ -147,7 +147,7 @@ async def _run_and_capture_ingest_cost(orch, input_tokens: int, output_tokens: i
     with patch("synthadoc.core.orchestrator.make_provider", return_value=MagicMock(spec=[])), \
          patch("synthadoc.agents.ingest_agent.IngestAgent", return_value=mock_agent), \
          patch.object(orch._queue, "complete", side_effect=spy_complete):
-        await orch._run_ingest(job_id, "test.md", auto_confirm=True)
+        await orch._run_ingest(job_id, "test.md", auto_confirm=True, submitter="test:queue")
 
     return float(captured.get("cost_usd") or 0.0)
 
@@ -213,12 +213,12 @@ async def test_guard_ingest_cost_hard_gate_fails_job_permanently(tmp_wiki):
 
     try:
         mock_agent = _mock_ingest_agent(input_tokens=10_000, output_tokens=5_000)
-        job_id = await orch._queue.enqueue("ingest", {"source": "test.md", "force": False})
+        job_id = await orch._queue.enqueue("ingest", {"source": "test.md", "force": False}, submitter="test:queue")
 
         with patch("synthadoc.core.orchestrator.make_provider", return_value=MagicMock(spec=[])), \
              patch("synthadoc.agents.ingest_agent.IngestAgent", return_value=mock_agent), \
              patch.object(orch._audit, "record_audit_event", new=AsyncMock()) as mock_audit:
-            await orch._run_ingest(job_id, "test.md", auto_confirm=True)
+            await orch._run_ingest(job_id, "test.md", auto_confirm=True, submitter="test:queue")
 
         dead = await orch._queue.list_jobs(status=JobStatus.DEAD)
         assert any(j.id == job_id for j in dead), "Hard gate must permanently fail the job"
@@ -248,12 +248,12 @@ async def test_guard_ingest_cost_soft_warn_completes_normally(tmp_wiki, caplog):
 
     try:
         mock_agent = _mock_ingest_agent(input_tokens=10_000, output_tokens=5_000)
-        job_id = await orch._queue.enqueue("ingest", {"source": "test.md", "force": False})
+        job_id = await orch._queue.enqueue("ingest", {"source": "test.md", "force": False}, submitter="test:queue")
 
         with patch("synthadoc.core.orchestrator.make_provider", return_value=MagicMock(spec=[])), \
              patch("synthadoc.agents.ingest_agent.IngestAgent", return_value=mock_agent), \
              caplog.at_level(logging.WARNING, logger="synthadoc.core.orchestrator"):
-            await orch._run_ingest(job_id, "test.md", auto_confirm=True)
+            await orch._run_ingest(job_id, "test.md", auto_confirm=True, submitter="test:queue")
 
         completed = await orch._queue.list_jobs(status=JobStatus.COMPLETED)
         assert any(j.id == job_id for j in completed), "Soft warn must not abort the job"
@@ -283,12 +283,12 @@ async def test_pre_call_gate_blocks_ingest_agent_not_called(tmp_wiki):
 
     try:
         mock_agent = _mock_ingest_agent(input_tokens=10_000, output_tokens=5_000)
-        job_id = await orch._queue.enqueue("ingest", {"source": "test.md", "force": False})
+        job_id = await orch._queue.enqueue("ingest", {"source": "test.md", "force": False}, submitter="test:queue")
 
         with patch("synthadoc.core.orchestrator.make_provider", return_value=MagicMock(spec=[])), \
              patch("synthadoc.agents.ingest_agent.IngestAgent", return_value=mock_agent), \
              patch.object(orch._audit, "record_audit_event", new=AsyncMock()) as mock_audit:
-            await orch._run_ingest(job_id, "test.md", auto_confirm=True)
+            await orch._run_ingest(job_id, "test.md", auto_confirm=True, submitter="test:queue")
 
         mock_agent.run.assert_not_awaited()
 
@@ -319,11 +319,11 @@ async def test_pre_call_gate_passes_and_ingest_runs_normally(tmp_wiki):
 
     try:
         mock_agent = _mock_ingest_agent(input_tokens=1_000, output_tokens=500)
-        job_id = await orch._queue.enqueue("ingest", {"source": "test.md", "force": False})
+        job_id = await orch._queue.enqueue("ingest", {"source": "test.md", "force": False}, submitter="test:queue")
 
         with patch("synthadoc.core.orchestrator.make_provider", return_value=MagicMock(spec=[])), \
              patch("synthadoc.agents.ingest_agent.IngestAgent", return_value=mock_agent):
-            await orch._run_ingest(job_id, "test.md", auto_confirm=True)
+            await orch._run_ingest(job_id, "test.md", auto_confirm=True, submitter="test:queue")
 
         mock_agent.run.assert_awaited_once()
         completed = await orch._queue.list_jobs(status=JobStatus.COMPLETED)
@@ -350,12 +350,12 @@ async def test_post_call_soft_warn_fires_but_does_not_abort_job(tmp_wiki, caplog
 
     try:
         mock_agent = _mock_ingest_agent(input_tokens=10_000, output_tokens=5_000)
-        job_id = await orch._queue.enqueue("ingest", {"source": "test.md", "force": False})
+        job_id = await orch._queue.enqueue("ingest", {"source": "test.md", "force": False}, submitter="test:queue")
 
         with patch("synthadoc.core.orchestrator.make_provider", return_value=MagicMock(spec=[])), \
              patch("synthadoc.agents.ingest_agent.IngestAgent", return_value=mock_agent), \
              caplog.at_level(logging.WARNING, logger="synthadoc.core.orchestrator"):
-            await orch._run_ingest(job_id, "test.md", auto_confirm=True)
+            await orch._run_ingest(job_id, "test.md", auto_confirm=True, submitter="test:queue")
 
         completed = await orch._queue.list_jobs(status=JobStatus.COMPLETED)
         assert any(j.id == job_id for j in completed), "Soft warn must not abort the job"
@@ -403,7 +403,7 @@ async def test_orchestrator_query_stream_records_nonzero_cost(tmp_wiki):
         with patch("synthadoc.agents.query_agent.QueryAgent", return_value=mock_agent), \
              patch("synthadoc.core.orchestrator.make_provider", return_value=MagicMock(spec=[])), \
              patch.object(orch._audit, "record_query", side_effect=capture_record_query):
-            async for _ in orch.query_stream("what is AI?"):
+            async for _ in orch.query_stream("what is AI?", owner="test:queue"):
                 pass
 
         assert recorded.get("tokens", 0) == 1500, "streaming must record real token count"
@@ -431,7 +431,7 @@ async def test_orchestrator_query_stream_records_zero_cost_for_ollama(tmp_wiki):
         with patch("synthadoc.agents.query_agent.QueryAgent", return_value=mock_agent), \
              patch("synthadoc.core.orchestrator.make_provider", return_value=mock_ollama_provider), \
              patch.object(orch._audit, "record_query", side_effect=capture_record_query):
-            async for _ in orch.query_stream("what is AI?"):
+            async for _ in orch.query_stream("what is AI?", owner="test:queue"):
                 pass
 
         assert recorded.get("tokens", 0) == 1500, "streaming must record real token count even for Ollama"
@@ -459,7 +459,7 @@ async def test_run_ingest_file_not_found_marks_job_permanently_failed(tmp_wiki):
                        new=AsyncMock(side_effect=FileNotFoundError("Source not found: /bad/path"))):
                 with patch.object(orch._queue, "fail_permanent", new=AsyncMock()) as mock_perm:
                     with patch.object(orch._queue, "fail", new=AsyncMock()) as mock_fail:
-                        await orch._run_ingest("job-1", "/bad/path", auto_confirm=True)
+                        await orch._run_ingest("job-1", "/bad/path", auto_confirm=True, submitter="test:queue")
 
         mock_perm.assert_awaited_once()
         mock_fail.assert_not_awaited()
@@ -482,7 +482,7 @@ async def test_run_ingest_transient_error_uses_retryable_fail(tmp_wiki):
                        new=AsyncMock(side_effect=timeout_exc)):
                 with patch.object(orch._queue, "fail_permanent", new=AsyncMock()) as mock_perm:
                     with patch.object(orch._queue, "fail", new=AsyncMock()) as mock_fail:
-                        await orch._run_ingest("job-2", "https://example.com", auto_confirm=True)
+                        await orch._run_ingest("job-2", "https://example.com", auto_confirm=True, submitter="test:queue")
 
         mock_perm.assert_not_awaited()
         mock_fail.assert_awaited_once()
@@ -510,7 +510,7 @@ async def test_run_ingest_blocked_url_is_a_permanent_failure_with_a_generic_mess
                        new=AsyncMock(side_effect=exc_factory())):
                 with patch.object(orch._queue, "fail_permanent", new=AsyncMock()) as mock_perm:
                     with patch.object(orch._queue, "fail", new=AsyncMock()) as mock_fail:
-                        await orch._run_ingest("job-3", "http://internal.example/", auto_confirm=True)
+                        await orch._run_ingest("job-3", "http://internal.example/", auto_confirm=True, submitter="test:queue")
 
         mock_fail.assert_not_awaited()
         mock_perm.assert_awaited_once()

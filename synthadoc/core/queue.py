@@ -45,19 +45,45 @@ class Job:
     result: Optional[dict] = None
     progress: Optional[dict] = None
     retry_after: Optional[str] = None
+    submitter: Optional[str] = None
 
 
 _MAX_BACKOFF_SECONDS: int = 300
+_MAX_PENDING_PER_SUBMITTER: int = 200
+
+
+class QueueFull(Exception):
+    """Raised by ``enqueue`` when *submitter* already has too many pending jobs.
+
+    Not raised by ``enqueue_many``: those are child jobs a worker spawns mid-run, and
+    refusing one would strand a job already accepted (see the pending-job cap docs).
+    """
+
+    def __init__(self, submitter: str) -> None:
+        super().__init__(f"submitter {submitter!r} has reached the pending-job limit")
+        self.submitter = submitter
 
 
 class JobQueue:
     def __init__(self, db_path: Path, max_retries: int = 3,
-                 backoff_base_seconds: int = 5) -> None:
+                 backoff_base_seconds: int = 5, enforce: bool = False) -> None:
         self._path = Path(db_path)
         self._path.parent.mkdir(parents=True, exist_ok=True)
         self._max_retries = max_retries
         self._backoff_base_seconds = backoff_base_seconds
+        self._enforce = enforce
         self._lock = asyncio.Lock()
+        # Round-robin dequeue state (step 8, 4.5): submitter -> the sequence number it
+        # was last dequeued at. An increasing integer, not time.monotonic(): two
+        # dequeues close enough together could land on the same clock tick (~15ms
+        # resolution on some platforms) and tie, letting the same submitter win twice
+        # in a row — a plain counter under the same lock never ties (William, review).
+        # In-memory only, resets on restart — every submitter starts equal, which
+        # collapses to plain FIFO-by-creation for the first round after a restart. One
+        # entry per submitter ever served, never evicted (accepted for today's
+        # population; a constraint for step 7b if schedules get their own submitter).
+        self._last_dequeued: dict[Optional[str], int] = {}
+        self._dequeue_seq: int = 0
 
     def _backoff_delay(self, new_retries: int) -> int:
         """Exponential backoff delay in seconds for the given retry count.
@@ -103,6 +129,25 @@ class JobQueue:
                 await db.execute("ALTER TABLE jobs ADD COLUMN retry_after TEXT")
             except Exception:
                 pass  # column already exists
+            # Migrate existing DBs that predate the submitter column — NULL means a job
+            # enqueued before this column existed, or a child job with no outside caller.
+            try:
+                await db.execute("ALTER TABLE jobs ADD COLUMN submitter TEXT")
+            except Exception:
+                pass  # column already exists
+            # Speeds up the pending-job cap's COUNT (status, submitter) and dequeue()'s
+            # per-submitter grouping (review: both were full table scans without this).
+            # retry_after makes this a covering index for dequeue's eligibility check
+            # (status='pending' AND (retry_after IS NULL OR retry_after <= now)), so
+            # SQLite never touches the base table row — ~4x faster than status+submitter
+            # alone, which still had to visit every matching row just to read retry_after.
+            # created_at last lets it jump straight to each group's minimum instead of
+            # scanning every row in the group (and needs no separate sort step in the
+            # dequeue's final per-submitter fetch, which sorts by the same column).
+            await db.execute(
+                "CREATE INDEX IF NOT EXISTS idx_jobs_status_submitter_retry_created "
+                "ON jobs(status, submitter, retry_after, created_at)"
+            )
             # Jobs left in_progress from a crashed session can never complete —
             # mark them failed so the worker isn't blocked indefinitely on restart.
             await db.execute(
@@ -119,41 +164,102 @@ class JobQueue:
             )
             await db.commit()
 
-    async def enqueue(self, operation: str, payload: dict) -> str:
+    @staticmethod
+    def _check_submitter(submitter: str) -> None:
+        if not isinstance(submitter, str) or not submitter:
+            raise TypeError("submitter must be a non-empty str")
+
+    async def enqueue(self, operation: str, payload: dict, *, submitter: str) -> str:
+        """Enqueue one job. Raises ``QueueFull`` if *submitter* is at the pending-job cap
+        and enforcement is on (constructor's ``enforce``); never when enforcement is off."""
+        self._check_submitter(submitter)
         job_id = uuid.uuid4().hex
-        async with aiosqlite.connect(self._path) as db:
-            await db.execute(
-                "INSERT INTO jobs (id,operation,payload,status) VALUES (?,?,?,'pending')",
-                (job_id, operation, json.dumps(payload)),
-            )
-            await db.commit()
+        async with self._lock:
+            async with aiosqlite.connect(self._path) as db:
+                if self._enforce:
+                    async with db.execute(
+                        "SELECT COUNT(*) FROM jobs WHERE submitter=? AND status='pending'",
+                        (submitter,),
+                    ) as cur:
+                        row = await cur.fetchone()
+                    if (row[0] if row else 0) >= _MAX_PENDING_PER_SUBMITTER:
+                        raise QueueFull(submitter)
+                await db.execute(
+                    "INSERT INTO jobs (id,operation,payload,status,submitter) "
+                    "VALUES (?,?,?,'pending',?)",
+                    (job_id, operation, json.dumps(payload), submitter),
+                )
+                await db.commit()
         return job_id
 
-    async def enqueue_many(self, operation: str, payloads: list[dict]) -> list[str]:
-        """Enqueue multiple jobs in a single connection and transaction."""
+    async def enqueue_many(self, operation: str, payloads: list[dict], *, submitter: str) -> list[str]:
+        """Enqueue multiple jobs in a single connection and transaction.
+
+        Never checked against the pending-job cap — see ``QueueFull``.
+        """
+        self._check_submitter(submitter)
         job_ids = [uuid.uuid4().hex for _ in payloads]
         async with aiosqlite.connect(self._path) as db:
             await db.executemany(
-                "INSERT INTO jobs (id,operation,payload,status) VALUES (?,?,?,'pending')",
-                [(jid, operation, json.dumps(p)) for jid, p in zip(job_ids, payloads)],
+                "INSERT INTO jobs (id,operation,payload,status,submitter) "
+                "VALUES (?,?,?,'pending',?)",
+                [(jid, operation, json.dumps(p), submitter) for jid, p in zip(job_ids, payloads)],
             )
             await db.commit()
         return job_ids
+
+    _ELIGIBLE = "status='pending' AND (retry_after IS NULL OR retry_after <= datetime('now'))"
+
+    def _pick_round_robin_submitter(self, groups: list[aiosqlite.Row]) -> Optional[str]:
+        """*groups* is one row per distinct submitter among eligible rows — (submitter,
+        oldest), where *oldest* is that submitter's earliest eligible created_at — from
+        a ``GROUP BY submitter`` query, not one row per job (review: fetching every
+        pending row's full payload to rank them made dequeue scale with total pending
+        rows, including the very child jobs the cap exempts, instead of with the
+        number of distinct submitters).
+
+        Picks whichever submitter was dequeued longest ago (or never); ties (several
+        submitters never served) break on whoever's oldest eligible row is oldest —
+        with one submitter this always picks that submitter, i.e. today's plain FIFO.
+        """
+        best_submitter = None
+        best_last = None
+        best_oldest = None
+        for g in groups:
+            submitter = g["submitter"]
+            last = self._last_dequeued.get(submitter, -1)
+            oldest = g["oldest"]
+            if (best_last is None or last < best_last
+                    or (last == best_last and oldest < best_oldest)):
+                best_submitter, best_last, best_oldest = submitter, last, oldest
+        return best_submitter
 
     async def dequeue(self) -> Optional[Job]:
         async with self._lock:
             async with aiosqlite.connect(self._path) as db:
                 db.row_factory = aiosqlite.Row
                 async with db.execute(
-                    "SELECT * FROM jobs WHERE status='pending' "
-                    "AND (retry_after IS NULL OR retry_after <= datetime('now')) "
-                    "ORDER BY created_at LIMIT 1"
+                    f"SELECT submitter, MIN(created_at) AS oldest FROM jobs "
+                    f"WHERE {self._ELIGIBLE} GROUP BY submitter"
+                ) as cur:
+                    groups = await cur.fetchall()
+                if not groups:
+                    return None
+                winner = self._pick_round_robin_submitter(groups)
+                where = "submitter IS NULL" if winner is None else "submitter = ?"
+                params = () if winner is None else (winner,)
+                async with db.execute(
+                    f"SELECT * FROM jobs WHERE {where} AND {self._ELIGIBLE} "
+                    "ORDER BY created_at LIMIT 1",
+                    params,
                 ) as cur:
                     row = await cur.fetchone()
                 if not row:
-                    return None
+                    return None  # the winning submitter's row went stale between the two queries
                 await db.execute("UPDATE jobs SET status='in_progress' WHERE id=?", (row["id"],))
                 await db.commit()
+                self._dequeue_seq += 1
+                self._last_dequeued[row["submitter"]] = self._dequeue_seq
                 return Job(id=row["id"], operation=row["operation"],
                            payload=json.loads(row["payload"]),
                            status=JobStatus.IN_PROGRESS,
@@ -161,7 +267,8 @@ class JobQueue:
                            created_at=row["created_at"],
                            result=json.loads(row["result"]) if row["result"] else None,
                            progress=json.loads(row["progress"]) if row["progress"] else None,
-                           retry_after=row["retry_after"])
+                           retry_after=row["retry_after"],
+                           submitter=row["submitter"])
 
     async def complete(self, job_id: str, result: Optional[dict] = None) -> None:
         async with aiosqlite.connect(self._path) as db:
@@ -312,6 +419,7 @@ class JobQueue:
                         result=json.loads(r["result"]) if r["result"] else None,
                         progress=json.loads(r["progress"]) if r["progress"] else None,
                         retry_after=r["retry_after"],
+                        submitter=r["submitter"],
                         ) for r in rows]
 
     async def has_pending_jobs(self) -> bool:
@@ -340,4 +448,5 @@ class JobQueue:
             result=json.loads(row["result"]) if row["result"] else None,
             progress=json.loads(row["progress"]) if row["progress"] else None,
             retry_after=row["retry_after"],
+            submitter=row["submitter"],
         )
