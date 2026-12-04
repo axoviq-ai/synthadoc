@@ -3,6 +3,7 @@
 from __future__ import annotations
 import asyncio
 import json
+import time
 import uuid
 from dataclasses import dataclass
 from enum import Enum
@@ -73,6 +74,13 @@ class JobQueue:
         self._backoff_base_seconds = backoff_base_seconds
         self._enforce = enforce
         self._lock = asyncio.Lock()
+        # Round-robin dequeue state (step 8, 4.5): submitter -> monotonic time last
+        # dequeued. In-memory only, resets on restart — every submitter starts equal,
+        # which collapses to plain FIFO-by-creation for the first round after a
+        # restart. One entry per submitter ever served, never evicted (accepted for
+        # today's population; a constraint for step 7b if schedules get their own
+        # submitter).
+        self._last_dequeued: dict[Optional[str], float] = {}
 
     def _backoff_delay(self, new_retries: int) -> int:
         """Exponential backoff delay in seconds for the given retry count.
@@ -184,6 +192,25 @@ class JobQueue:
             await db.commit()
         return job_ids
 
+    def _pick_round_robin(self, rows: list[aiosqlite.Row]) -> aiosqlite.Row:
+        """*rows* is every eligible row, already ``ORDER BY created_at`` ascending.
+
+        Picks the oldest row belonging to the submitter who was dequeued longest ago
+        (or never). Scanning in created_at order and only replacing the running pick
+        on a strictly smaller "last served" time means the first row seen for the
+        winning submitter — its oldest — is the one kept; a later row from that same
+        submitter never displaces it, since ties don't replace. With one submitter
+        this always picks the oldest row, i.e. today's plain FIFO.
+        """
+        best_row = None
+        best_last = None
+        for row in rows:
+            last = self._last_dequeued.get(row["submitter"], float("-inf"))
+            if best_last is None or last < best_last:
+                best_last = last
+                best_row = row
+        return best_row
+
     async def dequeue(self) -> Optional[Job]:
         async with self._lock:
             async with aiosqlite.connect(self._path) as db:
@@ -191,13 +218,15 @@ class JobQueue:
                 async with db.execute(
                     "SELECT * FROM jobs WHERE status='pending' "
                     "AND (retry_after IS NULL OR retry_after <= datetime('now')) "
-                    "ORDER BY created_at LIMIT 1"
+                    "ORDER BY created_at"
                 ) as cur:
-                    row = await cur.fetchone()
-                if not row:
+                    rows = await cur.fetchall()
+                if not rows:
                     return None
+                row = self._pick_round_robin(rows)
                 await db.execute("UPDATE jobs SET status='in_progress' WHERE id=?", (row["id"],))
                 await db.commit()
+                self._last_dequeued[row["submitter"]] = time.monotonic()
                 return Job(id=row["id"], operation=row["operation"],
                            payload=json.loads(row["payload"]),
                            status=JobStatus.IN_PROGRESS,

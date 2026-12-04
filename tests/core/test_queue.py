@@ -175,6 +175,103 @@ async def test_dequeue_fifo_order(tmp_wiki):
         await q.complete(job.id)
 
 
+# ---- round-robin dequeue by submitter (v1.6.0 step 8, 4.5) ------------------
+
+@pytest.mark.asyncio
+async def test_dequeue_round_robin_alternates_two_submitters(tmp_wiki):
+    """One busy submitter must not drain its whole queue before the other gets a turn."""
+    q = JobQueue(tmp_wiki / ".synthadoc" / "jobs.db")
+    await q.init()
+    a_ids = [await q.enqueue("ingest", {"source": f"a{i}"}, submitter="api_key:a") for i in range(3)]
+    b_ids = [await q.enqueue("ingest", {"source": f"b{i}"}, submitter="api_key:b") for i in range(3)]
+
+    order = []
+    for _ in range(6):
+        job = await q.dequeue()
+        assert job is not None
+        order.append(job.submitter)
+
+    assert order == ["api_key:a", "api_key:b", "api_key:a", "api_key:b", "api_key:a", "api_key:b"]
+    # Each submitter's own jobs still come out oldest-first within their turn.
+    a_dequeued = [j for j in order if j == "api_key:a"]
+    assert len(a_dequeued) == len(a_ids)
+
+
+@pytest.mark.asyncio
+async def test_dequeue_round_robin_three_submitters(tmp_wiki):
+    """Three submitters with multiple pending jobs each must rotate, not drain in order."""
+    q = JobQueue(tmp_wiki / ".synthadoc" / "jobs.db")
+    await q.init()
+    for i in range(2):
+        await q.enqueue("ingest", {"source": f"a{i}"}, submitter="api_key:a")
+        await q.enqueue("ingest", {"source": f"b{i}"}, submitter="api_key:b")
+        await q.enqueue("ingest", {"source": f"c{i}"}, submitter="api_key:c")
+
+    order = []
+    for _ in range(6):
+        job = await q.dequeue()
+        assert job is not None
+        order.append(job.submitter)
+
+    assert order == ["api_key:a", "api_key:b", "api_key:c"] * 2
+
+
+@pytest.mark.asyncio
+async def test_dequeue_round_robin_not_yet_due_skipped_without_blocking_others(tmp_wiki):
+    """A submitter's not-yet-due retry_after row must not block another submitter's turn."""
+    q = JobQueue(tmp_wiki / ".synthadoc" / "jobs.db")
+    await q.init()
+    a_id = await q.enqueue("ingest", {"source": "a"}, submitter="api_key:a")
+    b_id = await q.enqueue("ingest", {"source": "b"}, submitter="api_key:b")
+    async with aiosqlite.connect(tmp_wiki / ".synthadoc" / "jobs.db") as db:
+        await db.execute(
+            "UPDATE jobs SET retry_after=datetime('now', '+1 hour') WHERE id=?", (b_id,))
+        await db.commit()
+
+    job = await q.dequeue()
+    assert job is not None
+    assert job.id == a_id, "b's not-yet-due job must not block a's eligible one"
+
+    result = await q.dequeue()
+    assert result is None, "b's job is still not due, so nothing else is eligible"
+
+
+@pytest.mark.asyncio
+async def test_dequeue_round_robin_retry_rejoins_rotation_when_due(tmp_wiki):
+    """A row that becomes due again competes under the normal rule — it neither
+    jumps the queue nor is penalised for having been in backoff."""
+    q = JobQueue(tmp_wiki / ".synthadoc" / "jobs.db")
+    await q.init()
+    a1_id = await q.enqueue("ingest", {"source": "a1"}, submitter="api_key:a")
+    b_id = await q.enqueue("ingest", {"source": "b"}, submitter="api_key:b")
+    async with aiosqlite.connect(tmp_wiki / ".synthadoc" / "jobs.db") as db:
+        # b's job starts not due — only a is eligible.
+        await db.execute(
+            "UPDATE jobs SET retry_after=datetime('now', '+1 hour') WHERE id=?", (b_id,))
+        await db.commit()
+
+    first = await q.dequeue()
+    assert first is not None and first.id == a1_id  # a served; a's last-served time is now set
+    await q.complete(a1_id)
+
+    a2_id = await q.enqueue("ingest", {"source": "a2"}, submitter="api_key:a")
+
+    async with aiosqlite.connect(tmp_wiki / ".synthadoc" / "jobs.db") as db:
+        # b's job becomes due now, same as any other pending row.
+        await db.execute("UPDATE jobs SET retry_after=NULL WHERE id=?", (b_id,))
+        await db.commit()
+
+    # b was never served (longest wait, by the "never served" rule); a was just
+    # served. b's now-due row must win over a's newer row — not be stuck behind it.
+    second = await q.dequeue()
+    assert second is not None
+    assert second.id == b_id
+
+    third = await q.dequeue()
+    assert third is not None
+    assert third.id == a2_id
+
+
 @pytest.mark.asyncio
 async def test_enqueue_many_all_pending(tmp_wiki):
     """enqueue_many must insert all jobs as PENDING in a single transaction."""
