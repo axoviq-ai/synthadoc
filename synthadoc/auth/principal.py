@@ -13,7 +13,7 @@ from synthadoc.auth.keys import SCOPES
 @dataclass(frozen=True)
 class Principal:
     id: str                  # the key id for an API key
-    type: str                # "api_key", "user" or "local"
+    type: str                # "api_key", "user", "local_admin" or "local"
     name: str
     role: Optional[str]      # a label; ``scopes`` is authoritative
     scopes: frozenset[str]

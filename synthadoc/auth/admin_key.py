@@ -1,0 +1,115 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 Peter White / axoviq.com
+"""The local admin key: the one credential the loopback admin listener accepts.
+
+It is a secret kept in the per-user secret home (never in the wiki folder, which is often
+synced or committed), made by ``serve`` the first time enforcement is on. It is not an API
+key: it is not in ``auth.db``, so the public listener does not know it and answers ``401``
+to it. A request is trusted because it holds the key, never because of where it came from.
+"""
+from __future__ import annotations
+
+import hmac
+import re
+import secrets
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Optional
+
+from synthadoc.auth import keys
+from synthadoc.auth.principal import Principal
+from synthadoc.security import paths
+from synthadoc.security.secret_store import (Secret, SecretRef, SecretStore, SecretStoreError,
+                                             open_store)
+
+PREFIX = "sda_"
+ADMIN_KEY_NAME = "admin-key"
+_SHAPE = re.compile(r"^sda_[A-Za-z0-9_-]{43}$")
+_BOM = "﻿"
+_NEVER_MATCHES = "\x00" * 48          # compared when no key is set, so a miss costs the same
+
+
+def generate_admin_key() -> str:
+    """``sda_`` and 256 random bits, url-safe (43 characters)."""
+    return PREFIX + secrets.token_urlsafe(32)
+
+
+def _clean(value: bytes) -> str:
+    return value.decode("utf-8", "replace").lstrip(_BOM).strip()
+
+
+@dataclass(frozen=True)
+class AdminKeyStatus:
+    """Where the key is and whether this call made it. ``path`` is ``None`` for a key the
+    deployment supplied (environment or ``*_FILE``); never holds the value in its text."""
+    path: Optional[Path]
+    created: bool
+    secret: Optional[Secret] = None
+
+    def __repr__(self) -> str:
+        return f"AdminKeyStatus(path={self.path!r}, created={self.created})"
+
+
+def _check_shape(secret: Secret) -> None:
+    if not _SHAPE.match(_clean(secret.reveal())):
+        raise SecretStoreError("the local admin key has the wrong shape",
+                               "It must be 'sda_' followed by 43 URL-safe characters. Remove "
+                               "the secret (or the file) and restart to have one made.")
+
+
+def ensure_admin_key(wiki_root: Path, *, store: Optional[SecretStore] = None) -> AdminKeyStatus:
+    """The admin key for this wiki, made (owner-only) if it does not exist yet.
+
+    A key supplied by the deployment (``SYNTHADOC_SECRET_AUTH_ADMIN_KEY`` or ``_FILE``) is
+    used as it is and nothing is written. A store that cannot be used raises
+    ``SecretStoreError``; the caller decides what that means for the listener.
+    """
+    wiki_root = Path(wiki_root)
+    if store is None:
+        supplied = open_store(backend="env").get(_env_ref(wiki_root))
+        if supplied is not None:
+            _check_shape(supplied)
+            return AdminKeyStatus(None, False, supplied)
+        store = open_store(wiki_root=wiki_root)
+    wiki_id = paths.ensure_wiki_id(wiki_root)
+    ref = SecretRef("auth", wiki_id, ADMIN_KEY_NAME)
+    existing = store.get(ref)
+    created = False
+    if existing is None:
+        if not store.writable:
+            raise SecretStoreError("the local admin key is missing and the store is read-only",
+                                   "Provide the key to the store, or use a writable one.")
+        with store.lock(ref):
+            existing = store.get(ref)
+            if existing is None:
+                store.put(ref, generate_admin_key().encode("ascii"))
+                existing = store.get(ref)
+                created = True
+        if existing is None:                                     # pragma: no cover
+            raise SecretStoreError("the local admin key could not be read back after creation")
+    _check_shape(existing)
+    directory = paths.secret_dir("auth", wiki_id, wiki_root=wiki_root)
+    return AdminKeyStatus(directory / ADMIN_KEY_NAME, created, existing)
+
+
+def _env_ref(wiki_root: Path) -> SecretRef:
+    # The environment backend ignores the wiki id; a valid one is still needed to build a ref.
+    return SecretRef("auth", paths.ensure_wiki_id(wiki_root), ADMIN_KEY_NAME)
+
+
+class AdminKeyAuthenticator:
+    """Accepts ``sda_…`` only, in constant time. With no key set every credential is refused
+    (after the same comparison), so the admin listener fails closed."""
+
+    def __init__(self, wiki_id: Optional[str], secret: Optional[Secret]) -> None:
+        self._wiki_id = wiki_id
+        self._expected = _clean(secret.reveal()) if secret is not None else None
+
+    async def authenticate(self, credential: str, client_ip: Optional[str]) -> Optional[Principal]:
+        presented = (credential or "").encode("utf-8", "replace")
+        expected = (self._expected if self._expected is not None else _NEVER_MATCHES).encode("utf-8")
+        matched = hmac.compare_digest(presented, expected)
+        if not matched or self._expected is None:
+            return None
+        return Principal(id="admin", type="local_admin", name="local admin", role="admin",
+                         scopes=frozenset(keys.SCOPES), wiki_id=self._wiki_id)

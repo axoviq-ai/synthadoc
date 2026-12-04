@@ -263,3 +263,11 @@ def test_redact_credentials_masks_a_session_token_and_still_masks_a_key():
         out = redact_credentials(text)
         assert token not in out and "[REDACTED]" in out
     assert key not in redact_credentials(f"use {key} please")
+
+
+def test_an_admin_key_is_redacted_anywhere():
+    key = "sda_" + "A1b2C3d4" * 5 + "xyz"
+    assert len(key) == 4 + 43
+    for text in (f"the key is {key} here", f"Authorization: Bearer {key}", f"MY_KEY_{key}"):
+        out = redact_credentials(text)
+        assert key not in out and "[REDACTED]" in out
