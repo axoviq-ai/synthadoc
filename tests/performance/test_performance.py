@@ -143,6 +143,37 @@ async def test_web_search_fanout_enqueue_is_fast(tmp_wiki):
 
 
 @pytest.mark.asyncio
+async def test_dequeue_stays_fast_with_many_pending_jobs(tmp_wiki):
+    """dequeue() must not scale with the total number of pending rows (step 8
+    review, William): round-robin's per-submitter grouping is done in SQL on an
+    index covering (status, submitter, retry_after, created_at), not by fetching
+    every pending row's full payload into Python to rank them. A large manifest or
+    folder ingest (exempt from the cap, so it can leave thousands of child rows
+    for one submitter) must not make every later dequeue() call proportionally
+    slower — regression guard for a real measured slowdown (25ms -> 275ms from
+    1,000 to 20,000 pending rows before this index)."""
+    from synthadoc.core.queue import JobQueue
+
+    sd = tmp_wiki / ".synthadoc"
+    sd.mkdir(parents=True, exist_ok=True)
+    queue = JobQueue(sd / "jobs.db")
+    await queue.init()
+
+    payload = {"source": "x" * 500}  # non-trivial payload, like a real ingest
+    for _ in range(10):
+        await queue.enqueue_many("ingest", [payload] * 500, submitter="api_key:busy")
+
+    start = time.perf_counter()
+    job = await queue.dequeue()
+    elapsed_ms = (time.perf_counter() - start) * 1000
+    assert job is not None
+    assert elapsed_ms < 150, (
+        f"dequeue() took {elapsed_ms:.1f}ms at 5,000 pending rows — exceeds the "
+        "150ms SLO; it may be scanning every pending row's full payload again"
+    )
+
+
+@pytest.mark.asyncio
 async def test_web_search_fanout_processing_is_fast(tmp_wiki):
     """Processing 20 web search child jobs must complete in < 45 seconds.
 

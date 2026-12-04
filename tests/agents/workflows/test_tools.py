@@ -998,8 +998,9 @@ async def test_ingest_source_all_retries_fail_returns_error(tmp_path):
 
 
 async def test_ingest_source_queue_full_returns_error(tmp_path):
-    """QueueFull from the cap (step 8, 4.4) surfaces through the existing error
-    path like any other enqueue failure — no special-case handling needed."""
+    """QueueFull from the cap (step 8, 4.4) fails immediately with a clear message,
+    not retried like a transient error (review: William) — retrying within one tool
+    call won't help, since the cap won't clear in the few seconds of retry delay."""
     from synthadoc.core.queue import QueueFull
     source_file = tmp_path / "doc.md"
     source_file.write_text("content")
@@ -1008,11 +1009,13 @@ async def test_ingest_source_queue_full_returns_error(tmp_path):
     queue.enqueue = AsyncMock(side_effect=QueueFull("api_key:busy"))
 
     ctx, _ = _make_ctx(queue=queue)
-    with patch("synthadoc.agents.workflows._tools.asyncio.sleep", AsyncMock()):
+    with patch("synthadoc.agents.workflows._tools.asyncio.sleep", AsyncMock()) as mock_sleep:
         result = await tool_ingest_source(ctx, str(source_file))
 
     assert "error" in result
     assert "pending-job limit" in result["error"]
+    queue.enqueue.assert_awaited_once()  # no retry — QueueFull fails fast
+    mock_sleep.assert_not_awaited()
 
 
 async def test_ingest_source_failed_poll_returns_failed_status(tmp_path):

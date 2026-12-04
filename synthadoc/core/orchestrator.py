@@ -600,9 +600,11 @@ class Orchestrator:
         except Exception:
             pass
 
-    async def query(self, question: str, timeout_seconds: int = 60,
+    async def query(self, question: str, timeout_seconds: int = 60, *,
                     scopes: frozenset[str] = frozenset(), show_server_paths: bool = False,
-                    owner: str | None = None):
+                    owner: str):
+        """*owner* is required, no default (step 8, 7b-2/review) — see query_stream's
+        docstring for why."""
         import asyncio
         from synthadoc.agents.query_agent import QueryAgent
         _provider = _make_query_provider(self._cfg, timeout_seconds)
@@ -650,9 +652,10 @@ class Orchestrator:
         session_mode: str = "POWER_USER",
         history: list[dict] | None = None,
         timeout_seconds: int = 0,
+        *,
         scopes: frozenset[str] = frozenset(),
         show_server_paths: bool = False,
-        owner: str | None = None,
+        owner: str,
     ):
         """Async generator yielding SSE event dicts for streaming query response.
 
@@ -660,6 +663,10 @@ class Orchestrator:
         http_server's asyncio.timeout_at around this whole generator) — see
         _make_query_provider for why the provider's HTTP client timeout must
         be raised to match it.
+
+        *owner* is required, no default (step 8, 7b-2/review): a caller that forgets
+        it should fail here, not with a stray TypeError deep inside chat once this
+        reaches ActionAgent/the job queue.
         """
         from synthadoc.agents.query_agent import QueryAgent
         _provider = _make_query_provider(self._cfg, timeout_seconds)

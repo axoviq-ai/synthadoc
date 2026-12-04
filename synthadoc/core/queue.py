@@ -3,7 +3,6 @@
 from __future__ import annotations
 import asyncio
 import json
-import time
 import uuid
 from dataclasses import dataclass
 from enum import Enum
@@ -74,13 +73,17 @@ class JobQueue:
         self._backoff_base_seconds = backoff_base_seconds
         self._enforce = enforce
         self._lock = asyncio.Lock()
-        # Round-robin dequeue state (step 8, 4.5): submitter -> monotonic time last
-        # dequeued. In-memory only, resets on restart — every submitter starts equal,
-        # which collapses to plain FIFO-by-creation for the first round after a
-        # restart. One entry per submitter ever served, never evicted (accepted for
-        # today's population; a constraint for step 7b if schedules get their own
-        # submitter).
-        self._last_dequeued: dict[Optional[str], float] = {}
+        # Round-robin dequeue state (step 8, 4.5): submitter -> the sequence number it
+        # was last dequeued at. An increasing integer, not time.monotonic(): two
+        # dequeues close enough together could land on the same clock tick (~15ms
+        # resolution on some platforms) and tie, letting the same submitter win twice
+        # in a row — a plain counter under the same lock never ties (William, review).
+        # In-memory only, resets on restart — every submitter starts equal, which
+        # collapses to plain FIFO-by-creation for the first round after a restart. One
+        # entry per submitter ever served, never evicted (accepted for today's
+        # population; a constraint for step 7b if schedules get their own submitter).
+        self._last_dequeued: dict[Optional[str], int] = {}
+        self._dequeue_seq: int = 0
 
     def _backoff_delay(self, new_retries: int) -> int:
         """Exponential backoff delay in seconds for the given retry count.
@@ -132,6 +135,19 @@ class JobQueue:
                 await db.execute("ALTER TABLE jobs ADD COLUMN submitter TEXT")
             except Exception:
                 pass  # column already exists
+            # Speeds up the pending-job cap's COUNT (status, submitter) and dequeue()'s
+            # per-submitter grouping (review: both were full table scans without this).
+            # retry_after makes this a covering index for dequeue's eligibility check
+            # (status='pending' AND (retry_after IS NULL OR retry_after <= now)), so
+            # SQLite never touches the base table row — ~4x faster than status+submitter
+            # alone, which still had to visit every matching row just to read retry_after.
+            # created_at last lets it jump straight to each group's minimum instead of
+            # scanning every row in the group (and needs no separate sort step in the
+            # dequeue's final per-submitter fetch, which sorts by the same column).
+            await db.execute(
+                "CREATE INDEX IF NOT EXISTS idx_jobs_status_submitter_retry_created "
+                "ON jobs(status, submitter, retry_after, created_at)"
+            )
             # Jobs left in_progress from a crashed session can never complete —
             # mark them failed so the worker isn't blocked indefinitely on restart.
             await db.execute(
@@ -192,41 +208,58 @@ class JobQueue:
             await db.commit()
         return job_ids
 
-    def _pick_round_robin(self, rows: list[aiosqlite.Row]) -> aiosqlite.Row:
-        """*rows* is every eligible row, already ``ORDER BY created_at`` ascending.
+    _ELIGIBLE = "status='pending' AND (retry_after IS NULL OR retry_after <= datetime('now'))"
 
-        Picks the oldest row belonging to the submitter who was dequeued longest ago
-        (or never). Scanning in created_at order and only replacing the running pick
-        on a strictly smaller "last served" time means the first row seen for the
-        winning submitter — its oldest — is the one kept; a later row from that same
-        submitter never displaces it, since ties don't replace. With one submitter
-        this always picks the oldest row, i.e. today's plain FIFO.
+    def _pick_round_robin_submitter(self, groups: list[aiosqlite.Row]) -> Optional[str]:
+        """*groups* is one row per distinct submitter among eligible rows — (submitter,
+        oldest), where *oldest* is that submitter's earliest eligible created_at — from
+        a ``GROUP BY submitter`` query, not one row per job (review: fetching every
+        pending row's full payload to rank them made dequeue scale with total pending
+        rows, including the very child jobs the cap exempts, instead of with the
+        number of distinct submitters).
+
+        Picks whichever submitter was dequeued longest ago (or never); ties (several
+        submitters never served) break on whoever's oldest eligible row is oldest —
+        with one submitter this always picks that submitter, i.e. today's plain FIFO.
         """
-        best_row = None
+        best_submitter = None
         best_last = None
-        for row in rows:
-            last = self._last_dequeued.get(row["submitter"], float("-inf"))
-            if best_last is None or last < best_last:
-                best_last = last
-                best_row = row
-        return best_row
+        best_oldest = None
+        for g in groups:
+            submitter = g["submitter"]
+            last = self._last_dequeued.get(submitter, -1)
+            oldest = g["oldest"]
+            if (best_last is None or last < best_last
+                    or (last == best_last and oldest < best_oldest)):
+                best_submitter, best_last, best_oldest = submitter, last, oldest
+        return best_submitter
 
     async def dequeue(self) -> Optional[Job]:
         async with self._lock:
             async with aiosqlite.connect(self._path) as db:
                 db.row_factory = aiosqlite.Row
                 async with db.execute(
-                    "SELECT * FROM jobs WHERE status='pending' "
-                    "AND (retry_after IS NULL OR retry_after <= datetime('now')) "
-                    "ORDER BY created_at"
+                    f"SELECT submitter, MIN(created_at) AS oldest FROM jobs "
+                    f"WHERE {self._ELIGIBLE} GROUP BY submitter"
                 ) as cur:
-                    rows = await cur.fetchall()
-                if not rows:
+                    groups = await cur.fetchall()
+                if not groups:
                     return None
-                row = self._pick_round_robin(rows)
+                winner = self._pick_round_robin_submitter(groups)
+                where = "submitter IS NULL" if winner is None else "submitter = ?"
+                params = () if winner is None else (winner,)
+                async with db.execute(
+                    f"SELECT * FROM jobs WHERE {where} AND {self._ELIGIBLE} "
+                    "ORDER BY created_at LIMIT 1",
+                    params,
+                ) as cur:
+                    row = await cur.fetchone()
+                if not row:
+                    return None  # the winning submitter's row went stale between the two queries
                 await db.execute("UPDATE jobs SET status='in_progress' WHERE id=?", (row["id"],))
                 await db.commit()
-                self._last_dequeued[row["submitter"]] = time.monotonic()
+                self._dequeue_seq += 1
+                self._last_dequeued[row["submitter"]] = self._dequeue_seq
                 return Job(id=row["id"], operation=row["operation"],
                            payload=json.loads(row["payload"]),
                            status=JobStatus.IN_PROGRESS,

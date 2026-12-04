@@ -60,7 +60,7 @@ async def test_orchestrator_query_records_nonzero_cost_for_known_model(tmp_wiki)
              patch("synthadoc.core.orchestrator.make_provider", return_value=MagicMock(spec=[])), \
              patch.object(orch._audit, "record_query", side_effect=capture_record_query), \
              patch.object(orch._log, "log_query"):
-            await orch.query("test question")
+            await orch.query("test question", owner="test:queue")
 
         assert "cost_usd" in recorded
         assert recorded["cost_usd"] > 0.0, "Known paid model must produce non-zero cost"
@@ -88,7 +88,7 @@ async def test_orchestrator_query_records_zero_cost_for_ollama(tmp_wiki):
              patch("synthadoc.core.orchestrator.make_provider", return_value=mock_ollama_provider), \
              patch.object(orch._audit, "record_query", side_effect=capture_record_query), \
              patch.object(orch._log, "log_query"):
-            await orch.query("test question")
+            await orch.query("test question", owner="test:queue")
 
         assert recorded["cost_usd"] == 0.0, "Ollama (local) must always record $0.00"
     finally:
@@ -118,7 +118,7 @@ async def test_orchestrator_query_cost_scales_with_token_count(tmp_wiki):
                  patch("synthadoc.core.orchestrator.make_provider", return_value=MagicMock(spec=[])), \
                  patch.object(orch._audit, "record_query", side_effect=capture), \
                  patch.object(orch._log, "log_query"):
-                await orch.query("test question")
+                await orch.query("test question", owner="test:queue")
 
             costs.append(recorded["cost_usd"])
 
@@ -403,7 +403,7 @@ async def test_orchestrator_query_stream_records_nonzero_cost(tmp_wiki):
         with patch("synthadoc.agents.query_agent.QueryAgent", return_value=mock_agent), \
              patch("synthadoc.core.orchestrator.make_provider", return_value=MagicMock(spec=[])), \
              patch.object(orch._audit, "record_query", side_effect=capture_record_query):
-            async for _ in orch.query_stream("what is AI?"):
+            async for _ in orch.query_stream("what is AI?", owner="test:queue"):
                 pass
 
         assert recorded.get("tokens", 0) == 1500, "streaming must record real token count"
@@ -431,7 +431,7 @@ async def test_orchestrator_query_stream_records_zero_cost_for_ollama(tmp_wiki):
         with patch("synthadoc.agents.query_agent.QueryAgent", return_value=mock_agent), \
              patch("synthadoc.core.orchestrator.make_provider", return_value=mock_ollama_provider), \
              patch.object(orch._audit, "record_query", side_effect=capture_record_query):
-            async for _ in orch.query_stream("what is AI?"):
+            async for _ in orch.query_stream("what is AI?", owner="test:queue"):
                 pass
 
         assert recorded.get("tokens", 0) == 1500, "streaming must record real token count even for Ollama"

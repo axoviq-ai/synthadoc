@@ -52,7 +52,7 @@ async def test_query_stream_raises_provider_timeout_to_match_outer_deadline(tmp_
 
         with patch("synthadoc.core.orchestrator.make_provider", return_value=MagicMock()) as mock_mp, \
              patch("synthadoc.agents.query_agent.QueryAgent", return_value=mock_agent):
-            events = [evt async for evt in orch.query_stream("hi", timeout_seconds=500)]
+            events = [evt async for evt in orch.query_stream("hi", timeout_seconds=500, owner="test:queue")]
 
         assert events == [{"event": "done", "data": {}}]
         _, kwargs = mock_mp.call_args
@@ -73,7 +73,7 @@ async def test_query_stream_omits_provider_timeout_floor_when_no_outer_deadline(
 
         with patch("synthadoc.core.orchestrator.make_provider", return_value=MagicMock()) as mock_mp, \
              patch("synthadoc.agents.query_agent.QueryAgent", return_value=mock_agent):
-            [evt async for evt in orch.query_stream("hi", timeout_seconds=0)]
+            [evt async for evt in orch.query_stream("hi", timeout_seconds=0, owner="test:queue")]
 
         _, kwargs = mock_mp.call_args
         assert kwargs.get("min_timeout") is None

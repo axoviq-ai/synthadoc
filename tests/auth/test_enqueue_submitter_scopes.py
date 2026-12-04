@@ -35,7 +35,7 @@ def _find_calls() -> list[tuple[str, str, int, bool]]:
         if path.name == "queue.py" and path.parent.name == "core":
             continue
         tree = ast.parse(path.read_text(encoding="utf-8"))
-        rel = str(path.relative_to(_SYNTHADOC_ROOT.parent))
+        rel = path.relative_to(_SYNTHADOC_ROOT.parent).as_posix()
         stack: list[str] = []
 
         def visit(node: ast.AST) -> None:
