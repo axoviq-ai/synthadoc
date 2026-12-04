@@ -1065,6 +1065,8 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
     # Read once: changing [auth] enforce needs a restart. Off means no auth state is touched.
     authenticator = ApiKeyAuthenticator(wiki_root) if cfg.auth.enforce else None
     session_authenticator = SessionAuthenticator(wiki_root) if cfg.auth.enforce else None
+    from synthadoc.auth.admin_key import load_admin_authenticator
+    admin_authenticator = load_admin_authenticator(wiki_root) if cfg.auth.enforce else None
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -1127,7 +1129,7 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
         AuthMiddleware, authenticator=authenticator, enforce=cfg.auth.enforce,
         session_authenticator=session_authenticator,
         cookie_name=session_authenticator.cookie_name_now if session_authenticator else None,
-        proxy_names=cfg.server.allowed_hosts)
+        proxy_names=cfg.server.allowed_hosts, admin_authenticator=admin_authenticator)
 
     # Per-session state: mode + hint rotation cursor
     _session_state: dict[str, dict] = {}  # session_id -> {"mode": str, "cursor": int}
@@ -1143,7 +1145,10 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
     # request never reaches a key check or a route.
     app.add_middleware(RequestGuard, allowed_origins=_origins,
                        allowed_hosts=_answering_names(wiki_root, bind_host),
-                       proxy_names=cfg.server.allowed_hosts)
+                       proxy_names=cfg.server.allowed_hosts,
+                       # The admin listener answers only to this machine's names, whatever the
+                       # public bind is, unless the operator bound it elsewhere on purpose.
+                       admin_hosts=_answering_names(wiki_root, cfg.server.admin_host))
     app.add_middleware(
         CORSMiddleware,
         allow_origins=_origins,

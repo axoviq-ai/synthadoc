@@ -97,6 +97,26 @@ def _env_ref(wiki_root: Path) -> SecretRef:
     return SecretRef("auth", paths.ensure_wiki_id(wiki_root), ADMIN_KEY_NAME)
 
 
+def load_admin_authenticator(wiki_root: Path) -> "AdminKeyAuthenticator":
+    """For ``create_app``: reads the key if there is one, never creates it and never raises.
+    No key (not made yet, unreadable home, malformed) gives an authenticator that refuses
+    everything, so the admin listener fails closed while the public one keeps working."""
+    import logging
+    wiki_id = paths.read_wiki_id(wiki_root)
+    try:
+        supplied = open_store(backend="env").get(_env_ref(wiki_root)) if wiki_id else None
+        secret = supplied
+        if secret is None and wiki_id:
+            secret = open_store(wiki_root=wiki_root).get(SecretRef("auth", wiki_id, ADMIN_KEY_NAME))
+        if secret is not None:
+            _check_shape(secret)
+        return AdminKeyAuthenticator(wiki_id, secret)
+    except SecretStoreError as exc:
+        logging.getLogger(__name__).error("the local admin key cannot be used: %s",
+                                          getattr(exc, "public_message", "unavailable"))
+        return AdminKeyAuthenticator(wiki_id, None)
+
+
 class AdminKeyAuthenticator:
     """Accepts ``sda_…`` only, in constant time. With no key set every credential is refused
     (after the same comparison), so the admin listener fails closed."""
