@@ -181,7 +181,9 @@ def test_a_real_bind_failure_exits_in_either_order(busy):
     try:
         with pytest.raises(SystemExit) as raised:
             _run(_Listeners(public, admin).run(), timeout=10)
-        assert raised.value.code == 1
+        # uvicorn's own exit status for a failed start: not 0, and its value (1 or 3) depends
+        # on the version and platform, so only "not success" is the rule.
+        assert raised.value.code not in (0, None)
     finally:
         holder.close()
     assert public.should_exit or busy == "public"                 # the healthy one was told to stop
