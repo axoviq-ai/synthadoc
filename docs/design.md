@@ -1125,6 +1125,15 @@ A user signs in with a name and password and stays signed in by cookie. API keys
 - **Routes.** `/auth/login` (public), `/auth/logout`, `/auth/me`, `/auth/password`. Passwords, tokens and CSRF tokens never reach a log, error or URL.
 - **Known limits.** No cap on a user's live sessions, and the failure counters are in memory; both are revisited with rate limits.
 
+### Authorization: admin listener
+
+> 🚧 **In progress (v1.6.0):** not yet available; may change before release.
+
+With enforcement on, the server also listens on a second, loopback-only port that accepts only a **local admin key**. The key is a secret kept in the per-user secret home, outside the wiki folder, and is made the first time the server starts with enforcement on. The public port does not know the key, so a reverse proxy, a published Docker port or a server-side fetch can never use it; a request is trusted because it holds the key, never because of where it came from. The Obsidian plugin reads the key from a file at run time and never stores it in the vault; it can also be pointed at an ordinary API key.
+
+- **Plain HTTP.** With enforcement on, a server that would listen beyond loopback over plain HTTP does not start unless the operator accepts it on purpose (`allow_plain_http`), for example inside Docker behind a published loopback port. Behind a TLS proxy the server stays on loopback and nothing changes.
+- **`/mcp`.** Message bodies are capped like every other request, and the server has one Host check, not two.
+
 ### Scheduling from chat
 
 Chat can schedule routine maintenance of the current wiki only: `lint run`, `scaffold`, and `ingest` of a URL, a search or a path inside the wiki, each with its own options (`agents/chat_schedule.py`). `-w`, `--wiki` and `--file` are not accepted. Any other command is added on the host with `synthadoc schedule add`.
