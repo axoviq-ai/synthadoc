@@ -97,11 +97,14 @@ async def test_a_tool_nobody_listed_is_refused_even_to_admin(env):
 
 
 async def test_job_listing_hides_server_paths_from_non_admins(env):
+    """The fixture's job has no submitter (a NULL-submitter row), so it's
+    operator/admin-only under step 8's ownership rule (4.6) — use operator, not
+    viewer, to keep testing path-hiding specifically rather than ownership."""
     wiki, made, orch = env
     async with serving(_app(wiki, create_mcp_server(orch))) as base:
-        viewer = _text(await _call(base, made["viewer"], "synthadoc_jobs"))
+        operator = _text(await _call(base, made["operator"], "synthadoc_jobs"))
         admin = _text(await _call(base, made["admin"], "synthadoc_jobs"))
-    assert wiki.name not in viewer and "raw_sources/a.txt" in viewer
+    assert wiki.name not in operator and "raw_sources/a.txt" in operator
     assert wiki.name in admin
 
 

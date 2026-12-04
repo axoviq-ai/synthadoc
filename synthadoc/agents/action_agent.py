@@ -1313,7 +1313,9 @@ class ActionAgent(BaseAgent):
     # ── job helpers ───────────────────────────────────────────────────────────
 
     async def _fetch_jobs(self):
-        return await self._orch.queue.list_jobs()
+        from synthadoc.auth.jobs import visible_jobs
+        jobs = await self._orch.queue.list_jobs()
+        return visible_jobs(jobs, submitter=self._owner, scopes=self._scopes)
 
     @staticmethod
     def _fmt_job_status(status) -> str:
@@ -1328,7 +1330,9 @@ class ActionAgent(BaseAgent):
         statuses: list[JobStatus] | None = None
         if raw_filter:
             statuses = [JobStatus(s) for s in raw_filter if s in JobStatus._value2member_map_]
+        from synthadoc.auth.jobs import visible_jobs
         jobs = await self._orch.queue.list_jobs(status=statuses or None)
+        jobs = visible_jobs(jobs, submitter=self._owner, scopes=self._scopes)
         label = "/".join(s.value for s in statuses) + " " if statuses else ""
         if not jobs:
             return ActionResult(action_type="job_list", success=True,

@@ -1622,7 +1622,11 @@ async def test_fetch_live_wiki_data_job_by_id_found(tmp_wiki):
     mock_orch = MagicMock()
     mock_orch._queue = mock_queue
 
-    agent = QueryAgent(provider=AsyncMock(), store=store, search=search, orchestrator=mock_orch)
+    # operate scope: the job has no submitter (a NULL-submitter row), which is
+    # operator/admin-only under step 8's ownership rule (4.6) — unrelated to what
+    # this test checks (job-context formatting), so grant the scope that sees all.
+    agent = QueryAgent(provider=AsyncMock(), store=store, search=search, orchestrator=mock_orch,
+                       scopes=frozenset({"operate"}))
 
     with patch.object(AuditDB, "get_lifecycle_summary",
                       new=AsyncMock(return_value={"active": 1})):
@@ -1692,7 +1696,11 @@ async def test_fetch_live_wiki_data_jobs_list(tmp_wiki):
     mock_orch = MagicMock()
     mock_orch._queue = mock_queue
 
-    agent = QueryAgent(provider=AsyncMock(), store=store, search=search, orchestrator=mock_orch)
+    # operate scope: the job has no submitter (a NULL-submitter row), which is
+    # operator/admin-only under step 8's ownership rule (4.6) — unrelated to what
+    # this test checks (job-context formatting), so grant the scope that sees all.
+    agent = QueryAgent(provider=AsyncMock(), store=store, search=search, orchestrator=mock_orch,
+                       scopes=frozenset({"operate"}))
 
     with patch.object(AuditDB, "get_lifecycle_summary",
                       new=AsyncMock(return_value={"active": 1})):
@@ -1700,6 +1708,93 @@ async def test_fetch_live_wiki_data_jobs_list(tmp_wiki):
 
     assert "abc12345" in result
     assert "ingest" in result
+
+
+# ── query_agent job context filters by submitter (step 8, 4.6) ---------------
+
+@pytest.mark.asyncio
+async def test_fetch_live_wiki_data_job_by_id_foreign_looks_not_found(tmp_wiki):
+    """A job that exists but belongs to someone else must read as 'not found', the
+    same as a genuinely unknown id — never surfaced through the LLM context."""
+    from synthadoc.storage.wiki import WikiStorage
+    from synthadoc.storage.search import HybridSearch
+    from synthadoc.storage.log import AuditDB
+    from synthadoc.agents.query_agent import QueryAgent
+    from synthadoc.core.queue import Job, JobStatus
+
+    audit_path = tmp_wiki / ".synthadoc" / "audit.db"
+    audit_path.parent.mkdir(parents=True, exist_ok=True)
+    db = AuditDB(audit_path)
+    await db.init()
+
+    store = WikiStorage(tmp_wiki / "wiki")
+    search = HybridSearch(store, tmp_wiki / ".synthadoc" / "embeddings.db")
+
+    foreign_job = Job(
+        id="baf72992", operation="ingest",
+        payload={"source": "https://example.com"},
+        status=JobStatus.COMPLETED, retries=0, error=None,
+        created_at="2026-06-03T10:00:00", submitter="api_key:someone-else",
+    )
+    mock_queue = AsyncMock()
+    mock_queue.get_job = AsyncMock(return_value=foreign_job)
+    mock_orch = MagicMock()
+    mock_orch._queue = mock_queue
+
+    agent = QueryAgent(provider=AsyncMock(), store=store, search=search, orchestrator=mock_orch,
+                       scopes=frozenset({"read"}), owner="api_key:me")
+
+    with patch.object(AuditDB, "get_lifecycle_summary",
+                      new=AsyncMock(return_value={"active": 1})):
+        result = await agent._fetch_live_wiki_data(
+            "What is the status of my jobs? Job ID: baf72992"
+        )
+
+    assert "not found" in result.lower()
+    assert "completed" not in result.lower()
+
+
+@pytest.mark.asyncio
+async def test_fetch_live_wiki_data_jobs_list_omits_foreign_jobs(tmp_wiki):
+    """The 'recent jobs' listing must not surface another principal's job."""
+    from synthadoc.storage.wiki import WikiStorage
+    from synthadoc.storage.search import HybridSearch
+    from synthadoc.storage.log import AuditDB
+    from synthadoc.agents.query_agent import QueryAgent
+    from synthadoc.core.queue import Job, JobStatus
+
+    audit_path = tmp_wiki / ".synthadoc" / "audit.db"
+    audit_path.parent.mkdir(parents=True, exist_ok=True)
+    db = AuditDB(audit_path)
+    await db.init()
+
+    store = WikiStorage(tmp_wiki / "wiki")
+    search = HybridSearch(store, tmp_wiki / ".synthadoc" / "embeddings.db")
+
+    own_job = Job(
+        id="own11111", operation="ingest", payload={"source": "https://example.com"},
+        status=JobStatus.PENDING, retries=0, error=None,
+        created_at="2026-06-03T09:00:00", submitter="api_key:me",
+    )
+    foreign_job = Job(
+        id="foreign1", operation="lint", payload={},
+        status=JobStatus.PENDING, retries=0, error=None,
+        created_at="2026-06-03T09:01:00", submitter="api_key:someone-else",
+    )
+    mock_queue = AsyncMock()
+    mock_queue.list_jobs = AsyncMock(return_value=[own_job, foreign_job])
+    mock_orch = MagicMock()
+    mock_orch._queue = mock_queue
+
+    agent = QueryAgent(provider=AsyncMock(), store=store, search=search, orchestrator=mock_orch,
+                       scopes=frozenset({"read"}), owner="api_key:me")
+
+    with patch.object(AuditDB, "get_lifecycle_summary",
+                      new=AsyncMock(return_value={"active": 1})):
+        result = await agent._fetch_live_wiki_data("What is the status of my jobs?")
+
+    assert "own11111" in result
+    assert "foreign1" not in result
 
 
 @pytest.mark.asyncio

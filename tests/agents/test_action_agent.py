@@ -609,6 +609,76 @@ async def test_job_status_not_found(tmp_path):
     assert result.success is False
     assert "not found" in result.message.lower()
 
+
+# ── job_list / job_status filter by submitter (step 8, 4.6) ──────────────────
+
+def _job(job_id, submitter):
+    job = MagicMock()
+    job.id = job_id
+    job.operation = "ingest"
+    job.status = "completed"
+    job.created_at = "2026-06-11 16:36:00"
+    job.error = None
+    job.result = {}
+    job.submitter = submitter
+    return job
+
+
+@pytest.mark.asyncio
+async def test_job_list_shows_only_own_jobs_for_a_non_operator(tmp_path):
+    agent, _ = _make_agent(tmp_path, '{"action": "job_list", "params": {}}')
+    agent._scopes = frozenset({"read"})
+    agent._owner = "api_key:a"
+    own = _job("own-1", "api_key:a")
+    foreign = _job("foreign-1", "api_key:b")
+    agent._orch.queue.list_jobs = AsyncMock(return_value=[own, foreign])
+    result = await agent.run("list my jobs")
+    assert "own-1" in result.message
+    assert "foreign-1" not in result.message
+
+
+@pytest.mark.asyncio
+async def test_job_list_shows_all_jobs_for_an_operator(tmp_path):
+    agent, _ = _make_agent(tmp_path, '{"action": "job_list", "params": {}}')
+    agent._scopes = frozenset({"read", "operate"})
+    agent._owner = "api_key:a"
+    own = _job("own-1", "api_key:a")
+    foreign = _job("foreign-1", "api_key:b")
+    agent._orch.queue.list_jobs = AsyncMock(return_value=[own, foreign])
+    result = await agent.run("list my jobs")
+    assert "own-1" in result.message and "foreign-1" in result.message
+
+
+@pytest.mark.asyncio
+async def test_job_status_foreign_job_looks_unknown(tmp_path):
+    """Same 'not found' message whether the id is unknown or belongs to someone else —
+    an own job also exists so this exercises the "not found among my jobs" message,
+    not the separate "no jobs found at all" one (test_job_status_not_found's shape)."""
+    agent, _ = _make_agent(
+        tmp_path, '{"action": "job_status", "params": {"job_id": "foreign-1"}}')
+    agent._scopes = frozenset({"read"})
+    agent._owner = "api_key:a"
+    own = _job("own-1", "api_key:a")
+    foreign = _job("foreign-1", "api_key:b")
+    agent._orch.queue.list_jobs = AsyncMock(return_value=[own, foreign])
+    result = await agent.run("check job foreign-1")
+    assert result.success is False
+    assert "not found" in result.message.lower()
+
+
+@pytest.mark.asyncio
+async def test_job_status_own_job_is_visible(tmp_path):
+    agent, _ = _make_agent(
+        tmp_path, '{"action": "job_status", "params": {"job_id": "own-1"}}')
+    agent._scopes = frozenset({"read"})
+    agent._owner = "api_key:a"
+    own = _job("own-1", "api_key:a")
+    agent._orch.queue.list_jobs = AsyncMock(return_value=[own])
+    result = await agent.run("check job own-1")
+    assert result.success is True
+    assert "own-1" in result.message
+
+
 @pytest.mark.asyncio
 async def test_job_status_no_jobs_at_all(tmp_path):
     agent, _ = _make_agent(tmp_path, '{"action": "job_status", "params": {"job_id": null}}')

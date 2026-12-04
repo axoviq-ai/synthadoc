@@ -12,6 +12,7 @@ from pathlib import Path
 
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Query, Request, Response
 from synthadoc.auth.authenticator import ApiKeyAuthenticator, SessionAuthenticator
+from synthadoc.auth.jobs import job_or_404, visible_jobs
 from synthadoc.auth.middleware import AuthMiddleware
 from synthadoc.auth.path_view import hide_server_paths
 from synthadoc.auth.principal import principal_of
@@ -625,6 +626,7 @@ def _job_to_dict(j: "Job") -> dict:
         "error": j.error,
         "result": j.result,
         "progress": j.progress,
+        "submitter": j.submitter,
     })
 
 
@@ -1212,7 +1214,9 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
     async def status(request: Request):
         from synthadoc.agents.lint_agent import LINT_SKIP_SLUGS
         orch = app.state.orch
+        principal = principal_of(request.scope)
         jobs = await orch.queue.list_jobs()
+        jobs = visible_jobs(jobs, submitter=principal.subject, scopes=principal.scopes)
         pending = sum(1 for j in jobs if j.status == JobStatus.PENDING)
         pages = [s for s in orch._store.list_pages() if s not in LINT_SKIP_SLUGS]
         return {
@@ -2257,11 +2261,15 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
         except ValueError:
             raise HTTPException(status_code=400, detail=f"Invalid status {status!r}. Valid values: {[s.value for s in JobStatus]}")
         jobs = await app.state.orch.queue.list_jobs(status=job_status, sort_by=sort, order=order)
+        principal = principal_of(request.scope)
+        jobs = visible_jobs(jobs, submitter=principal.subject, scopes=principal.scopes)
         return _visible(request, [_job_to_dict(j) for j in jobs])
 
     @app.get("/jobs/{job_id}")
     async def get_job(job_id: str, request: Request):
         j = await _get_job_or_404(app.state.orch.queue, job_id)
+        principal = principal_of(request.scope)
+        j = job_or_404(j, job_id, submitter=principal.subject, scopes=principal.scopes)
         return _visible(request, _job_to_dict(j))
 
     @app.delete("/jobs/{job_id}")

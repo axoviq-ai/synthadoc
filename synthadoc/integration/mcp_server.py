@@ -6,6 +6,7 @@ import os
 from contextvars import ContextVar
 from pathlib import Path
 
+from synthadoc.auth.jobs import visible_jobs
 from synthadoc.auth.keys import SCOPES
 from synthadoc.auth.path_view import hide_server_paths
 from synthadoc.auth.principal import principal_of
@@ -323,6 +324,7 @@ def create_mcp_server(orchestrator):
         user_slugs = [s for s in orchestrator._store.list_pages() if s not in LINT_SKIP_SLUGS]
 
         jobs = await orchestrator.queue.list_jobs()
+        jobs = visible_jobs(jobs, submitter=_SUBMITTER.get(), scopes=_SCOPES.get())
         jobs_pending = sum(1 for j in jobs if j.status == JobStatus.PENDING)
 
         _live = lambda slug: slug not in LINT_SKIP_SLUGS and orchestrator._store.page_exists(slug)
@@ -499,6 +501,7 @@ def create_mcp_server(orchestrator):
                 return {"error": f"internal: could not map {status!r} to a JobStatus value"}
 
         jobs = await orchestrator.queue.list_jobs(status=queue_status)
+        jobs = visible_jobs(jobs, submitter=_SUBMITTER.get(), scopes=_SCOPES.get())
         result = []
         for j in jobs:
             raw_status = j.status.value if hasattr(j.status, "value") else str(j.status)
@@ -507,6 +510,7 @@ def create_mcp_server(orchestrator):
                 "operation": j.operation,
                 "status": _DISPLAY_STATUS.get(raw_status, raw_status),
                 "created": str(j.created_at) if j.created_at else "",
+                "submitter": j.submitter,
             }
             source = (j.payload or {}).get("source")
             if source:
