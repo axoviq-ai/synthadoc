@@ -285,3 +285,82 @@ def test_shutdown_uses_the_listener_stop_when_present():
     server = types.SimpleNamespace(should_exit=False)
     http_server._request_server_stop(types.SimpleNamespace(uvicorn_server=server))
     assert server.should_exit is True
+
+
+# ---------------------------------------------------------------- review fixes (William, PR #620)
+
+def _serve_with(cfg, args, *, status=None):
+    """Run ``serve`` with everything heavy patched; returns (result, calls recorded)."""
+    from contextlib import ExitStack
+    from pathlib import Path
+    from unittest.mock import MagicMock, patch
+    from typer.testing import CliRunner
+    from synthadoc.cli.main import app
+    calls = {"ports": [], "registry": [], "plugin": [], "listeners": []}
+    stack = ExitStack()
+    for target, kwargs in [
+        ("synthadoc.cli._wiki.resolve_wiki", {"return_value": "."}),
+        ("synthadoc.cli.serve.resolve_wiki_path", {"return_value": MagicMock()}),
+        ("synthadoc.config.load_config", {"return_value": cfg}),
+        ("synthadoc.cli.serve.read_registry_all", {"return_value": {".": {"path": ".", "port": 7070}}}),
+        ("synthadoc.cli.serve._check_wiki", {}), ("synthadoc.cli.serve._check_network", {}),
+        ("synthadoc.core.logging_config.setup_logging", {}), ("synthadoc.providers._require_env", {}),
+        ("synthadoc.integration.http_server.create_app", {"return_value": MagicMock()}),
+        ("synthadoc.cli.serve._install_stop_handler", {}), ("synthadoc.cli.serve.asyncio.run", {}),
+        ("synthadoc.cli.serve._auth_startup_notice", {}),
+        ("synthadoc.cli.serve._prepare_admin_listener", {"return_value": status}),
+    ]:
+        stack.enter_context(patch(target, **kwargs))
+    stack.enter_context(patch("synthadoc.cli.serve._check_port",
+                              side_effect=lambda port, host="127.0.0.1", **kw: calls["ports"].append(port)))
+    stack.enter_context(patch("synthadoc.cli.serve._sync_registry_port",
+                              side_effect=lambda name, port, admin_port=None: calls["registry"].append((port, admin_port))))
+    stack.enter_context(patch("synthadoc.cli.serve._sync_plugin_config",
+                              side_effect=lambda root, host, port, **kw: calls["plugin"].append(kw)))
+    stack.enter_context(patch("synthadoc.cli.serve._make_listeners",
+                              side_effect=lambda app_, cfg_, port_, **kw: calls["listeners"].append(
+                                  (port_, cfg_.server.effective_admin_port)) or MagicMock()))
+    with stack:
+        result = CliRunner().invoke(app, ["serve", "-w", ".", "--http-only", *args])
+    return result, calls
+
+
+def _status():
+    from pathlib import Path
+    from unittest.mock import MagicMock
+    return MagicMock(path=Path("/secret-home/auth/w/admin-key"))
+
+
+def test_the_admin_port_follows_the_port_option():
+    result, calls = _serve_with(_cfg(True, port=7070), ["--port", "37099"], status=_status())
+    assert result.exit_code == 0, result.output
+    assert calls["listeners"] == [(37099, 47099)]                       # public port, admin port
+    assert 37099 in calls["ports"] and 47099 in calls["ports"]
+    assert calls["registry"] == [(37099, 47099)]
+    assert calls["plugin"][0]["admin_url"] == "http://127.0.0.1:47099"
+
+
+def test_an_explicit_admin_port_stays_but_may_not_equal_the_port_option():
+    result, calls = _serve_with(_cfg(True, port=7070, admin_port=18000), ["--port", "37099"], status=_status())
+    assert calls["listeners"] == [(37099, 18000)]
+    clash, _ = _serve_with(_cfg(True, port=7070, admin_port=18000), ["--port", "18000"], status=_status())
+    assert clash.exit_code != 0 and "admin_port" in clash.output
+
+
+def test_the_port_in_use_hint_for_the_admin_port_says_to_set_admin_port(capsys):
+    holder = socket.socket()
+    holder.bind(("127.0.0.1", 0))
+    holder.listen()
+    port = holder.getsockname()[1]
+    try:
+        for admin in (True, False):
+            with pytest.raises((SystemExit, Exception)):
+                serve_mod._check_port(port, "127.0.0.1", admin=admin)
+            text = capsys.readouterr()
+            text = text.out + text.err
+            if admin:
+                assert "admin_port" in text and "--port" not in text
+            else:
+                assert "--port" in text and "admin_port" not in text
+    finally:
+        holder.close()

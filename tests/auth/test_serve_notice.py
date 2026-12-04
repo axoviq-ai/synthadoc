@@ -114,3 +114,11 @@ def test_only_a_disabled_user_still_warns_and_names_both_commands(capsys, wiki):
     assert "no active API key and no enabled user" in err
     assert "synthadoc key create --name <name> --role admin -w my-wiki" in err
     assert "synthadoc user add --name <name> --role admin -w my-wiki" in err
+
+
+def test_the_opt_out_shows_one_plain_http_warning_not_two(capsys, wiki):
+    cfg = _cfg(True, "0.0.0.0")
+    cfg.server.allow_plain_http = True
+    _auth_startup_notice(cfg, wiki, "my-wiki", False)
+    err = capsys.readouterr().err
+    assert err.count("plain HTTP") == 1 and "The connection is plain HTTP" not in err

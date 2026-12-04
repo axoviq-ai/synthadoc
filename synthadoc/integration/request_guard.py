@@ -45,8 +45,9 @@ class RequestGuard:
         self._hosts = None if allowed_hosts is None else frozenset(
             h.lower().strip("[]") for h in allowed_hosts) | self._proxy_names
         # The admin listener answers only to these names (None: the public rule applies).
+        # Proxy names are not added: a proxy never fronts the admin port.
         self._admin_hosts = None if admin_hosts is None else frozenset(
-            h.lower().strip("[]") for h in admin_hosts) | self._proxy_names
+            h.lower().strip("[]") for h in admin_hosts)
         self._refused = _Quiet(logging.WARNING)
 
     async def __call__(self, scope, receive, send):

@@ -265,8 +265,9 @@ def _make_listeners(http_app, cfg, port: int, *, admin_wanted: Optional[bool] = 
     return _Listeners(public, admin)
 
 
-def _check_port(port: int, host: str = "127.0.0.1") -> None:
-    """Fail early if the port is already bound by another process on the target host."""
+def _check_port(port: int, host: str = "127.0.0.1", *, admin: bool = False) -> None:
+    """Fail early if the port is already bound by another process on the target host.
+    ``admin`` names the admin listener's port, whose fix is a setting, not ``--port``."""
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
         if sys.platform == "win32":
             # SO_REUSEADDR on Windows lets any socket bind to an occupied port —
@@ -281,6 +282,16 @@ def _check_port(port: int, host: str = "127.0.0.1") -> None:
         try:
             s.bind((host, port))
         except OSError:
+            if admin:
+                E.cli_error(
+                    E.SRV_PORT_IN_USE,
+                    f"Admin port {port} is already in use.",
+                    f"  Option 1 — Stop the existing process and retry.\n"
+                    f"  Option 2 — Set a different admin port in the wiki's config.toml:\n"
+                    f"               [server]\n"
+                    f"               admin_port = {port + 1}\n"
+                    f"             (the public port is a separate setting)",
+                )
             E.cli_error(
                 E.SRV_PORT_IN_USE,
                 f"Port {port} is already in use.",
@@ -376,7 +387,8 @@ def _auth_startup_notice(cfg, root: Path, wiki: str, mcp_only: bool) -> None:
             "  Keys, passwords and session cookies cross the network readable. Use this only in a\n"
             "  lab, or in Docker behind a published loopback port; otherwise put a TLS proxy in front.",
             err=True)
-    if cfg.server.host not in _LOOPBACK_ADDRS:
+    # With the opt-out the loud warning above already says it; do not say it twice.
+    if cfg.server.host not in _LOOPBACK_ADDRS and not (enforce and cfg.server.allow_plain_http):
         advice = (
             "The connection is plain HTTP, so API keys cross the network readable. Put a TLS\n"
             "proxy in front before exposing it."
@@ -824,6 +836,13 @@ def serve_cmd(
     effective_port = port if port is not None else cfg.server.port
     if host is not None:
         cfg.server.host = host
+    # The admin port is derived from the port the server really listens on, so two servers
+    # that differ only by --port cannot collide on it.
+    cfg.server.port = effective_port
+    if cfg.auth.enforce and cfg.server.admin_port and cfg.server.admin_port == effective_port:
+        E.cli_error(E.SRV_PORT_IN_USE,
+                    f"[server] admin_port {cfg.server.admin_port} is the same as the port in use.",
+                    "Set a different [server] admin_port in the wiki's config.toml.")
 
     if provider_override:
         _apply_provider_override(cfg, provider_override)
@@ -870,7 +889,7 @@ def serve_cmd(
     if not mcp_only:
         _check_port(effective_port, host=cfg.server.host)
         if admin_wanted:
-            _check_port(cfg.server.effective_admin_port, host=cfg.server.admin_host)
+            _check_port(cfg.server.effective_admin_port, host=cfg.server.admin_host, admin=True)
 
     # Docker port-mismatch hint — visible in `docker logs` before anything else.
     # /.dockerenv is created by the Docker runtime in every container.

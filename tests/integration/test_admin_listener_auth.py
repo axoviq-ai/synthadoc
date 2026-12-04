@@ -136,3 +136,20 @@ def test_enforcement_off_ignores_the_admin_key_and_serves_both_listeners_as_befo
     for listener in ("public", "admin"):
         with _client(tmp_wiki, listener) as client:
             assert client.get("/status").status_code == 200
+
+
+def test_the_not_found_body_on_the_admin_listener_is_not_nested(setup):
+    wiki, _, admin_key = setup
+    with _client(wiki, "admin") as admin:
+        response = admin.get("/mcp/sse", headers=_bearer(admin_key))
+    assert response.status_code == 404 and response.json() == {"detail": "Not Found"}
+
+
+def test_the_admin_listener_does_not_answer_to_proxy_names_only_this_machines(setup):
+    wiki, _, admin_key = setup
+    config = wiki / ".synthadoc" / "config.toml"
+    config.write_text(config.read_text() + '\n[server]\nallowed_hosts = ["wiki.example.com"]\n')
+    with _client(wiki, "admin", base="http://wiki.example.com:17070") as admin:
+        assert admin.get("/status", headers=_bearer(admin_key)).status_code == 403
+    with _client(wiki, "public", base="http://wiki.example.com:7070") as public:
+        assert public.get("/health").status_code == 200                   # the public rule keeps it

@@ -13,7 +13,7 @@ from typing import Literal
 
 from synthadoc.auth.middleware import _send_json, route_path
 
-NOT_FOUND = {"detail": "Not Found"}
+NOT_FOUND = "Not Found"
 # The admin listener carries no MCP and no sign-in: it takes the local admin key only.
 _NOT_ON_ADMIN = ("/mcp", "/auth/login")
 
