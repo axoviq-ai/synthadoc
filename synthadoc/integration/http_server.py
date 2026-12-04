@@ -273,7 +273,11 @@ class ContentSizeLimitMiddleware:
         self._max_bytes = max_bytes
 
     async def __call__(self, scope, receive, send):
-        if scope["type"] == "http" and not scope.get("path", "").startswith("/mcp"):
+        # An MCP *stream* (GET) is long-lived and has no body, so it is not counted; a POST
+        # to /mcp (a message) is capped like every other request.
+        skipped = (scope["type"] == "http" and scope.get("path", "").startswith("/mcp")
+                   and scope.get("method", "").upper() != "POST")
+        if scope["type"] == "http" and not skipped:
             headers = dict(scope.get("headers", []))
             content_length = headers.get(b"content-length")
             if content_length is not None:
