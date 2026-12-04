@@ -240,6 +240,10 @@ class WorkflowContext:
     # Unique ID for this workflow run — used as the confirm registry key so
     # two concurrent runs on the same session_id don't clobber each other's gates.
     run_id: str = field(default_factory=lambda: str(_uuid.uuid4()))
+    # Caller's Principal.subject (step 8) — a placeholder default for construction
+    # order only; every tool that calls ctx.queue.enqueue(...) must have a real
+    # string here (enqueue itself requires a non-empty str, no default).
+    submitter: str | None = None
 
     def cost_label(self, usd: float) -> str:
         """Human-readable cost string for a workflow estimate.

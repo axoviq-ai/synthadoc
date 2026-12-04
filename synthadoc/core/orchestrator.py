@@ -110,7 +110,8 @@ class Orchestrator:
 
         self._queue  = JobQueue(sd / "jobs.db",
                                 max_retries=self._cfg.queue.max_retries,
-                                backoff_base_seconds=self._cfg.queue.backoff_base_seconds)
+                                backoff_base_seconds=self._cfg.queue.backoff_base_seconds,
+                                enforce=self._cfg.auth.enforce)
         self.queue   = self._queue
         self._audit  = AuditDB(sd / "audit.db")
         self._cache  = CacheManager(sd / "cache.db")
@@ -204,16 +205,21 @@ class Orchestrator:
                 seen[slot] = label
         logger.info("LLM agents — %s", " | ".join(parts))
 
-    async def ingest(self, source: str, force: bool = False,
+    async def ingest(self, source: str, *, owner: str, force: bool = False,
                      max_results: int | None = None,
                      max_source_chars: int | None = None) -> str:
-        """Enqueue an ingest job. The server worker loop executes it."""
+        """Enqueue an ingest job. The server worker loop executes it.
+
+        *owner* is the caller's ``Principal.subject`` (step 8) — required, no default,
+        so a caller that forgets it fails immediately rather than enqueueing an
+        untracked job. Reached only from chat and MCP (never an HTTP route directly).
+        """
         payload: dict = {"source": source, "force": force}
         if max_results is not None:
             payload["max_results"] = max_results
         if max_source_chars is not None:
             payload["max_source_chars"] = max_source_chars
-        return await self._queue.enqueue("ingest", payload)
+        return await self._queue.enqueue("ingest", payload, submitter=owner)
 
     async def resume(self) -> int:
         """Re-enqueue all pending and failed jobs."""
@@ -230,10 +236,14 @@ class Orchestrator:
         cfg_path = self._root / ".synthadoc" / "config.toml"
         return load_config(project_config=cfg_path) if cfg_path.exists() else self._cfg
 
-    async def _run_ingest(self, job_id: str, source: str, auto_confirm: bool,
+    async def _run_ingest(self, job_id: str, source: str, auto_confirm: bool, *,
+                          submitter: str,
                           force: bool = False, bust_cache: bool | None = None,
                           max_results: int | None = None,
                           max_source_chars: int | None = None) -> None:
+        """*submitter* is this job's own submitter (its parent's, for a child job),
+        threaded in by the worker loop from the dequeued ``Job`` row — used only to
+        attribute the two ``enqueue_many`` fan-outs below to the same submitter."""
         # auto_confirm is reserved for when user-facing confirmation prompts are added.
         from synthadoc.agents.ingest_agent import IngestAgent
         from synthadoc.skills.web_search.scripts.main import _INTENT_RE as _WEB_SEARCH_RE
@@ -289,6 +299,7 @@ class Orchestrator:
                     child_ids = await self._queue.enqueue_many(
                         "ingest",
                         [{"source": s, "force": force} for s in _resolved],
+                        submitter=submitter,
                     )
                     await self._queue.complete(job_id, result={
                         "pages_created": [], "pages_updated": [], "pages_flagged": [],
@@ -348,6 +359,7 @@ class Orchestrator:
                 child_ids = await self._queue.enqueue_many(
                     "ingest",
                     [{"source": s, "force": False} for s in result.child_sources],
+                    submitter=submitter,
                 )
             else:
                 child_ids = []
@@ -690,9 +702,14 @@ class Orchestrator:
                 )
             yield evt
 
-    async def lint(self, scope: str = "all", auto_resolve: bool = False) -> str:
-        """Enqueue a lint job. The server worker loop executes it."""
-        return await self._queue.enqueue("lint", {"scope": scope, "auto_resolve": auto_resolve})
+    async def lint(self, scope: str = "all", *, owner: str, auto_resolve: bool = False) -> str:
+        """Enqueue a lint job. The server worker loop executes it.
+
+        *owner* is the caller's ``Principal.subject`` (step 8) — required, no default.
+        Reached only from chat and MCP (never an HTTP route directly).
+        """
+        return await self._queue.enqueue(
+            "lint", {"scope": scope, "auto_resolve": auto_resolve}, submitter=owner)
 
     async def _run_scaffold(self, job_id: str, domain: str) -> None:
         from synthadoc.agents.scaffold_agent import ScaffoldAgent, preserve_user_zone

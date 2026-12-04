@@ -45,18 +45,33 @@ class Job:
     result: Optional[dict] = None
     progress: Optional[dict] = None
     retry_after: Optional[str] = None
+    submitter: Optional[str] = None
 
 
 _MAX_BACKOFF_SECONDS: int = 300
+_MAX_PENDING_PER_SUBMITTER: int = 200
+
+
+class QueueFull(Exception):
+    """Raised by ``enqueue`` when *submitter* already has too many pending jobs.
+
+    Not raised by ``enqueue_many``: those are child jobs a worker spawns mid-run, and
+    refusing one would strand a job already accepted (see the pending-job cap docs).
+    """
+
+    def __init__(self, submitter: str) -> None:
+        super().__init__(f"submitter {submitter!r} has reached the pending-job limit")
+        self.submitter = submitter
 
 
 class JobQueue:
     def __init__(self, db_path: Path, max_retries: int = 3,
-                 backoff_base_seconds: int = 5) -> None:
+                 backoff_base_seconds: int = 5, enforce: bool = False) -> None:
         self._path = Path(db_path)
         self._path.parent.mkdir(parents=True, exist_ok=True)
         self._max_retries = max_retries
         self._backoff_base_seconds = backoff_base_seconds
+        self._enforce = enforce
         self._lock = asyncio.Lock()
 
     def _backoff_delay(self, new_retries: int) -> int:
@@ -103,6 +118,12 @@ class JobQueue:
                 await db.execute("ALTER TABLE jobs ADD COLUMN retry_after TEXT")
             except Exception:
                 pass  # column already exists
+            # Migrate existing DBs that predate the submitter column — NULL means a job
+            # enqueued before this column existed, or a child job with no outside caller.
+            try:
+                await db.execute("ALTER TABLE jobs ADD COLUMN submitter TEXT")
+            except Exception:
+                pass  # column already exists
             # Jobs left in_progress from a crashed session can never complete —
             # mark them failed so the worker isn't blocked indefinitely on restart.
             await db.execute(
@@ -119,23 +140,46 @@ class JobQueue:
             )
             await db.commit()
 
-    async def enqueue(self, operation: str, payload: dict) -> str:
+    @staticmethod
+    def _check_submitter(submitter: str) -> None:
+        if not isinstance(submitter, str) or not submitter:
+            raise TypeError("submitter must be a non-empty str")
+
+    async def enqueue(self, operation: str, payload: dict, *, submitter: str) -> str:
+        """Enqueue one job. Raises ``QueueFull`` if *submitter* is at the pending-job cap
+        and enforcement is on (constructor's ``enforce``); never when enforcement is off."""
+        self._check_submitter(submitter)
         job_id = uuid.uuid4().hex
-        async with aiosqlite.connect(self._path) as db:
-            await db.execute(
-                "INSERT INTO jobs (id,operation,payload,status) VALUES (?,?,?,'pending')",
-                (job_id, operation, json.dumps(payload)),
-            )
-            await db.commit()
+        async with self._lock:
+            async with aiosqlite.connect(self._path) as db:
+                if self._enforce:
+                    async with db.execute(
+                        "SELECT COUNT(*) FROM jobs WHERE submitter=? AND status='pending'",
+                        (submitter,),
+                    ) as cur:
+                        row = await cur.fetchone()
+                    if (row[0] if row else 0) >= _MAX_PENDING_PER_SUBMITTER:
+                        raise QueueFull(submitter)
+                await db.execute(
+                    "INSERT INTO jobs (id,operation,payload,status,submitter) "
+                    "VALUES (?,?,?,'pending',?)",
+                    (job_id, operation, json.dumps(payload), submitter),
+                )
+                await db.commit()
         return job_id
 
-    async def enqueue_many(self, operation: str, payloads: list[dict]) -> list[str]:
-        """Enqueue multiple jobs in a single connection and transaction."""
+    async def enqueue_many(self, operation: str, payloads: list[dict], *, submitter: str) -> list[str]:
+        """Enqueue multiple jobs in a single connection and transaction.
+
+        Never checked against the pending-job cap — see ``QueueFull``.
+        """
+        self._check_submitter(submitter)
         job_ids = [uuid.uuid4().hex for _ in payloads]
         async with aiosqlite.connect(self._path) as db:
             await db.executemany(
-                "INSERT INTO jobs (id,operation,payload,status) VALUES (?,?,?,'pending')",
-                [(jid, operation, json.dumps(p)) for jid, p in zip(job_ids, payloads)],
+                "INSERT INTO jobs (id,operation,payload,status,submitter) "
+                "VALUES (?,?,?,'pending',?)",
+                [(jid, operation, json.dumps(p), submitter) for jid, p in zip(job_ids, payloads)],
             )
             await db.commit()
         return job_ids
@@ -161,7 +205,8 @@ class JobQueue:
                            created_at=row["created_at"],
                            result=json.loads(row["result"]) if row["result"] else None,
                            progress=json.loads(row["progress"]) if row["progress"] else None,
-                           retry_after=row["retry_after"])
+                           retry_after=row["retry_after"],
+                           submitter=row["submitter"])
 
     async def complete(self, job_id: str, result: Optional[dict] = None) -> None:
         async with aiosqlite.connect(self._path) as db:
@@ -312,6 +357,7 @@ class JobQueue:
                         result=json.loads(r["result"]) if r["result"] else None,
                         progress=json.loads(r["progress"]) if r["progress"] else None,
                         retry_after=r["retry_after"],
+                        submitter=r["submitter"],
                         ) for r in rows]
 
     async def has_pending_jobs(self) -> bool:
@@ -340,4 +386,5 @@ class JobQueue:
             result=json.loads(row["result"]) if row["result"] else None,
             progress=json.loads(row["progress"]) if row["progress"] else None,
             retry_after=row["retry_after"],
+            submitter=row["submitter"],
         )

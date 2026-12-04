@@ -31,7 +31,7 @@ async def test_orchestrator_ingest_returns_job_id(tmp_wiki):
         source = tmp_wiki / "raw_sources" / "test.md"
         source.write_text("# Test\nContent.", encoding="utf-8")
         with patch.object(orch, "_run_ingest", new=AsyncMock()):
-            job_id = await orch.ingest(str(source))
+            job_id = await orch.ingest(str(source), owner="test:queue")
         assert job_id
 
 
@@ -83,14 +83,14 @@ async def test_query_stream_omits_provider_timeout_floor_when_no_outer_deadline(
 async def test_run_ingest_http_404_skips_job(tmp_wiki):
     """A 404 response must skip the job immediately with no retry and no exception raised."""
     async with Orchestrator(wiki_root=tmp_wiki, config=load_config()) as orch:
-        job_id = await orch._queue.enqueue("ingest", {"source": "https://example.com/gone", "force": False})
+        job_id = await orch._queue.enqueue("ingest", {"source": "https://example.com/gone", "force": False}, submitter="test:queue")
 
         mock_agent = MagicMock()
         mock_agent.run = AsyncMock(side_effect=_http_status_error(404))
         with patch("synthadoc.core.orchestrator.make_provider", return_value=MagicMock()), \
              patch("synthadoc.agents.ingest_agent.IngestAgent", return_value=mock_agent):
             # Must NOT raise — the worker loop must continue cleanly
-            await orch._run_ingest(job_id, "https://example.com/gone", auto_confirm=True)
+            await orch._run_ingest(job_id, "https://example.com/gone", auto_confirm=True, submitter="test:queue")
 
         from synthadoc.core.queue import JobStatus
         jobs = await orch._queue.list_jobs(status=JobStatus.SKIPPED)
@@ -103,14 +103,14 @@ async def test_run_ingest_llm_skip_marks_job_skipped(tmp_wiki):
     from synthadoc.agents.ingest_agent import IngestResult
 
     async with Orchestrator(wiki_root=tmp_wiki, config=load_config()) as orch:
-        job_id = await orch._queue.enqueue("ingest", {"source": "https://example.com/oos", "force": False})
+        job_id = await orch._queue.enqueue("ingest", {"source": "https://example.com/oos", "force": False}, submitter="test:queue")
 
         skipped_result = IngestResult(source="https://example.com/oos", skipped=True, skip_reason="out of scope (purpose.md)")
         mock_agent = MagicMock()
         mock_agent.run = AsyncMock(return_value=skipped_result)
         with patch("synthadoc.core.orchestrator.make_provider", return_value=MagicMock()), \
              patch("synthadoc.agents.ingest_agent.IngestAgent", return_value=mock_agent):
-            await orch._run_ingest(job_id, "https://example.com/oos", auto_confirm=True)
+            await orch._run_ingest(job_id, "https://example.com/oos", auto_confirm=True, submitter="test:queue")
 
         from synthadoc.core.queue import JobStatus
         skipped = await orch._queue.list_jobs(status=JobStatus.SKIPPED)
@@ -123,13 +123,13 @@ async def test_run_ingest_llm_skip_marks_job_skipped(tmp_wiki):
 async def test_run_ingest_http_5xx_retries_job(tmp_wiki):
     """A 5xx response must re-queue the job for retry (PENDING), not skip it."""
     async with Orchestrator(wiki_root=tmp_wiki, config=load_config()) as orch:
-        job_id = await orch._queue.enqueue("ingest", {"source": "https://example.com/flaky", "force": False})
+        job_id = await orch._queue.enqueue("ingest", {"source": "https://example.com/flaky", "force": False}, submitter="test:queue")
 
         mock_agent = MagicMock()
         mock_agent.run = AsyncMock(side_effect=_http_status_error(503))
         with patch("synthadoc.core.orchestrator.make_provider", return_value=MagicMock()), \
              patch("synthadoc.agents.ingest_agent.IngestAgent", return_value=mock_agent):
-            await orch._run_ingest(job_id, "https://example.com/flaky", auto_confirm=True)
+            await orch._run_ingest(job_id, "https://example.com/flaky", auto_confirm=True, submitter="test:queue")
 
         from synthadoc.core.queue import JobStatus
         # fail() with retries remaining → status becomes PENDING again (re-queued for retry)
@@ -237,7 +237,7 @@ async def test_wiki_epoch_increments_on_successful_ingest(tmp_wiki):
     async with Orchestrator(wiki_root=tmp_wiki) as orch:
         epoch_at_start = orch._wiki_epoch  # 1 on fresh db
 
-        job_id = await orch._queue.enqueue("ingest", {"source": "http://example.com", "force": False})
+        job_id = await orch._queue.enqueue("ingest", {"source": "http://example.com", "force": False}, submitter="test:queue")
         mock_result = IngestResult(
             source="http://example.com",
             pages_created=["new-page"],
@@ -253,7 +253,7 @@ async def test_wiki_epoch_increments_on_successful_ingest(tmp_wiki):
         )
         with patch("synthadoc.core.orchestrator.make_provider", return_value=MagicMock()), \
              patch("synthadoc.agents.ingest_agent.IngestAgent.run", new=AsyncMock(return_value=mock_result)):
-            await orch._run_ingest(job_id, source="http://example.com", auto_confirm=True)
+            await orch._run_ingest(job_id, source="http://example.com", auto_confirm=True, submitter="test:queue")
 
         assert orch._wiki_epoch == epoch_at_start + 1
 
@@ -265,7 +265,7 @@ async def test_wiki_epoch_does_not_increment_on_skipped_ingest(tmp_wiki):
     from synthadoc.agents.ingest_agent import IngestResult
     async with Orchestrator(wiki_root=tmp_wiki) as orch:
         epoch_at_start = orch._wiki_epoch
-        job_id = await orch._queue.enqueue("ingest", {"source": "http://example.com", "force": False})
+        job_id = await orch._queue.enqueue("ingest", {"source": "http://example.com", "force": False}, submitter="test:queue")
         mock_result = IngestResult(
             source="http://example.com",
             pages_created=[],
@@ -281,7 +281,7 @@ async def test_wiki_epoch_does_not_increment_on_skipped_ingest(tmp_wiki):
         )
         with patch("synthadoc.core.orchestrator.make_provider", return_value=MagicMock()), \
              patch("synthadoc.agents.ingest_agent.IngestAgent.run", new=AsyncMock(return_value=mock_result)):
-            await orch._run_ingest(job_id, source="http://example.com", auto_confirm=True)
+            await orch._run_ingest(job_id, source="http://example.com", auto_confirm=True, submitter="test:queue")
 
         assert orch._wiki_epoch == epoch_at_start
 
@@ -529,12 +529,13 @@ async def test_ingest_skips_blocked_domain_without_network_call(tmp_wiki):
 
     async with Orchestrator(wiki_root=tmp_wiki, config=load_config()) as orch:
         job_id = await orch._queue.enqueue(
-            "ingest", {"source": "https://blocked-example.com/article", "force": False}
+            "ingest", {"source": "https://blocked-example.com/article", "force": False},
+            submitter="test:queue",
         )
         # Call _run_ingest directly (same pattern as other orchestrator tests).
         # make_provider must never be called because the guard fires before it.
         with patch("synthadoc.core.orchestrator.make_provider") as mock_provider:
-            await orch._run_ingest(job_id, "https://blocked-example.com/article", auto_confirm=True)
+            await orch._run_ingest(job_id, "https://blocked-example.com/article", auto_confirm=True, submitter="test:queue")
             mock_provider.assert_not_called()
 
         skipped = await orch._queue.list_jobs(status=JobStatus.SKIPPED)
@@ -560,10 +561,11 @@ async def test_ingest_skips_subdomain_of_blocked_root_domain(tmp_wiki):
 
     async with Orchestrator(wiki_root=tmp_wiki, config=load_config()) as orch:
         job_id = await orch._queue.enqueue(
-            "ingest", {"source": "https://en.example.com/article", "force": False}
+            "ingest", {"source": "https://en.example.com/article", "force": False},
+            submitter="test:queue",
         )
         with patch("synthadoc.core.orchestrator.make_provider") as mock_provider:
-            await orch._run_ingest(job_id, "https://en.example.com/article", auto_confirm=True)
+            await orch._run_ingest(job_id, "https://en.example.com/article", auto_confirm=True, submitter="test:queue")
             mock_provider.assert_not_called()
 
         skipped = await orch._queue.list_jobs(status=JobStatus.SKIPPED)
@@ -622,3 +624,35 @@ async def test_promote_increments_epoch(tmp_wiki):
         assert orch._wiki_epoch == epoch_before + 1
         persisted = await orch._cache.get_saved_epoch()
         assert persisted == orch._wiki_epoch
+
+
+# ── [auth] enforce wired into the job queue's pending-job cap (step 8, 4.4) ──
+
+@pytest.mark.asyncio
+async def test_orchestrator_wires_auth_enforce_into_queue(tmp_wiki):
+    """Orchestrator must pass [auth].enforce through to JobQueue — the cap (and
+    QueueFull) silently never fires otherwise, regardless of the config setting."""
+    cfg_off = load_config()
+    cfg_off.auth.enforce = False
+    async with Orchestrator(wiki_root=tmp_wiki, config=cfg_off) as orch:
+        assert orch._queue._enforce is False
+
+    cfg_on = load_config()
+    cfg_on.auth.enforce = True
+    async with Orchestrator(wiki_root=tmp_wiki, config=cfg_on) as orch:
+        assert orch._queue._enforce is True
+
+
+@pytest.mark.asyncio
+async def test_orchestrator_cap_fires_end_to_end_when_enforce_on(tmp_wiki):
+    """With [auth].enforce on, the 201st pending job from one submitter must be
+    refused via orch.ingest() itself, not only at the JobQueue unit level."""
+    from synthadoc.core.queue import QueueFull
+
+    cfg_on = load_config()
+    cfg_on.auth.enforce = True
+    async with Orchestrator(wiki_root=tmp_wiki, config=cfg_on) as orch:
+        for i in range(200):
+            await orch.ingest(f"https://example.com/{i}", owner="api_key:busy")
+        with pytest.raises(QueueFull):
+            await orch.ingest("https://example.com/200", owner="api_key:busy")

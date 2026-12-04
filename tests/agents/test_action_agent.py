@@ -112,7 +112,7 @@ async def test_lint_auto_resolve_flag_passed(tmp_path):
     extraction = '{"action": "lint", "params": {"scope": "contradictions", "auto_resolve": true}}'
     agent, _ = _make_agent(tmp_path, extraction)
     result = await agent.run("Run lint on contradictions with auto-resolve")
-    agent._orch.lint.assert_called_once_with(scope="contradictions", auto_resolve=True)
+    agent._orch.lint.assert_called_once_with(scope="contradictions", auto_resolve=True, owner=None)
     assert result.success is True
 
 
@@ -146,6 +146,44 @@ async def test_scaffold_action_enqueues_job(tmp_path):
     assert result is not None
     assert result.success is True
     assert "job-scaffold-001" in result.message
+
+
+# ── QueueFull surfaces as a failed ActionResult, not an exception (step 8, 4.4) ──
+
+@pytest.mark.asyncio
+async def test_lint_action_queue_full_returns_failed_result(tmp_path):
+    from synthadoc.core.queue import QueueFull
+    extraction = '{"action": "lint", "params": {"scope": "all"}}'
+    agent, _ = _make_agent(tmp_path, extraction)
+    agent._orch.lint = AsyncMock(side_effect=QueueFull("local:local"))
+    result = await agent.run("Run a full lint check")
+    assert result is not None
+    assert result.success is False
+    assert "queue is full" in result.message.lower()
+
+
+@pytest.mark.asyncio
+async def test_ingest_action_queue_full_returns_failed_result(tmp_path):
+    from synthadoc.core.queue import QueueFull
+    extraction = '{"action": "ingest", "params": {"source": "https://example.com/doc", "force": false}}'
+    agent, _ = _make_agent(tmp_path, extraction)
+    agent._orch.ingest = AsyncMock(side_effect=QueueFull("local:local"))
+    result = await agent.run("Ingest https://example.com/doc")
+    assert result is not None
+    assert result.success is False
+    assert "queue is full" in result.message.lower()
+
+
+@pytest.mark.asyncio
+async def test_scaffold_action_queue_full_returns_failed_result(tmp_path):
+    from synthadoc.core.queue import QueueFull
+    extraction = '{"action": "scaffold", "params": {"domain": ""}}'
+    agent, _ = _make_agent(tmp_path, extraction)
+    agent._orch._queue.enqueue = AsyncMock(side_effect=QueueFull("local:local"))
+    result = await agent.run("Rebuild the wiki scaffold")
+    assert result is not None
+    assert result.success is False
+    assert "queue is full" in result.message.lower()
 
 
 # ── schedule dispatch ─────────────────────────────────────────────────────────

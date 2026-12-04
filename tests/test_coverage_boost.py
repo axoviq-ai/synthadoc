@@ -349,7 +349,7 @@ async def test_run_scaffold_completes_job(tmp_wiki):
     orch = Orchestrator(wiki_root=tmp_wiki, config=load_config())
     await orch.init()
     try:
-        job_id = await orch._queue.enqueue("scaffold", {"domain": "Test Domain"})
+        job_id = await orch._queue.enqueue("scaffold", {"domain": "Test Domain"}, submitter="test:queue")
 
         _agents = (
             "# AGENTS.md — Test Domain Wiki\n\n## Domain Guidelines\n- Summarize.\n\n"
@@ -390,7 +390,7 @@ async def test_run_scaffold_fails_job_on_exception(tmp_wiki):
     orch = Orchestrator(wiki_root=tmp_wiki, config=load_config())
     await orch.init()
     try:
-        job_id = await orch._queue.enqueue("scaffold", {"domain": "Test Domain"})
+        job_id = await orch._queue.enqueue("scaffold", {"domain": "Test Domain"}, submitter="test:queue")
 
         with patch("synthadoc.core.orchestrator.make_provider", return_value=MagicMock()), \
              patch("synthadoc.agents.scaffold_agent.ScaffoldAgent") as MockAgent:
@@ -415,7 +415,7 @@ async def test_run_lint_daily_quota_fails_permanent(tmp_wiki):
     orch = Orchestrator(wiki_root=tmp_wiki, config=load_config())
     await orch.init()
     try:
-        job_id = await orch._queue.enqueue("lint", {"scope": "all"})
+        job_id = await orch._queue.enqueue("lint", {"scope": "all"}, submitter="test:queue")
 
         with patch("synthadoc.core.orchestrator.make_provider", return_value=MagicMock()), \
              patch("synthadoc.agents.lint_agent.LintAgent") as MockLint:
@@ -439,7 +439,7 @@ async def test_run_lint_generic_exception_reraises(tmp_wiki):
     orch = Orchestrator(wiki_root=tmp_wiki, config=load_config())
     await orch.init()
     try:
-        job_id = await orch._queue.enqueue("lint", {"scope": "all"})
+        job_id = await orch._queue.enqueue("lint", {"scope": "all"}, submitter="test:queue")
 
         with patch("synthadoc.core.orchestrator.make_provider", return_value=MagicMock()), \
              patch("synthadoc.agents.lint_agent.LintAgent") as MockLint:
@@ -464,7 +464,7 @@ async def test_run_ingest_rate_limit_requeues_and_raises(tmp_wiki):
     orch = Orchestrator(wiki_root=tmp_wiki, config=load_config())
     await orch.init()
     try:
-        job_id = await orch._queue.enqueue("ingest", {"source": "https://example.com", "force": False})
+        job_id = await orch._queue.enqueue("ingest", {"source": "https://example.com", "force": False}, submitter="test:queue")
 
         # Build an exception with status_code=429
         rate_exc = Exception("rate limited")
@@ -475,7 +475,7 @@ async def test_run_ingest_rate_limit_requeues_and_raises(tmp_wiki):
         with patch("synthadoc.core.orchestrator.make_provider", return_value=MagicMock()), \
              patch("synthadoc.agents.ingest_agent.IngestAgent", return_value=mock_agent):
             with pytest.raises(Exception):
-                await orch._run_ingest(job_id, "https://example.com", auto_confirm=True)
+                await orch._run_ingest(job_id, "https://example.com", auto_confirm=True, submitter="test:queue")
     finally:
         await orch.close()
 
@@ -582,7 +582,7 @@ async def test_run_ingest_vector_embed_on_complete(tmp_wiki):
         )
         orch._store.write_page("new-page", page)
 
-        job_id = await orch._queue.enqueue("ingest", {"source": "https://ex.com", "force": False})
+        job_id = await orch._queue.enqueue("ingest", {"source": "https://ex.com", "force": False}, submitter="test:queue")
 
         result = IngestResult(source="https://ex.com")
         result.pages_created = ["new-page"]
@@ -600,7 +600,7 @@ async def test_run_ingest_vector_embed_on_complete(tmp_wiki):
         with patch("synthadoc.core.orchestrator.make_provider", return_value=MagicMock()), \
              patch("synthadoc.agents.ingest_agent.IngestAgent", return_value=mock_agent), \
              patch.object(orch._search, "schedule_embedding_sync") as schedule:
-            await orch._run_ingest(job_id, "https://ex.com", auto_confirm=True)
+            await orch._run_ingest(job_id, "https://ex.com", auto_confirm=True, submitter="test:queue")
 
         schedule.assert_called_once()
     finally:
@@ -1861,7 +1861,7 @@ async def test_run_faithfulness_empty_wiki_completes_job(tmp_wiki):
     orch = Orchestrator(wiki_root=tmp_wiki, config=load_config())
     await orch.init()
     try:
-        job_id = await orch._queue.enqueue("faithfulness", {})
+        job_id = await orch._queue.enqueue("faithfulness", {}, submitter="test:queue")
 
         with patch("synthadoc.providers.make_provider", return_value=MagicMock()):
             await orch._run_faithfulness(job_id)
@@ -1891,7 +1891,7 @@ async def test_run_faithfulness_with_page_slug_filter(tmp_wiki):
     orch = Orchestrator(wiki_root=tmp_wiki, config=load_config())
     await orch.init()
     try:
-        job_id = await orch._queue.enqueue("faithfulness", {"page_slug": "bell-labs"})
+        job_id = await orch._queue.enqueue("faithfulness", {"page_slug": "bell-labs"}, submitter="test:queue")
 
         with patch("synthadoc.providers.make_provider", return_value=MagicMock()), \
              patch("synthadoc.agents.citation_faithfulness_agent.FaithfulnessAuditAgent.run",
@@ -1919,7 +1919,7 @@ async def test_run_faithfulness_exception_fails_job(tmp_wiki):
     orch = Orchestrator(wiki_root=tmp_wiki, config=load_config())
     await orch.init()
     try:
-        job_id = await orch._queue.enqueue("faithfulness", {})
+        job_id = await orch._queue.enqueue("faithfulness", {}, submitter="test:queue")
 
         with patch("synthadoc.providers.make_provider",
                    side_effect=RuntimeError("no provider")):
@@ -1948,7 +1948,7 @@ async def test_run_faithfulness_stale_only_empty_stale(tmp_wiki):
     orch = Orchestrator(wiki_root=tmp_wiki, config=load_config())
     await orch.init()
     try:
-        job_id = await orch._queue.enqueue("faithfulness", {"stale_only": True})
+        job_id = await orch._queue.enqueue("faithfulness", {"stale_only": True}, submitter="test:queue")
 
         with patch("synthadoc.providers.make_provider", return_value=MagicMock()):
             await orch._run_faithfulness(job_id, stale_only=True)
@@ -1975,7 +1975,7 @@ async def test_run_faithfulness_exception_inside_try_fails_job(tmp_wiki):
     orch = Orchestrator(wiki_root=tmp_wiki, config=load_config())
     await orch.init()
     try:
-        job_id = await orch._queue.enqueue("faithfulness", {})
+        job_id = await orch._queue.enqueue("faithfulness", {}, submitter="test:queue")
 
         with patch("synthadoc.providers.make_provider", return_value=MagicMock()), \
              patch("synthadoc.agents.citation_faithfulness_agent.FaithfulnessAuditAgent.run",

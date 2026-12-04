@@ -268,7 +268,8 @@ async def tool_ingest_source(ctx: "WorkflowContext", source_path: str) -> dict:
         try:
             assert ctx.queue is not None
             job_id = await ctx.queue.enqueue(
-                "ingest", {"source": source_path, "force": True, "bust_cache": False}
+                "ingest", {"source": source_path, "force": True, "bust_cache": False},
+                submitter=ctx.submitter,
             )
             break
         except Exception as exc:  # noqa: BLE001
@@ -383,6 +384,7 @@ async def tool_run_lint(ctx: "WorkflowContext", scope: str = "all") -> dict:
                 "adversarial": False,
                 "lifecycle": True,
             },
+            submitter=ctx.submitter,
         )
     except Exception as exc:  # noqa: BLE001
         return {"error": str(exc)}
@@ -900,7 +902,8 @@ async def tool_run_scaffold(ctx: "WorkflowContext", domain: str) -> dict:
     )
     try:
         assert ctx.queue is not None
-        job_id = await ctx.queue.enqueue("scaffold", {"domain": domain})
+        job_id = await ctx.queue.enqueue(
+            "scaffold", {"domain": domain}, submitter=ctx.submitter)
     except Exception as exc:  # noqa: BLE001
         return {"error": str(exc)}
 
@@ -1269,6 +1272,7 @@ async def tool_run_scoped_lint(ctx: "WorkflowContext", slug: str) -> dict:
         job_id = await ctx.queue.enqueue(
             "lint",
             {"scope": "slug", "slug": slug, "adversarial": True, "lifecycle": False},
+            submitter=ctx.submitter,
         )
     except Exception as exc:  # noqa: BLE001
         return {"pass": False, "warnings_count": 0, "contradiction_note": None,

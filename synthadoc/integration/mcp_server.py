@@ -6,13 +6,21 @@ import os
 from contextvars import ContextVar
 from pathlib import Path
 
+from synthadoc.auth.keys import SCOPES
 from synthadoc.auth.path_view import hide_server_paths
 from synthadoc.auth.principal import principal_of
 from synthadoc.auth.scope_map import TOOL_SCOPES
+from synthadoc.core.queue import QueueFull
 
 # Whether the tool call now running may be told server paths. Set around each call, in the
 # call's own task, from the message's own request.
 _SHOW_PATHS: ContextVar[bool] = ContextVar("synthadoc_mcp_show_paths", default=True)
+
+# Who is enqueueing a job from this tool call, and what they may see (step 8). Over HTTP,
+# the caller's own subject/scopes; over stdio (no request — the local process, trusted like
+# the CLI), the defaults below, which mean "every job, and local:local for anything enqueued".
+_SUBMITTER: ContextVar[str] = ContextVar("synthadoc_mcp_submitter", default="local:local")
+_SCOPES: ContextVar[frozenset[str]] = ContextVar("synthadoc_mcp_scopes", default=frozenset(SCOPES))
 
 
 _EXPORTS_ONLY = ("output_path must be inside the wiki's exports/ folder. To write elsewhere, "
@@ -75,6 +83,8 @@ def create_mcp_server(orchestrator):
             except LookupError:
                 request = None
             show_paths = True
+            submitter = _SUBMITTER.get()      # "local:local" unless set below
+            scopes = _SCOPES.get()            # every scope unless set below
             # No HTTP request means stdio: the local process, trusted like the CLI. Over
             # HTTP the identity is the **sender's**, read from the message's own request.
             if request is not None:
@@ -83,11 +93,17 @@ def create_mcp_server(orchestrator):
                 if principal is None or needed is None or not principal.has_scope(needed):
                     raise ToolError("Not permitted")
                 show_paths = principal.has_scope("admin")
-            token = _SHOW_PATHS.set(show_paths)
+                submitter = principal.subject
+                scopes = principal.scopes
+            show_paths_token = _SHOW_PATHS.set(show_paths)
+            submitter_token = _SUBMITTER.set(submitter)
+            scopes_token = _SCOPES.set(scopes)
             try:
                 return await super().call_tool(name, arguments)
             finally:
-                _SHOW_PATHS.reset(token)
+                _SHOW_PATHS.reset(show_paths_token)
+                _SUBMITTER.reset(submitter_token)
+                _SCOPES.reset(scopes_token)
 
     mcp = _ScopedFastMCP(_server_name)
 
@@ -106,9 +122,13 @@ def create_mcp_server(orchestrator):
         """
         if not source or not source.strip():
             return {"error": "source must not be empty"}
-        job_id = await orchestrator.ingest(
-            source, max_results=max_results, max_source_chars=max_source_chars
-        )
+        try:
+            job_id = await orchestrator.ingest(
+                source, max_results=max_results, max_source_chars=max_source_chars,
+                owner=_SUBMITTER.get(),
+            )
+        except QueueFull:
+            return {"error": "queue is full, retry later"}
         return {"job_id": job_id, "source": source}
 
     @mcp.tool()
@@ -226,7 +246,10 @@ def create_mcp_server(orchestrator):
         """
         if scope != "all" and orchestrator._store.read_page(scope) is None:
             return {"error": "page not found", "slug": scope}
-        job_id = await orchestrator.lint(scope=scope)
+        try:
+            job_id = await orchestrator.lint(scope=scope, owner=_SUBMITTER.get())
+        except QueueFull:
+            return {"error": "queue is full, retry later"}
         return {"job_id": job_id, "scope": scope}
 
     @mcp.tool()

@@ -360,7 +360,43 @@ def test_scaffold_endpoint_enqueues_job(tmp_wiki):
             resp = client.post("/jobs/scaffold", json={"domain": "Canadian tax law"})
     assert resp.status_code == 200
     assert resp.json()["job_id"] == "scaf-01"
-    mock_enqueue.assert_awaited_once_with("scaffold", {"domain": "Canadian tax law"})
+    mock_enqueue.assert_awaited_once_with(
+        "scaffold", {"domain": "Canadian tax law"}, submitter="local:local")
+
+
+# ── QueueFull → 429 at every one of the 5 HTTP enqueue routes (step 8, 4.4) ──
+
+@pytest.mark.parametrize("method,path,body", [
+    ("post", "/jobs/ingest", {"source": "https://example.com/doc"}),
+    ("post", "/jobs/lint", {}),
+    ("post", "/jobs/scaffold", {"domain": "tax law"}),
+    ("post", "/audit/citations/faithfulness", {}),
+])
+def test_queue_full_maps_to_429_on_every_http_route(tmp_wiki, method, path, body):
+    """Every HTTP route that enqueues a job must turn QueueFull into a 429, not a 500."""
+    from synthadoc.integration.http_server import create_app
+    from synthadoc.core.queue import QueueFull
+
+    with patch("synthadoc.core.queue.JobQueue.enqueue",
+               new=AsyncMock(side_effect=QueueFull("local:local"))):
+        with TestClient(create_app(wiki_root=tmp_wiki)) as client:
+            resp = getattr(client, method)(path, json=body)
+    assert resp.status_code == 429
+
+
+def test_queue_full_maps_to_429_on_agent_ingest_route(tmp_wiki):
+    """/ingest (the agentic-tool ingest route) must also turn QueueFull into a 429."""
+    from synthadoc.integration.http_server import create_app
+    from synthadoc.core.queue import QueueFull
+
+    source = tmp_wiki / "raw_sources" / "doc.md"
+    source.parent.mkdir(parents=True, exist_ok=True)
+    source.write_text("content", encoding="utf-8")
+    with patch("synthadoc.core.queue.JobQueue.enqueue",
+               new=AsyncMock(side_effect=QueueFull("local:local"))):
+        with TestClient(create_app(wiki_root=tmp_wiki)) as client:
+            resp = client.post("/ingest", json={"source_path": str(source)})
+    assert resp.status_code == 429
 
 
 def test_scaffold_endpoint_rejects_empty_domain(tmp_wiki):
@@ -615,7 +651,7 @@ def test_enqueue_lint_adversarial_param_forwarded(tmp_wiki):
     app = create_app(wiki_root=tmp_wiki)
     enqueued = {}
 
-    async def capture_enqueue(op, payload):
+    async def capture_enqueue(op, payload, *, submitter=None):
         enqueued.update(payload)
         return "job-xyz"
 
@@ -1596,8 +1632,15 @@ def test_job_endpoints_redact_legacy_raw_errors_and_source_tokens(tmp_wiki):
 
     app = create_app(wiki_root=tmp_wiki)
     with TestClient(app) as client:
-        job_id = asyncio.run(app.state.orch.queue.enqueue(
-            "ingest", {"source": "https://h.example/feed?api_key=SECRET123&page=2"}))
+        # Enqueue through the live HTTP route rather than a separate asyncio.run() —
+        # a bare asyncio.run() here would touch JobQueue's lock from a second event
+        # loop while TestClient's own portal loop (running the worker loop) is still
+        # using it, which raises "bound to a different event loop".
+        enqueue_resp = client.post(
+            "/jobs/ingest",
+            json={"source": "https://h.example/feed?api_key=SECRET123&page=2"},
+        )
+        job_id = enqueue_resp.json()["job_id"]
         db = sqlite3.connect(str(tmp_wiki / ".synthadoc" / "jobs.db"))
         db.execute("UPDATE jobs SET status='dead', error=? WHERE id=?",
                    ("boom Authorization: Bearer abcdefgh12345678", job_id))

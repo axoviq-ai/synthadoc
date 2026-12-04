@@ -132,7 +132,7 @@ async def test_web_search_fanout_enqueue_is_fast(tmp_wiki):
     child_sources = [f"https://example.com/page-{i}" for i in range(20)]
 
     start = time.perf_counter()
-    await queue.enqueue_many("ingest", [{"source": url, "force": False} for url in child_sources])
+    await queue.enqueue_many("ingest", [{"source": url, "force": False} for url in child_sources], submitter="test:queue")
     elapsed = time.perf_counter() - start
 
     assert elapsed < 5.0, f"Enqueueing 20 child jobs took {elapsed:.2f}s — exceeds 5s SLO"
@@ -202,7 +202,7 @@ async def test_web_search_fanout_processing_is_fast(tmp_wiki):
     # Enqueue 20 child ingest jobs (simulating web search fan-out)
     urls = [f"https://example.com/page-{i}" for i in range(20)]
     for url in urls:
-        await queue.enqueue("ingest", {"source": url, "force": False})
+        await queue.enqueue("ingest", {"source": url, "force": False}, submitter="test:queue")
 
     # Process all jobs through IngestAgent with mocked provider and skill
     import asyncio

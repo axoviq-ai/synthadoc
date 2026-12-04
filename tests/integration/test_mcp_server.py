@@ -920,7 +920,8 @@ async def test_mcp_ingest_calls_ingest_without_auto_confirm(mock_orch):
         result = await mcp._tool_manager.call_tool(
             "synthadoc_ingest", {"source": "paper.pdf"}, convert_result=False
         )
-    mock_ingest.assert_called_once_with("paper.pdf", max_results=None, max_source_chars=None)
+    mock_ingest.assert_called_once_with(
+        "paper.pdf", max_results=None, max_source_chars=None, owner="local:local")
     assert result["job_id"] == "job-abc"
 
 
@@ -961,8 +962,38 @@ async def test_mcp_lint_all_scope_skips_page_check(mock_orch):
             "synthadoc_lint", {"scope": "all"}, convert_result=False
         )
     mock_read.assert_not_called()  # read_page must not be called for scope="all"
-    mock_lint.assert_called_once_with(scope="all")
+    mock_lint.assert_called_once_with(scope="all", owner="local:local")
     assert result["job_id"] == "job-lint"
+
+
+# ── QueueFull surfaces as an error dict, not an exception (step 8, 4.4) ──────
+
+@pytest.mark.asyncio
+async def test_mcp_ingest_queue_full_returns_error_dict(mock_orch):
+    from synthadoc.integration.mcp_server import create_mcp_server
+    from synthadoc.core.queue import QueueFull
+    mcp = create_mcp_server(mock_orch)
+    with patch("synthadoc.core.orchestrator.Orchestrator.ingest",
+               new=AsyncMock(side_effect=QueueFull("local:local"))):
+        result = await mcp._tool_manager.call_tool(
+            "synthadoc_ingest", {"source": "paper.pdf"}, convert_result=False
+        )
+    assert "error" in result
+    assert "queue is full" in result["error"].lower()
+
+
+@pytest.mark.asyncio
+async def test_mcp_lint_queue_full_returns_error_dict(mock_orch):
+    from synthadoc.integration.mcp_server import create_mcp_server
+    from synthadoc.core.queue import QueueFull
+    mcp = create_mcp_server(mock_orch)
+    with patch("synthadoc.core.orchestrator.Orchestrator.lint",
+               new=AsyncMock(side_effect=QueueFull("local:local"))):
+        result = await mcp._tool_manager.call_tool(
+            "synthadoc_lint", {"scope": "all"}, convert_result=False
+        )
+    assert "error" in result
+    assert "queue is full" in result["error"].lower()
 
 
 # ── Wiki name injection ───────────────────────────────────────────────────────
