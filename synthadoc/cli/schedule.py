@@ -50,6 +50,23 @@ def _normalise(op: str) -> str:
     return "lint run" if op.strip() == "lint" else op
 
 
+def _secret_errors():
+    """SecretStoreError and IntegrityError, imported lazily like the rest of this
+    module's dependencies — the exception tuple to catch around a call that may sign
+    an entry (add/apply with enforcement on, confirm always)."""
+    from synthadoc.security.integrity import IntegrityError
+    from synthadoc.security.secret_store import SecretStoreError
+    return (SecretStoreError, IntegrityError)
+
+
+def _secret_error(exc: Exception) -> None:
+    """The design promised a clear CLI message for add, apply and confirm when the
+    signing key cannot be read or created — not a raw traceback (Peter's review)."""
+    message = getattr(exc, "public_message", str(exc))
+    hint = getattr(exc, "hint", "")
+    E.cli_error(E.SCHED_SECRET_UNAVAILABLE, message, hint)
+
+
 @schedule_app.command("add")
 def add_cmd(
     op: str = typer.Option(..., "--op", help="synthadoc operation (e.g. 'lint run')"),
@@ -77,7 +94,10 @@ def add_cmd(
             "directory may run unattended. See `synthadoc schedule add --help`.",
         )
     sched = Scheduler(wiki=wiki, wiki_root=str(root), enforce=enforce)
-    entry_id = sched.add(op=op, cron=cron)
+    try:
+        entry_id = sched.add(op=op, cron=cron)
+    except _secret_errors() as exc:
+        _secret_error(exc)
     typer.echo(f"Scheduled: {entry_id}")
 
 
@@ -148,7 +168,10 @@ def apply_cmd(wiki: Optional[str] = typer.Option(None, "--wiki", "-w")) -> None:
                     "file or directory may run unattended.",
                 )
     sched = Scheduler(wiki=wiki, wiki_root=str(root), enforce=cfg.auth.enforce)
-    ids = sched.apply(jobs)
+    try:
+        ids = sched.apply(jobs)
+    except _secret_errors() as exc:
+        _secret_error(exc)
     for entry_id in ids:
         typer.echo(f"Registered: {entry_id}")
 
@@ -181,6 +204,8 @@ def confirm_cmd(
     except ScheduleConfirmError as exc:
         E.cli_error(E.SCHED_CONFIRM_FAILED, str(exc),
                    "Fix or remove the entry in schedules.json, then try again.")
+    except _secret_errors() as exc:
+        _secret_error(exc)
     for cid in confirmed:
         typer.echo(f"Confirmed: {cid}")
 

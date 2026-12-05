@@ -3,6 +3,8 @@
 import subprocess
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
 from typer.testing import CliRunner
 from synthadoc.cli.main import app
 
@@ -278,3 +280,58 @@ def test_schedule_apply_registers_jobs(tmp_path):
         result = runner.invoke(app, ["schedule", "apply", "--wiki", str(wiki)])
     assert result.exit_code == 0, result.output
     assert "sched-002" in result.output
+
+
+# ── Peter's review: a clear message, not a raw traceback, when the signing key can't
+# be read or created (reproduced directly with a relative SYNTHADOC_HOME) ───────────
+
+@pytest.mark.parametrize("cmd,sched_method", [
+    (["schedule", "add", "--op", "lint run", "--cron", "0 * * * *"], "add"),
+    (["schedule", "confirm"], "confirm"),
+])
+def test_schedule_add_and_confirm_report_secret_store_errors_cleanly(tmp_path, cmd, sched_method):
+    from synthadoc.security.secret_store import SecretStoreError
+    wiki = _make_wiki(tmp_path, enforce=True)
+    mock_sched = MagicMock()
+    getattr(mock_sched, sched_method).side_effect = SecretStoreError(
+        "detail with a local path", "Set SYNTHADOC_HOME to an absolute path outside the wiki.")
+    with patch("synthadoc.core.scheduler.Scheduler", return_value=mock_sched):
+        result = runner.invoke(app, cmd + ["--wiki", str(wiki)])
+    assert result.exit_code != 0
+    assert "Traceback" not in result.output
+    assert "ERR-SCHED-003" in result.output
+    assert "Set SYNTHADOC_HOME" in result.output
+
+
+def test_schedule_apply_reports_secret_store_errors_cleanly(tmp_path):
+    from synthadoc.security.secret_store import SecretStoreError
+    wiki = _make_wiki(tmp_path)
+    (wiki / ".synthadoc" / "config.toml").write_text(
+        '[wiki]\ndomain = "Test"\n[server]\nport = 7070\n[auth]\nenforce = true\n'
+        '[[schedule.jobs]]\nop = "lint run"\ncron = "0 0 * * *"\n',
+        encoding="utf-8",
+    )
+    mock_sched = MagicMock()
+    mock_sched.apply.side_effect = SecretStoreError(
+        "detail with a local path", "Set SYNTHADOC_HOME to an absolute path outside the wiki.")
+    with patch("synthadoc.core.scheduler.Scheduler", return_value=mock_sched):
+        result = runner.invoke(app, ["schedule", "apply", "--wiki", str(wiki)])
+    assert result.exit_code != 0
+    assert "Traceback" not in result.output
+    assert "ERR-SCHED-003" in result.output
+
+
+def test_schedule_add_reports_integrity_errors_cleanly(tmp_path):
+    from synthadoc.security.integrity import IntegrityError
+    wiki = _make_wiki(tmp_path, enforce=True)
+    mock_sched = MagicMock()
+    mock_sched.add.side_effect = IntegrityError(
+        "the signing key is shorter than 16 bytes",
+        "Delete the key so a new one is created, then re-sign the entries.")
+    with patch("synthadoc.core.scheduler.Scheduler", return_value=mock_sched):
+        result = runner.invoke(app, [
+            "schedule", "add", "--op", "lint run", "--cron", "0 * * * *", "--wiki", str(wiki),
+        ])
+    assert result.exit_code != 0
+    assert "Traceback" not in result.output
+    assert "ERR-SCHED-003" in result.output

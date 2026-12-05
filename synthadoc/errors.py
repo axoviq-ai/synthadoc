@@ -183,8 +183,9 @@ QUERY_TIMEOUT = "ERR-QUERY-001"  # LLM synthesis timed out; retry the query
 JOB_NOT_FOUND = "ERR-JOB-001"   # Job ID does not exist in jobs.db
 
 # ── Scheduled operations ───────────────────────────────────────────────────────
-SCHED_NOT_ALLOWED    = "ERR-SCHED-001"  # op is not on the scheduler's allowlist
-SCHED_CONFIRM_FAILED = "ERR-SCHED-002"  # schedule confirm could not verify an entry
+SCHED_NOT_ALLOWED       = "ERR-SCHED-001"  # op is not on the scheduler's allowlist
+SCHED_CONFIRM_FAILED    = "ERR-SCHED-002"  # schedule confirm could not verify an entry
+SCHED_SECRET_UNAVAILABLE = "ERR-SCHED-003"  # the signing key could not be read or created
 
 # ── Agent ─────────────────────────────────────────────────────────────────────
 AGENT_FAILED = "ERR-AGENT-001"  # LLM agent call failed (empty response, bad JSON, timeout)
