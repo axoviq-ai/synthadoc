@@ -227,10 +227,20 @@ def test_schedule_list_includes_state_creator_scopes_and_tag(tmp_path):
 # The upgrade path itself (rev. 4, required fix 1)
 # ------------------------------------------------------------------
 
+def _mock_orch():
+    from unittest.mock import AsyncMock, MagicMock
+    orch = MagicMock()
+    orch._queue = MagicMock()
+    orch._queue.enqueue = AsyncMock(return_value="job-001")
+    orch._cfg = MagicMock()
+    orch._cfg.wiki.domain = "Test Domain"
+    return orch
+
+
 async def test_upgrade_path_entry_made_off_confirmed_then_fired_with_enforcement_on(tmp_path):
     """An entry created while enforcement was off, then confirmed, then fired after
     enforcement is turned on, must actually run — not be suspended for scopes=''."""
-    from unittest.mock import AsyncMock, patch, MagicMock
+    from unittest.mock import AsyncMock
     from synthadoc.core.scheduler import _run_scheduled_job
 
     sched = Scheduler(wiki="w", wiki_root=str(tmp_path), enforce=False)
@@ -240,13 +250,13 @@ async def test_upgrade_path_entry_made_off_confirmed_then_fired_with_enforcement
     assert entry["scopes"] == "admin,operate,read,write"  # not "" (the bug this fix closes)
 
     audit_db = AsyncMock()
-    mock_proc = MagicMock()
-    mock_proc.returncode = 0
-    mock_proc.communicate = AsyncMock(return_value=(b"ok", b""))
-    with patch("asyncio.create_subprocess_exec", AsyncMock(return_value=mock_proc)):
-        await _run_scheduled_job(entry, "w", tmp_path, audit_db, job_timeout_seconds=30,
-                                 enforce=True)
+    orch = _mock_orch()
+    await _run_scheduled_job(entry, "w", tmp_path, audit_db, job_timeout_seconds=30,
+                             enforce=True, orch=orch)
     audit_db.record_scheduled_run_start.assert_awaited_once()
+    orch._queue.enqueue.assert_awaited_once()
+    assert orch._queue.enqueue.call_args.args[0] == "lint"
+    assert orch._queue.enqueue.call_args.kwargs["submitter"] == f"schedule:{entry_id}"
     call = audit_db.record_scheduled_run_finish.call_args
     assert call.args[1] == "success"
 
@@ -254,7 +264,7 @@ async def test_upgrade_path_entry_made_off_confirmed_then_fired_with_enforcement
 async def test_legacy_entry_no_creator_key_confirmed_then_fired_with_enforcement_on(tmp_path):
     """A genuinely legacy entry (no creator/scopes/tag key at all) must also survive
     confirm + firing under enforcement, same as the newer-default case above."""
-    from unittest.mock import AsyncMock, patch, MagicMock
+    from unittest.mock import AsyncMock
     from synthadoc.core.scheduler import _run_scheduled_job
 
     sched = Scheduler(wiki="w", wiki_root=str(tmp_path))
@@ -263,14 +273,51 @@ async def test_legacy_entry_no_creator_key_confirmed_then_fired_with_enforcement
     entry = _raw(tmp_path)[0]
 
     audit_db = AsyncMock()
-    mock_proc = MagicMock()
-    mock_proc.returncode = 0
-    mock_proc.communicate = AsyncMock(return_value=(b"ok", b""))
-    with patch("asyncio.create_subprocess_exec", AsyncMock(return_value=mock_proc)):
-        await _run_scheduled_job(entry, "w", tmp_path, audit_db, job_timeout_seconds=30,
-                                 enforce=True)
+    orch = _mock_orch()
+    await _run_scheduled_job(entry, "w", tmp_path, audit_db, job_timeout_seconds=30,
+                             enforce=True, orch=orch)
+    orch._queue.enqueue.assert_awaited_once_with(
+        "scaffold", {"domain": "Test Domain"}, submitter="schedule:sched-legacy")
     call = audit_db.record_scheduled_run_finish.call_args
     assert call.args[1] == "success"
+
+
+async def test_passing_entry_with_enforcement_on_dispatches_in_process_not_subprocess(tmp_path):
+    """Once enforcement is on, a passing entry is never a subprocess attempt — even one
+    that would have succeeded there too (step 7 design doc rev. 3/4: 'nothing runs as a
+    subprocess once enforcement is on')."""
+    from unittest.mock import AsyncMock, patch
+    from synthadoc.core.scheduler import _run_scheduled_job
+
+    sched = Scheduler(wiki="w", wiki_root=str(tmp_path), enforce=True)
+    entry_id = sched.add(op="lint run", cron="0 2 * * *")
+    entry = _raw(tmp_path)[0]
+
+    audit_db = AsyncMock()
+    orch = _mock_orch()
+    with patch("asyncio.create_subprocess_exec", AsyncMock()) as mock_exec:
+        await _run_scheduled_job(entry, "w", tmp_path, audit_db, job_timeout_seconds=30,
+                                 enforce=True, orch=orch)
+    mock_exec.assert_not_called()
+    orch._queue.enqueue.assert_awaited_once()
+
+
+async def test_enforcement_on_without_orch_skips_rather_than_subprocessing(tmp_path):
+    """orch=None with enforcement on and a passing entry is a wiring bug, not a reason to
+    fall back to the subprocess path (which would 401 anyway)."""
+    from unittest.mock import AsyncMock, patch
+    from synthadoc.core.scheduler import _run_scheduled_job
+
+    sched = Scheduler(wiki="w", wiki_root=str(tmp_path), enforce=True)
+    sched.add(op="lint run", cron="0 2 * * *")
+    entry = _raw(tmp_path)[0]
+
+    audit_db = AsyncMock()
+    with patch("asyncio.create_subprocess_exec", AsyncMock()) as mock_exec:
+        await _run_scheduled_job(entry, "w", tmp_path, audit_db, job_timeout_seconds=30,
+                                 enforce=True, orch=None)
+    mock_exec.assert_not_called()
+    audit_db.record_scheduled_run_start.assert_not_awaited()
 
 
 # ------------------------------------------------------------------

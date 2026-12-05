@@ -9,9 +9,7 @@ import typer
 
 from synthadoc.cli.main import app
 from synthadoc.cli._http import get, post
-
-_SUPPORTED = {".md", ".txt", ".pdf", ".docx", ".pptx", ".xlsx", ".csv",
-              ".png", ".jpg", ".jpeg", ".webp", ".gif", ".tiff"}
+from synthadoc.core.schedule_dispatch import _SUPPORTED
 
 # Intent-phrase prefixes that are valid non-file sources (matched case-insensitively)
 _INTENT_PREFIXES = (

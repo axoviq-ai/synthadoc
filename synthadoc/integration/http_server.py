@@ -1108,7 +1108,7 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
         scheduler = asyncio.create_task(
             run_scheduler_loop(wiki_root.name, wiki_root, audit_db,
                                job_timeout_seconds=cfg.server.job_timeout_seconds,
-                               enforce=cfg.auth.enforce)
+                               enforce=cfg.auth.enforce, orch=orch)
         )
         scan_loop = asyncio.create_task(
             _run_sensitive_scan_loop(
@@ -2001,42 +2001,10 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
 
     @app.post("/jobs/ingest")
     async def enqueue_ingest(request: Request, req: IngestRequest):
-        from pathlib import Path as _Path
-        from synthadoc.agents.skill_agent import SkillAgent
-        source = req.source
-        # Normalise backslash URLs so Windows-pasted forms (e.g. "https:\example.com\path")
-        # are stored as proper URLs and are not mistakenly path-resolved.
-        from synthadoc.agents.skill_agent import _normalize_url
-        _normalised = _normalize_url(source)
-        if _normalised.lower().startswith(("http://", "https://")):
-            source = _normalised
-        if SkillAgent().needs_path_resolution(source):
-            p = _Path(source)
-            if not p.is_absolute():
-                import re as _re
-                _WIN_PATH_RE = _re.compile(r'^[A-Za-z][:\\]')
-                if _WIN_PATH_RE.match(source):
-                    # Windows absolute path received by a Linux server (e.g. inside Docker).
-                    # Path("C:\\...").is_absolute() is False on Linux, so detect explicitly.
-                    # Strip drive letter and backslashes, then suffix-match against wiki_root.
-                    _norm = source.replace('\\', '/')
-                    _parts = [s for s in _norm.split('/') if s and not s.endswith(':')]
-                    _resolved = None
-                    for _i in range(len(_parts)):
-                        _candidate = wiki_root.joinpath(*_parts[_i:])
-                        if _candidate.exists():
-                            _resolved = _candidate
-                            break
-                    source = str(_resolved.resolve()) if _resolved else source
-                else:
-                    # Resolve vault-relative paths (e.g. "raw_sources/file.pdf") against
-                    # wiki root so they work regardless of server working directory.
-                    source = str((wiki_root / source).resolve())
-        payload: dict = {"source": source, "force": req.force}
-        if req.max_results is not None:
-            payload["max_results"] = req.max_results
-        if req.max_source_chars is not None:
-            payload["max_source_chars"] = req.max_source_chars
+        from synthadoc.core.schedule_dispatch import build_ingest_payload
+        payload = build_ingest_payload(req.source, wiki_root, force=req.force,
+                                       max_results=req.max_results,
+                                       max_source_chars=req.max_source_chars)
         try:
             job_id = await app.state.orch.queue.enqueue(
                 "ingest", payload, submitter=principal_of(request.scope).subject)
@@ -2046,14 +2014,10 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
 
     @app.post("/jobs/lint")
     async def enqueue_lint(request: Request, req: LintRequest):
-        payload: dict = {
-            "scope": req.scope,
-            "auto_resolve": req.auto_resolve,
-            "adversarial": req.adversarial,
-            "lifecycle": req.lifecycle,
-        }
-        if req.check_url_availability is not None:
-            payload["check_url_availability"] = req.check_url_availability
+        from synthadoc.core.schedule_dispatch import build_lint_payload
+        payload = build_lint_payload(req.scope, auto_resolve=req.auto_resolve,
+                                     adversarial=req.adversarial, lifecycle=req.lifecycle,
+                                     check_url_availability=req.check_url_availability)
         try:
             job_id = await app.state.orch.queue.enqueue(
                 "lint", payload, submitter=principal_of(request.scope).subject)

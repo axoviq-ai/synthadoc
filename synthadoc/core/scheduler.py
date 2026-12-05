@@ -283,9 +283,11 @@ class Scheduler:
 
 async def run_scheduler_loop(
     wiki: str, wiki_root: Path, audit_db: "AuditDB", job_timeout_seconds: int,
-    enforce: bool = False,
+    enforce: bool = False, orch: object = None,
 ) -> None:
-    """Asyncio background task: fire scheduled jobs at their cron times."""
+    """Asyncio background task: fire scheduled jobs at their cron times. *orch* is the live
+    Orchestrator, used only to dispatch a passing entry in-process once enforcement is on
+    (step 7 design doc, 4.5) — never touched with enforce off."""
     while True:
         now = datetime.now()
         sleep_secs = max(1.0, 60.0 - now.second - now.microsecond / 1_000_000)
@@ -298,7 +300,7 @@ async def run_scheduler_loop(
                 if _matches_cron(entry.get("cron", ""), now):
                     task = asyncio.create_task(
                         _run_scheduled_job(entry, wiki, wiki_root, audit_db, job_timeout_seconds,
-                                           enforce)
+                                           enforce, orch)
                     )
                     _running_tasks.add(task)
                     task.add_done_callback(_running_tasks.discard)
@@ -326,19 +328,116 @@ async def _kill_and_drain_proc(proc: object) -> None:
         pass
 
 
+def _int_option(value: Optional[str]) -> Optional[int]:
+    """parse_schedulable already validated this is a positive integer at add/confirm
+    time (4.3) — never left to fail here, at fire time."""
+    return int(value) if value is not None else None
+
+
+async def _wait_for_jobs(orch: object, job_ids: list[str], job_timeout_seconds: int) -> tuple[str, str]:
+    """Poll every 2s (cli/lint.py's own polling convention) until each job reaches a
+    terminal status or job_timeout_seconds elapses. "success" only if every job completed."""
+    from synthadoc.core.queue import JobStatus
+    deadline = time.monotonic() + job_timeout_seconds
+    final: dict[str, JobStatus] = {}
+    for job_id in job_ids:
+        while job_id not in final:
+            job = await orch._queue.get_job(job_id)
+            if job is not None and job.status.is_terminal:
+                final[job_id] = job.status
+                break
+            if time.monotonic() >= deadline:
+                return "failed", f"timed out after {job_timeout_seconds}s waiting on {job_id}"
+            await asyncio.sleep(2.0)
+    if all(status == JobStatus.COMPLETED for status in final.values()):
+        return "success", "completed: " + ", ".join(job_ids)
+    failed = [jid for jid, st in final.items() if st != JobStatus.COMPLETED]
+    return "failed", "job(s) did not complete: " + ", ".join(failed)
+
+
+async def _dispatch_in_process(
+    parsed: ScheduledCommand, orch: object, wiki_root: Path, submitter: str,
+    job_timeout_seconds: int,
+) -> tuple[str, str]:
+    """Enqueue *parsed* in-process via orch._queue, using the same payload builders
+    POST /jobs/ingest and POST /jobs/lint use (step 7 design doc, 4.5) — never
+    orchestrator.ingest()/.lint(), which build smaller, chat/MCP-only payloads."""
+    from synthadoc.core.queue import QueueFull
+    from synthadoc.core.schedule_dispatch import (
+        BatchDirectoryOutsideWiki, build_ingest_payload, build_lint_payload,
+        expand_batch_sources,
+    )
+    job_ids: list[str] = []
+    if parsed.command == ("ingest",):
+        force = "--force" in parsed.flags
+        max_results = _int_option(parsed.options.get("--max-results") or parsed.options.get("-n"))
+        max_source_chars = _int_option(parsed.options.get("--max-source-chars"))
+        if "--batch" in parsed.flags:
+            try:
+                sources = expand_batch_sources(wiki_root, parsed.arguments[0])
+            except BatchDirectoryOutsideWiki:
+                return "failed", "batch directory is outside the wiki"
+        else:
+            sources = parsed.arguments
+        enqueued = 0
+        try:
+            for s in sources:
+                payload = build_ingest_payload(s, wiki_root, force=force,
+                                               max_results=max_results,
+                                               max_source_chars=max_source_chars)
+                job_ids.append(await orch._queue.enqueue("ingest", payload, submitter=submitter))
+                enqueued += 1
+        except QueueFull:
+            # Caught, not left as a generic failure (step 7 design doc rev. 3, point 4):
+            # enqueue_many's cap exemption is for worker-spawned children, not a top-level
+            # scheduled submission, so it is not used here to make this all-or-nothing.
+            return "failed", f"{enqueued} of {len(sources)} enqueued (queue full for this schedule)"
+    elif parsed.command == ("lint", "run"):
+        payload = build_lint_payload(
+            parsed.options.get("--scope", "all"),
+            auto_resolve="--auto-resolve" in parsed.flags,
+            adversarial="--no-adversarial" not in parsed.flags,
+            lifecycle="--no-lifecycle" not in parsed.flags,
+            check_url_availability=True if "--check-urls" in parsed.flags else None)
+        try:
+            job_ids.append(await orch._queue.enqueue("lint", payload, submitter=submitter))
+        except QueueFull as exc:
+            return "failed", f"queue is full for this schedule: {exc}"
+    else:  # ("scaffold",)
+        domain = getattr(orch, "_cfg", None)
+        domain = getattr(getattr(domain, "wiki", None), "domain", "") or ""
+        if not domain.strip():
+            return "failed", "scaffold domain is blank"
+        try:
+            job_ids.append(
+                await orch._queue.enqueue("scaffold", {"domain": domain}, submitter=submitter))
+        except QueueFull as exc:
+            return "failed", f"queue is full for this schedule: {exc}"
+
+    if "--wait" in parsed.flags:
+        return await _wait_for_jobs(orch, job_ids, job_timeout_seconds)
+    return "success", "enqueued: " + ", ".join(job_ids)
+
+
 async def _run_scheduled_job(
     entry: dict, wiki: str, wiki_root: Path, audit_db: "AuditDB",
-    job_timeout_seconds: int, enforce: bool = False,
+    job_timeout_seconds: int, enforce: bool = False, orch: object = None,
 ) -> None:
     """Execute one scheduled job and record the result in the audit DB.
 
     With [auth] enforce on, an op that is not on the allowlist, an untagged or tampered
     entry, or a suspended creator is skipped and logged — never attempted, as a subprocess
-    or otherwise (step 7 design doc, 4.3/4.4). With enforce off, every entry still runs
-    exactly as today, allowlisted or not, tagged or not.
+    or otherwise (step 7 design doc, 4.3/4.4). A passing entry is dispatched in-process via
+    *orch* (4.5) — nothing runs as a subprocess once enforcement is on; if *orch* was not
+    supplied (a startup wiring bug, not a per-entry problem), the entry is skipped and
+    logged rather than falling back to the subprocess path, which would 401 anyway.
+
+    With enforce off, every entry still runs exactly as today: subprocess, allowlisted or
+    not, tagged or not.
     """
     op = entry["op"]
     entry_id = entry["id"]
+    parsed = None
 
     if enforce:
         parsed = parse_schedulable(op)
@@ -355,12 +454,41 @@ async def _run_scheduled_job(
         if not valid_creator or not _op_scope_ok(parsed, snapshot_scopes):
             logger.warning("[schedule] %s  skipped: creator is suspended", entry_id)
             return
+        if orch is None:
+            logger.error(
+                "[schedule] %s  skipped: enforcement is on but no orchestrator was given to "
+                "the scheduler loop — a startup wiring bug, not a per-entry issue", entry_id)
+            return
 
     run_id = f"run-{uuid.uuid4().hex[:8]}"
     await audit_db.record_scheduled_run_start(run_id, op, wiki, entry_id)
     logger.info("[schedule] %s  %s  starting", run_id, op)
-
     t0 = time.monotonic()
+
+    if enforce:
+        submitter = f"schedule:{entry_id}"
+        try:
+            status, detail = await _dispatch_in_process(
+                parsed, orch, wiki_root, submitter, job_timeout_seconds)
+        except Exception as exc:
+            duration = time.monotonic() - t0
+            detail = redact_text(str(exc))
+            await audit_db.record_scheduled_run_finish(run_id, "failed", duration, detail)
+            logger.error("[schedule] %s  %s  failed: %s", run_id, op, detail)
+            return
+        duration = time.monotonic() - t0
+        # record_scheduled_run_finish's output/error columns hold the enqueued job ids (or
+        # what went wrong) for an in-process run — there is no subprocess output to record
+        # (step 7 design doc rev. 3, point 13); redacted the same way subprocess output is.
+        out = _truncate_output(redact_text(detail))
+        if status == "success":
+            await audit_db.record_scheduled_run_finish(run_id, "success", duration, output=out)
+            logger.info("[schedule] %s  %s  %.1fs  success", run_id, op, duration)
+        else:
+            await audit_db.record_scheduled_run_finish(run_id, "failed", duration, out)
+            logger.warning("[schedule] %s  %s  %.1fs  failed (%s)", run_id, op, duration, out)
+        return
+
     proc = None
     try:
         proc = await asyncio.create_subprocess_exec(
