@@ -46,7 +46,7 @@ def test_hashes_have_the_documented_prefix_and_parameters(monkeypatch):
     assert passwords.hash_password(PASSWORD).startswith("$scrypt$ln=16,r=8,p=2$")
     monkeypatch.undo()
     pytest.importorskip("argon2")
-    assert passwords.hash_password(PASSWORD).startswith("$argon2id$v=19$m=19456,t=2,p=1$")
+    assert passwords.hash_password(PASSWORD).startswith("$argon2id$v=19$m=47104,t=2,p=1$")
 
 
 def test_salts_differ(no_argon2):
@@ -148,3 +148,19 @@ def test_a_password_that_cannot_be_encoded_is_simply_wrong_on_every_platform(mon
 def test_hashing_a_password_that_cannot_be_encoded_is_a_clear_error(no_argon2):
     with pytest.raises(ValueError, match="cannot be stored"):
         passwords.hash_password(UNENCODABLE)
+
+
+def test_an_argon2_hash_at_the_old_minimum_still_verifies_and_is_marked_for_rehash():
+    argon2 = pytest.importorskip("argon2")
+    old = argon2.PasswordHasher(time_cost=2, memory_cost=19456, parallelism=1).hash(PASSWORD)
+    assert passwords.verify_password(PASSWORD, old) == Verdict(True, True)
+    assert passwords.verify_password("not " + PASSWORD, old) == Verdict(False, False)
+    current = passwords.hash_password(PASSWORD)
+    assert passwords.verify_password(PASSWORD, current) == Verdict(True, False)
+
+
+def test_the_argon2_cost_is_the_documented_46_mib_two_passes_one_lane():
+    pytest.importorskip("argon2")
+    assert (passwords.ARGON2_MEMORY_KIB, passwords.ARGON2_TIME, passwords.ARGON2_PARALLELISM) == (47104, 2, 1)
+    # the limit on what a stored row may ask for stays comfortably above what we write
+    assert passwords._MAX_ARGON2_MEMORY_KIB >= 4 * passwords.ARGON2_MEMORY_KIB
