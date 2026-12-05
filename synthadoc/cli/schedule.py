@@ -35,6 +35,38 @@ def _resolve_and_validate(wiki: Optional[str]) -> Path:
     return root
 
 
+def _load_enforce(root: Path) -> bool:
+    from synthadoc.config import load_config
+    try:
+        cfg = load_config(project_config=root / ".synthadoc" / "config.toml")
+    except E.ConfigError as exc:
+        E.cli_error(exc.code, str(exc), exc.hint)
+    return cfg.auth.enforce
+
+
+def _normalise(op: str) -> str:
+    """"lint" alone needs its subcommand to mean anything — same convenience chat's
+    schedule_add already applies before checking the allowlist."""
+    return "lint run" if op.strip() == "lint" else op
+
+
+def _secret_errors():
+    """SecretStoreError and IntegrityError, imported lazily like the rest of this
+    module's dependencies — the exception tuple to catch around a call that may sign
+    an entry (add/apply with enforcement on, confirm always)."""
+    from synthadoc.security.integrity import IntegrityError
+    from synthadoc.security.secret_store import SecretStoreError
+    return (SecretStoreError, IntegrityError)
+
+
+def _secret_error(exc: Exception) -> None:
+    """The design promised a clear CLI message for add, apply and confirm when the
+    signing key cannot be read or created — not a raw traceback (Peter's review)."""
+    message = getattr(exc, "public_message", str(exc))
+    hint = getattr(exc, "hint", "")
+    E.cli_error(E.SCHED_SECRET_UNAVAILABLE, message, hint)
+
+
 @schedule_app.command("add")
 def add_cmd(
     op: str = typer.Option(..., "--op", help="synthadoc operation (e.g. 'lint run')"),
@@ -45,9 +77,27 @@ def add_cmd(
     from synthadoc.cli._wiki import resolve_wiki
     wiki = resolve_wiki(wiki)
     from synthadoc.core.scheduler import Scheduler
+    from synthadoc.core.schedule_ops import parse_schedulable
     root = _resolve_and_validate(wiki)
-    sched = Scheduler(wiki=wiki, wiki_root=str(root))
-    entry_id = sched.add(op=op, cron=cron)
+    op = _normalise(op)
+    enforce = _load_enforce(root)
+    # Enforcement off: neither check runs, in the scheduler or here (design doc, 4.3) —
+    # every entry still fires exactly as today, allowlisted or not. Peter's review (merge
+    # blocker 1) caught this gating missing: the allowlist check must not run unless
+    # enforcement is actually on, or every existing user who has never turned auth on
+    # would suddenly have schedule add refuse ops it accepts on main today.
+    if enforce and parse_schedulable(op) is None:
+        E.cli_error(
+            E.SCHED_NOT_ALLOWED,
+            f"{op!r} is not on the scheduler's allowlist.",
+            "Only `lint run`, `scaffold`, and `ingest` of a URL, search, or in-wiki file or "
+            "directory may run unattended. See `synthadoc schedule add --help`.",
+        )
+    sched = Scheduler(wiki=wiki, wiki_root=str(root), enforce=enforce)
+    try:
+        entry_id = sched.add(op=op, cron=cron)
+    except _secret_errors() as exc:
+        _secret_error(exc)
     typer.echo(f"Scheduled: {entry_id}")
 
 
@@ -58,17 +108,20 @@ def list_cmd(wiki: Optional[str] = typer.Option(None, "--wiki", "-w")) -> None:
     wiki = resolve_wiki(wiki)
     from synthadoc.core.scheduler import Scheduler
     root = _resolve_and_validate(wiki)
-    sched = Scheduler(wiki=wiki, wiki_root=str(root))
+    sched = Scheduler(wiki=wiki, wiki_root=str(root), enforce=_load_enforce(root))
     entries = sched.list()
     if not entries:
         typer.echo("No scheduled jobs found.")
         return
-    typer.echo(f"{'ID':<20} {'Schedule':<18} {'Next Run':<20} {'Last Run':<20} {'Last Result':<14} Command")
-    typer.echo("-" * 110)
+    typer.echo(
+        f"{'ID':<20} {'Schedule':<18} {'Next Run':<20} {'Last Run':<20} {'Last Result':<14}"
+        f" {'State':<11} Command"
+    )
+    typer.echo("-" * 122)
     for e in entries:
         typer.echo(
             f"{e.id:<20} {(e.cron or '—'):<18} {(e.next_run or '—'):<20}"
-            f" {(e.last_run or '—'):<20} {(e.last_result or '—'):<14} {e.op}"
+            f" {(e.last_run or '—'):<20} {(e.last_result or '—'):<14} {(e.state or '—'):<11} {e.op}"
         )
 
 
@@ -94,16 +147,67 @@ def apply_cmd(wiki: Optional[str] = typer.Option(None, "--wiki", "-w")) -> None:
     wiki = resolve_wiki(wiki)
     from synthadoc.config import load_config
     from synthadoc.core.scheduler import Scheduler, ScheduleEntry
+    from synthadoc.core.schedule_ops import parse_schedulable
     root = _resolve_and_validate(wiki)
     try:
         cfg = load_config(project_config=root / ".synthadoc" / "config.toml")
     except E.ConfigError as exc:
         E.cli_error(exc.code, str(exc), exc.hint)
-    sched = Scheduler(wiki=wiki, wiki_root=str(root))
-    ids = sched.apply([ScheduleEntry(op=j.op, cron=j.cron, wiki=wiki)
-                       for j in cfg.schedule.jobs])
+    jobs = [ScheduleEntry(op=_normalise(j.op), cron=j.cron, wiki=wiki) for j in cfg.schedule.jobs]
+    # Enforcement off: neither check runs here either (design doc, 4.3; Peter's review,
+    # merge blocker 1) — apply must not abort an existing user's whole batch over an op
+    # that has always been accepted with auth off.
+    if cfg.auth.enforce:
+        for j in jobs:
+            if parse_schedulable(j.op) is None:
+                E.cli_error(
+                    E.SCHED_NOT_ALLOWED,
+                    f"{j.op!r} (from [[schedule.jobs]] in config.toml) is not on the "
+                    "scheduler's allowlist.",
+                    "Only `lint run`, `scaffold`, and `ingest` of a URL, search, or in-wiki "
+                    "file or directory may run unattended.",
+                )
+    sched = Scheduler(wiki=wiki, wiki_root=str(root), enforce=cfg.auth.enforce)
+    try:
+        ids = sched.apply(jobs)
+    except _secret_errors() as exc:
+        _secret_error(exc)
     for entry_id in ids:
         typer.echo(f"Registered: {entry_id}")
+
+
+@schedule_app.command("confirm")
+def confirm_cmd(
+    entry_id: Optional[str] = typer.Argument(
+        None, help="Confirm only this entry; omit to confirm every entry"),
+    wiki: Optional[str] = typer.Option(None, "--wiki", "-w"),
+) -> None:
+    """Re-sign an entry (or every entry) after a hand-edit, a restore, or before turning on
+    [auth] enforce for the first time. Does not change what an entry runs or on what
+    schedule — only that this machine's operator approved the file as it now reads."""
+    from synthadoc.cli._wiki import resolve_wiki
+    wiki = resolve_wiki(wiki)
+    from synthadoc.core.scheduler import (
+        Scheduler, ScheduleConfirmError, ScheduleConfirmPartialError,
+    )
+    root = _resolve_and_validate(wiki)
+    sched = Scheduler(wiki=wiki, wiki_root=str(root))
+    try:
+        confirmed = sched.confirm(entry_id)
+    except ScheduleConfirmPartialError as exc:
+        # One bad entry does not abort the batch: the good ones are already persisted.
+        for cid in exc.confirmed:
+            typer.echo(f"Confirmed: {cid}")
+        for cid, reason in exc.failures:
+            typer.echo(f"Failed: {cid} ({reason})", err=True)
+        raise typer.Exit(1)
+    except ScheduleConfirmError as exc:
+        E.cli_error(E.SCHED_CONFIRM_FAILED, str(exc),
+                   "Fix or remove the entry in schedules.json, then try again.")
+    except _secret_errors() as exc:
+        _secret_error(exc)
+    for cid in confirmed:
+        typer.echo(f"Confirmed: {cid}")
 
 
 @schedule_app.command("run")

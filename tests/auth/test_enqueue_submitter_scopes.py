@@ -59,6 +59,8 @@ def _find_calls() -> list[tuple[str, str, int, bool]]:
 # Every known enqueue/enqueue_many call site (step 8, 4.3), as (relative path,
 # enclosing function). _run_ingest has two enqueue_many calls (the manifest-expansion
 # and web-search-fan-out branches) and so appears once here but twice in _find_calls().
+# _dispatch_in_process (step 7b) has three enqueue calls — one per dispatchable command
+# (ingest/lint/scaffold) — and so also appears once here but three times in _find_calls().
 KNOWN = {
     ("synthadoc/agents/action_agent.py", "_do_scaffold"),
     ("synthadoc/agents/workflows/_tools.py", "tool_ingest_source"),
@@ -68,6 +70,7 @@ KNOWN = {
     ("synthadoc/core/orchestrator.py", "ingest"),
     ("synthadoc/core/orchestrator.py", "_run_ingest"),
     ("synthadoc/core/orchestrator.py", "lint"),
+    ("synthadoc/core/scheduler.py", "_dispatch_in_process"),
     ("synthadoc/integration/http_server.py", "enqueue_ingest"),
     ("synthadoc/integration/http_server.py", "enqueue_lint"),
     ("synthadoc/integration/http_server.py", "agent_ingest"),
@@ -103,8 +106,9 @@ def test_every_enqueue_call_passes_submitter():
 
 
 def test_known_call_sites_count_matches_the_design():
-    """14 calls total (12 enqueue, 2 enqueue_many, both inside _run_ingest) — a
+    """17 calls total (15 enqueue, 2 enqueue_many, both inside _run_ingest) — a
     sanity check that this test's own bookkeeping hasn't drifted from the design doc."""
     calls = _find_calls()
-    assert len(calls) == 14
-    assert len(KNOWN) == 13  # _run_ingest's two enqueue_many calls share one entry
+    assert len(calls) == 17
+    assert len(KNOWN) == 14  # _run_ingest's two enqueue_many calls share one entry;
+                             # _dispatch_in_process's three enqueue calls share another

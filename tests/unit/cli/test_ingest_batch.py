@@ -7,17 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from synthadoc.cli.ingest import _SUPPORTED
-
-
-def _batch_sources(directory: Path) -> list[str]:
-    """Replicate the exact filtering expression used in ingest_cmd --batch."""
-    return [
-        str(f) for f in directory.rglob("*")
-        if f.is_file()
-        and f.suffix in _SUPPORTED
-        and not f.name.startswith("template-")
-    ]
+from synthadoc.core.schedule_dispatch import scan_batch_directory as _batch_sources
 
 
 @pytest.fixture()

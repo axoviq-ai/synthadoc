@@ -9,9 +9,7 @@ import typer
 
 from synthadoc.cli.main import app
 from synthadoc.cli._http import get, post
-
-_SUPPORTED = {".md", ".txt", ".pdf", ".docx", ".pptx", ".xlsx", ".csv",
-              ".png", ".jpg", ".jpeg", ".webp", ".gif", ".tiff"}
+from synthadoc.core.schedule_dispatch import SUPPORTED_EXTENSIONS, scan_batch_directory
 
 # Intent-phrase prefixes that are valid non-file sources (matched case-insensitively)
 _INTENT_PREFIXES = (
@@ -68,16 +66,11 @@ def ingest_cmd(
             E.cli_error(E.INGEST_NOT_DIR,
                         f"{p.resolve()} is not a directory.",
                         "Use --batch with a folder path.")
-        sources = [
-            str(f) for f in p.rglob("*")
-            if f.is_file()
-            and f.suffix in _SUPPORTED
-            and not f.name.startswith("template-")
-        ]
+        sources = scan_batch_directory(p)
         if not sources:
             typer.echo(
                 f"No supported files found in {p.resolve()}\n"
-                f"Supported formats: {', '.join(sorted(_SUPPORTED))}",
+                f"Supported formats: {', '.join(sorted(SUPPORTED_EXTENSIONS))}",
                 err=True,
             )
             raise typer.Exit(1)

@@ -51,6 +51,7 @@ _OWN_JOB_EXEMPT = {
     ("synthadoc/agents/workflows/_tools.py", "tool_poll_job"),
     ("synthadoc/agents/workflows/_tools.py", "tool_run_scaffold"),
     ("synthadoc/core/orchestrator.py", "_run_ingest"),
+    ("synthadoc/core/scheduler.py", "_wait_for_jobs"),  # polls --wait's own enqueued job ids
     ("synthadoc/integration/http_server.py", "_retract_touched_pages"),
 }
 
