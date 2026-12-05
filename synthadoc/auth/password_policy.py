@@ -24,6 +24,22 @@ _LEET = str.maketrans({"@": "a", "4": "a", "3": "e", "1": "i", "0": "o", "$": "s
                        "7": "t", "!": "i"})
 
 
+def describe_rules(rules: str = "length") -> str:
+    """The rules in plain words, for a person about to choose a password. Built from the
+    same limits ``validate_password`` checks, so the two cannot drift apart. Shown by the CLI
+    before it asks; a web screen can show the same text."""
+    if rules not in RULES:
+        raise ValueError(f"Unknown password rules: {rules!r}. Choose from {', '.join(RULES)}.")
+    text = (f"Choose a password of {MIN_LENGTH} to {MAX_LENGTH} characters; a passphrase of "
+            "several unrelated words works well.\n"
+            "It must not contain the user name, be a repeated pattern or a keyboard row, "
+            "or be a common password.")
+    if rules == "complexity":
+        text += ("\nIt must also contain an uppercase letter, a lowercase letter, a digit "
+                 "and a symbol.")
+    return text
+
+
 class PolicyError(ValueError):
     """A password the policy refuses. ``rule`` is ``short``, ``long``, ``username``,
     ``encoding``, ``repetitive``, ``common`` or ``complexity``; the message is safe to show."""

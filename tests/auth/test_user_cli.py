@@ -222,3 +222,47 @@ def test_the_prompts_say_which_user_and_whether_the_password_is_new(env):
     assert "New password for alice" in changed.output
     assert "Repeat the new password" in changed.output
     assert GOOD not in changed.output and OTHER not in changed.output
+
+
+def test_the_rules_are_shown_once_before_the_first_prompt(env):
+    result = run(env, "user", "add", "--name", "alice", "--role", "viewer",
+                 input=f"short\n{GOOD}\n{GOOD}\n")
+    assert result.exit_code == 0, result.output
+    out = result.output
+    assert "12 to 128 characters" in out and "uppercase" not in out
+    assert out.index("12 to 128 characters") < out.index("Password for alice")
+    assert out.count("12 to 128 characters") == 1           # a retry does not repeat it
+    assert GOOD not in out
+
+
+def test_a_reset_and_a_temporary_password_show_the_rules_too(env):
+    add(env)
+    changed = run(env, "user", "passwd", "alice", input=f"{OTHER}\n{OTHER}\n")
+    assert "12 to 128 characters" in changed.output
+    temporary = run(env, "user", "passwd", "alice", "--temporary", input=f"{GOOD}\n{GOOD}\n")
+    assert "12 to 128 characters" in temporary.output
+    made = run(env, "user", "add", "--name", "bob", "--role", "viewer", "--temporary",
+               input=f"{OTHER}\n{OTHER}\n")
+    assert "12 to 128 characters" in made.output
+
+
+def test_the_complexity_rules_are_shown_only_when_the_wiki_asks_for_them(env):
+    config = env / ".synthadoc" / "config.toml"
+    config.parent.mkdir(parents=True, exist_ok=True)
+    config.write_text('[auth]\npassword_rules = "complexity"\n', encoding="utf-8")
+    strong = "Correct horse 7 battery!"
+    result = run(env, "user", "add", "--name", "alice", "--role", "viewer",
+                 input=f"{strong}\n{strong}\n")
+    assert result.exit_code == 0, result.output
+    assert "uppercase" in result.output and "symbol" in result.output
+
+
+def test_no_hint_is_printed_when_the_password_comes_from_standard_input(env):
+    result = run(env, "user", "add", "--name", "alice", "--role", "viewer", "--password-stdin",
+                 input=f"{GOOD}\n")
+    assert result.exit_code == 0, result.output
+    assert "12 to 128 characters" not in result.output
+    refused = run(env, "user", "add", "--name", "bob", "--role", "viewer", "--password-stdin",
+                  input="short\n")
+    assert refused.exit_code == 1 and "too short" in refused.output
+    assert "12 to 128 characters" not in refused.output

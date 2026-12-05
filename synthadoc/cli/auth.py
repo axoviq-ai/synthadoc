@@ -20,7 +20,7 @@ import typer
 
 from synthadoc import errors as E
 from synthadoc.auth import keys
-from synthadoc.auth.password_policy import PolicyError, validate_password
+from synthadoc.auth.password_policy import PolicyError, describe_rules, validate_password
 from synthadoc.auth.store import AuthStore, AuthStoreError, KeyRecord, NameInUse, UserRecord
 from synthadoc.config import load_config
 from synthadoc.errors import ConfigError
@@ -187,8 +187,9 @@ def _read_password(from_stdin: bool, username: str, rules: str, *, new: bool = F
 
     *new* is for a reset: the prompts say "New password" because nothing asks for the old one.
 
-    From standard input there is one try. At the prompt a refused password shows which
-    rule it broke and asks again, up to three times. The password is never echoed, and
+    From standard input there is one try and no hint (a script has nobody to read it). At the
+    prompt the rules are shown once first; a refused password then shows which rule it broke
+    and asks again, up to three times. The password is never echoed, and
     never taken from the command line.
     """
     if from_stdin:
@@ -200,6 +201,7 @@ def _read_password(from_stdin: bool, username: str, rules: str, *, new: bool = F
         except PolicyError as exc:
             _fail(str(exc))
         return password
+    typer.echo(describe_rules(rules), err=True)      # once, so the first answer can already be right
     for _attempt in range(_PASSWORD_ATTEMPTS):
         password = typer.prompt(f"{'New password' if new else 'Password'} for {username}",
                                 hide_input=True)

@@ -96,3 +96,30 @@ def test_the_list_ships_with_its_source_and_licence_notice():
     assert data.joinpath("common_passwords.txt").is_file()
     assert "SecLists" in notice and "MIT License" in notice and "Copyright" in notice
     assert "10k-most-common.txt" in notice and "SHA-256" in notice
+
+
+def test_the_rules_are_described_from_the_same_limits_the_checks_use(monkeypatch):
+    from synthadoc.auth import password_policy as policy
+    text = policy.describe_rules("length")
+    assert "12" in text and "128" in text and "user name" in text
+    assert "common" in text and "passphrase" in text.lower()
+    assert "uppercase" not in text                      # composition is not asked for by default
+    monkeypatch.setattr(policy, "MIN_LENGTH", 16)
+    monkeypatch.setattr(policy, "MAX_LENGTH", 64)
+    changed = policy.describe_rules("length")
+    assert "16" in changed and "64" in changed and "12" not in changed
+
+
+def test_the_complexity_rules_add_the_composition_requirement():
+    from synthadoc.auth import password_policy as policy
+    text = policy.describe_rules("complexity")
+    for wanted in ("uppercase", "lowercase", "digit", "symbol"):
+        assert wanted in text
+    assert policy.describe_rules("length") in text      # everything the default says, and more
+
+
+def test_describing_unknown_rules_is_an_error_like_checking_them():
+    import pytest
+    from synthadoc.auth import password_policy as policy
+    with pytest.raises(ValueError):
+        policy.describe_rules("nonsense")
