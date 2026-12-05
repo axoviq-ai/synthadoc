@@ -152,6 +152,18 @@ def test_unknown_and_disabled_users_cost_the_same_work_as_a_wrong_password(store
         assert real.call_count == 1
 
 
+def test_an_argon2_hash_at_the_old_minimum_is_replaced_by_the_current_cost_after_a_good_sign_in(store):
+    argon2 = pytest.importorskip("argon2")
+    store.create_user("alice", "viewer", GOOD, rules="length")
+    old = argon2.PasswordHasher(time_cost=2, memory_cost=19456, parallelism=1).hash(GOOD)
+    with closing(store._connect()) as conn:
+        conn.execute("UPDATE users SET password_hash = ?", (old,))
+    assert store.verify_user("alice", GOOD) is not None
+    current = _rows(store, "SELECT password_hash FROM users")[0][0]
+    assert current.startswith("$argon2id$v=19$m=47104,t=2,p=1$") and current != old
+    assert "password_rehashed" in [e.event for e in store.user_events()]
+
+
 def test_a_hash_with_old_parameters_is_replaced_after_a_good_sign_in(store):
     store.create_user("alice", "viewer", GOOD, rules="length")
     weaker = _scrypt_with(GOOD, ln=14)

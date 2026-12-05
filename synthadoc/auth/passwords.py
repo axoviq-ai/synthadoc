@@ -23,8 +23,12 @@ try:  # optional: left out where no wheel exists (Intel Mac), see pyproject.toml
 except ImportError:  # pragma: no cover - exercised by tests that set it to None
     _argon2 = None
 
-# Current parameters (OWASP Password Storage Cheat Sheet).
-ARGON2_TIME, ARGON2_MEMORY_KIB, ARGON2_PARALLELISM = 2, 19456, 1
+# Current parameters: 46 MiB, 2 passes, 1 lane (OWASP lists 46 MiB / t=1 and 19 MiB / t=2 as its
+# floor; this is above both). About 70 ms per check, 184 MiB at most when the sign-in pool
+# runs 4 at once. A hash made at the older 19 MiB setting still verifies and is replaced
+# after the user next signs in (``Verdict.needs_rehash``). One lane because a thief cracking
+# a stolen database runs many guesses in parallel anyway, so extra lanes only add latency here.
+ARGON2_TIME, ARGON2_MEMORY_KIB, ARGON2_PARALLELISM = 2, 47104, 1
 SCRYPT_LN, SCRYPT_R, SCRYPT_P = 16, 8, 2
 _SALT_BYTES, _HASH_BYTES = 16, 32
 
