@@ -55,6 +55,18 @@ def test_non_positive_or_non_integer_options_refused(op):
     assert parse_schedulable(op) is None, op
 
 
+@pytest.mark.parametrize("digit", [
+    "²",   # superscript two — str.isdigit() is True but int() raises (Peter's review)
+    "٣",   # Arabic-Indic digit three
+    "３",  # full-width digit three
+])
+def test_non_ascii_digit_options_refused_not_crashed(digit):
+    """str.isdigit() alone is not enough: it is True for forms int() rejects (e.g. "²"),
+    which crashed the parser outright rather than returning None. isascii()+isdecimal()
+    must reject every non-plain-ASCII digit form without raising."""
+    assert parse_schedulable(f"ingest raw_sources/a.pdf -n {digit}") is None
+
+
 def test_ingest_batch_does_not_require_wait_or_vice_versa():
     """--wait only exists on lint run, --batch only on ingest — they can never combine
     (the design's rev. 3 review found an open decision about this combination was moot)."""

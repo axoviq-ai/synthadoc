@@ -128,6 +128,17 @@ async def test_batch_directory_outside_wiki_fails_cleanly(tmp_path):
     orch._queue.enqueue.assert_not_awaited()
 
 
+async def test_nonexistent_batch_directory_fails_cleanly(tmp_path):
+    """A --batch directory that doesn't exist must record a clear failure, not "0 of 0
+    enqueued, success" (Peter's review)."""
+    parsed = parse_schedulable("ingest --batch raw_sources_typo")
+    orch = _mock_orch()
+    status, detail = await _dispatch_in_process(parsed, orch, tmp_path, "schedule:x", 30)
+    assert status == "failed"
+    assert "not found" in detail.lower()
+    orch._queue.enqueue.assert_not_awaited()
+
+
 # ------------------------------------------------------------------
 # QueueFull mid-batch — caught and recorded with a partial count, not all-or-nothing
 # ------------------------------------------------------------------

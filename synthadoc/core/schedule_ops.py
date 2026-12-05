@@ -57,7 +57,10 @@ def _inside_wiki(source: str) -> bool:
 
 
 def _positive_int(value: str) -> bool:
-    return value.isdigit() and int(value) > 0
+    # isascii() + isdecimal() guarantees int() cannot raise here: str.isdigit() is True
+    # for non-decimal digit forms such as the superscript "²", which int() rejects — a
+    # crash Peter's review caught (confirmed: parse_schedulable("ingest x -n ²") raised).
+    return value.isascii() and value.isdecimal() and int(value) > 0
 
 
 def parse_schedulable(op: str) -> ScheduledCommand | None:

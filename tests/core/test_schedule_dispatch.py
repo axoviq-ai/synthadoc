@@ -9,7 +9,8 @@ import os
 import pytest
 
 from synthadoc.core.schedule_dispatch import (
-    BatchDirectoryOutsideWiki, build_ingest_payload, build_lint_payload, expand_batch_sources,
+    BatchDirectoryNotFound, BatchDirectoryOutsideWiki, build_ingest_payload,
+    build_lint_payload, expand_batch_sources,
 )
 
 
@@ -93,6 +94,13 @@ def test_batch_directory_outside_wiki_raises(tmp_path):
     rel = "../" + outside.name
     with pytest.raises(BatchDirectoryOutsideWiki):
         expand_batch_sources(tmp_path, rel)
+
+
+def test_nonexistent_batch_directory_raises_not_silent_success(tmp_path):
+    """A --batch directory that doesn't exist must not read as "0 files found,
+    success" (Peter's review) — it's a distinct failure from resolving outside the wiki."""
+    with pytest.raises(BatchDirectoryNotFound):
+        expand_batch_sources(tmp_path, "raw_sources_typo")
 
 
 @pytest.mark.skipif(os.name == "nt", reason="symlinks need elevated privileges on Windows")

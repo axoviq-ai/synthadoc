@@ -13,14 +13,18 @@ import re
 from pathlib import Path
 from typing import Optional
 
-_SUPPORTED = {".md", ".txt", ".pdf", ".docx", ".pptx", ".xlsx", ".csv",
-              ".png", ".jpg", ".jpeg", ".webp", ".gif", ".tiff"}
+SUPPORTED_EXTENSIONS = {".md", ".txt", ".pdf", ".docx", ".pptx", ".xlsx", ".csv",
+                        ".png", ".jpg", ".jpeg", ".webp", ".gif", ".tiff"}
 
 _WIN_PATH_RE = re.compile(r'^[A-Za-z][:\\]')
 
 
 class BatchDirectoryOutsideWiki(Exception):
     """A --batch directory (or a symlink inside it) resolves outside the wiki root."""
+
+
+class BatchDirectoryNotFound(Exception):
+    """A --batch directory does not exist — distinct from resolving outside the wiki."""
 
 
 def build_ingest_payload(source: str, wiki_root: Path, *, force: bool = False,
@@ -69,26 +73,43 @@ def _real_path_inside(path: Path, real_root: str) -> Optional[str]:
     return None
 
 
+def scan_batch_directory(directory: Path) -> list[str]:
+    """Every supported, non-``template-*`` file under *directory*, recursively — the
+    shared core of ``cli/ingest.py``'s ``--batch`` handling and
+    :func:`expand_batch_sources`, so the two cannot drift (Peter's review). Takes an
+    already-resolved directory and applies no containment restriction of its own: the
+    CLI's own ``--batch`` has none today (a user may batch-ingest anywhere they can read
+    locally) — :func:`expand_batch_sources` enforces wiki containment itself, around this
+    call, for the scheduler's different trust model."""
+    return [
+        str(f) for f in directory.rglob("*")
+        if f.is_file() and f.suffix in SUPPORTED_EXTENSIONS and not f.name.startswith("template-")
+    ]
+
+
 def expand_batch_sources(wiki_root: Path, directory: str) -> list[str]:
-    """The directory scan ``cli/ingest.py``'s ``--batch`` does (the ``_SUPPORTED``
-    extensions, excluding ``template-*`` files), resolved against *wiki_root* — a scheduled
-    entry has no subprocess cwd to lean on.
+    """:func:`scan_batch_directory`, resolved against *wiki_root* — a scheduled entry has
+    no subprocess cwd to lean on, unlike the subprocess path, which gets this for free
+    from ``_run_scheduled_job``'s own ``cwd=str(wiki_root)``.
 
     Containment is checked with ``os.path.realpath`` + a string-prefix check (the same idiom
     ``http_server.py``'s own ``/ingest`` route uses) on the directory *and* on each
     discovered file individually: a directory that is genuinely inside the wiki could still
     contain a symlinked file pointing outside it. A file that fails the check is skipped,
-    not followed; a directory that fails it raises, since there is nothing safe to scan.
+    not followed; a directory that fails it, or that does not exist, raises — there is
+    nothing safe to scan, and a nonexistent directory must not read as "0 files found,
+    success" (Peter's review).
     """
     real_root = os.path.realpath(str(wiki_root))
-    real_dir = _real_path_inside(wiki_root / directory, real_root)
+    target = wiki_root / directory
+    real_dir = _real_path_inside(target, real_root)
     if real_dir is None:
         raise BatchDirectoryOutsideWiki(directory)
+    if not Path(real_dir).is_dir():
+        raise BatchDirectoryNotFound(directory)
     sources = []
-    for f in Path(real_dir).rglob("*"):
-        if not f.is_file() or f.suffix not in _SUPPORTED or f.name.startswith("template-"):
-            continue
-        real_f = _real_path_inside(f, real_root)
+    for s in scan_batch_directory(Path(real_dir)):
+        real_f = _real_path_inside(Path(s), real_root)
         if real_f is None:
             continue
         sources.append(real_f)

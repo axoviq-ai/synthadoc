@@ -47,6 +47,16 @@ class ScheduleConfirmError(Exception):
         self.reason = reason
 
 
+class ScheduleConfirmPartialError(Exception):
+    """`schedule confirm` with no entry_id confirmed `confirmed` and refused the rest
+    (`failures`, as (entry_id, reason) pairs) — the good ones are already persisted."""
+
+    def __init__(self, confirmed: list[str], failures: list[tuple[str, str]]) -> None:
+        super().__init__(f"{len(confirmed)} confirmed, {len(failures)} failed")
+        self.confirmed = confirmed
+        self.failures = failures
+
+
 @dataclass
 class ScheduleEntry:
     op: str
@@ -69,12 +79,26 @@ class ScheduleEntry:
 # off; callers (Scheduler.add/apply/confirm) are responsible for that gating, not this module.
 # ------------------------------------------------------------------
 
+# Cached per process (keyed by wiki_root), not re-opened per entry per cron tick — the
+# design doc said the fire loop loads the signing key once; Peter's review found
+# entry_is_valid re-opening the store and re-reading the key for every entry on every
+# tick instead. Rotating schedule-signing-key needs a server restart (to drop this
+# cache) plus `schedule confirm` (to re-sign under the new key) — see the release notes.
+_signing_key_cache: dict[str, object] = {}
+
+
 def _signing_key(wiki_root: Path):
     from synthadoc.security import integrity, paths as sec_paths, secret_store
+    cache_key = str(wiki_root)
+    cached = _signing_key_cache.get(cache_key)
+    if cached is not None:
+        return cached
     wiki_id = sec_paths.ensure_wiki_id(wiki_root)
     store = secret_store.open_store(wiki_root=wiki_root)
-    return integrity.load_or_create_key(
+    key = integrity.load_or_create_key(
         store, secret_store.SecretRef("auth", wiki_id, "schedule-signing-key"))
+    _signing_key_cache[cache_key] = key
+    return key
 
 
 def _tag_payload(entry: dict) -> dict:
@@ -138,22 +162,34 @@ def _entry_scopes(entry: dict) -> frozenset:
     return frozenset(s for s in entry.get("scopes", "").split(",") if s)
 
 
+def check_entry(entry: dict, wiki_root: Path) -> tuple[str, str]:
+    """(state, detail) — one function the fire loop and entry_state both call, so they
+    cannot disagree (design doc, 4.3/4.4/4.8; Peter's review found them as two separately
+    maintained copies). state is "ok"/"not-allowed"/"unsigned"/"suspended"; detail is a
+    human-readable reason for the skip-and-log line, empty when state is "ok". Never
+    signs or mutates anything — assumes the caller already knows enforcement is on."""
+    parsed = parse_schedulable(entry.get("op", ""))
+    if parsed is None:
+        return "not-allowed", "op is not on the allowlist"
+    if not entry_is_valid(entry, wiki_root):
+        return "unsigned", "entry is unsigned or tampered"
+    scopes = _entry_scopes(entry)
+    creator = entry.get("creator") or "local:local"
+    if not _creator_still_valid(creator, scopes, wiki_root):
+        return "suspended", "creator is no longer active or has been demoted"
+    if not _op_scope_ok(parsed, scopes):
+        return "suspended", "creator's scopes do not cover this op"
+    return "ok", ""
+
+
 def entry_state(entry: dict, wiki_root: Path, enforce: bool) -> str:
     """"ok" | "unsigned" | "not-allowed" | "suspended" | "n/a" — the same checks the fire
     loop runs, run again here for display. Never signs or mutates anything. "n/a" with
     enforce off, without opening the store at all (consistent with never touching it then)."""
     if not enforce:
         return "n/a"
-    parsed = parse_schedulable(entry.get("op", ""))
-    if parsed is None:
-        return "not-allowed"
-    if not entry_is_valid(entry, wiki_root):
-        return "unsigned"
-    scopes = _entry_scopes(entry)
-    creator = entry.get("creator") or "local:local"
-    if not _creator_still_valid(creator, scopes, wiki_root) or not _op_scope_ok(parsed, scopes):
-        return "suspended"
-    return "ok"
+    state, _detail = check_entry(entry, wiki_root)
+    return state
 
 
 class Scheduler:
@@ -167,12 +203,20 @@ class Scheduler:
             scopes: Optional[frozenset] = None) -> str:
         """*scopes* is the creator's actual scopes at creation time — always written as the
         explicit, sorted list (never "", which would decode to no scopes at all, 4.1/4.2).
-        Omitted (the CLI/config default), it is the full scope list, matching "local:local"
-        holding every scope. Signed only when [auth] enforce is on; the secret store is never
-        touched otherwise."""
+        Omitted, it defaults to the full scope list only for a local/local_admin creator
+        (matching "local:local" holding every scope); for any other creator, an omitted
+        value stays empty rather than silently granting everything — Peter's review found
+        apply() could reach this with a non-local creator and an omitted scopes, which
+        the old unconditional default would have signed as all-powerful. Signed only when
+        [auth] enforce is on; the secret store is never touched otherwise."""
         entry_id = f"sched-{uuid.uuid4().hex[:8]}"
         entries = self._load_raw()
-        scope_list = _FULL_SCOPES if scopes is None else ",".join(sorted(scopes))
+        if scopes is not None:
+            scope_list = ",".join(sorted(scopes))
+        elif creator.partition(":")[0] in ("local", "local_admin"):
+            scope_list = _FULL_SCOPES
+        else:
+            scope_list = ""
         entry = {"id": entry_id, "op": op, "cron": cron, "wiki": self._wiki,
                  "creator": creator, "scopes": scope_list, "tag": ""}
         if self._enforce:
@@ -213,36 +257,63 @@ class Scheduler:
             for j in jobs
         ]
 
+    def _confirm_one(self, e: dict) -> Optional[str]:
+        """Attempt to (re-)sign *e* in place. Returns a failure reason, or None on
+        success — e is mutated only on success, so a failed entry is left byte-for-byte
+        as found. For a local/local_admin creator (including a missing creator key,
+        which reads back as "local:local" — a genuinely legacy entry), also (re)writes
+        creator/scopes to the full list, so an entry made before the scopes="" bug was
+        fixed does not get signed with empty scopes and suspended forever. For any other
+        creator, scopes are left as found: the creator must still be active, and its
+        snapshot scopes must still cover what the op needs — Peter's review found a
+        write-only creator's lint run entry would confirm fine and then show suspended
+        forever, since the old code never checked the op's own scope requirement here."""
+        parsed = parse_schedulable(e.get("op", ""))
+        if parsed is None:
+            return "op is not on the allowlist"
+        creator = e.get("creator") or "local:local"
+        kind = creator.partition(":")[0]
+        if kind in ("local", "local_admin"):
+            e["creator"] = creator
+            e["scopes"] = _FULL_SCOPES
+        else:
+            scopes = _entry_scopes(e)
+            if not _creator_still_valid(creator, scopes, self._wiki_root):
+                return "creator cannot be verified"
+            if not _op_scope_ok(parsed, scopes):
+                return "creator's scopes do not cover this op"
+            e["creator"] = creator
+        e["tag"] = sign_entry(e, self._wiki_root)
+        return None
+
     def confirm(self, entry_id: Optional[str] = None) -> list[str]:
         """Re-sign one entry (by id) or all entries with a fresh tag — for an entry that was
         added or edited by hand in schedules.json, or that predates this step entirely. Does
-        not change op/cron. For a local/local_admin creator (including a missing creator key,
-        which reads back as "local:local" — a genuinely legacy entry), also (re)writes
-        creator/scopes to the full list, so an entry made before the scopes="" bug was fixed
-        does not get signed with empty scopes and suspended forever. For any other creator,
-        scopes are left as found and the creator is checked, not re-derived — refuses an op
-        that is not on the allowlist, or a creator that cannot currently be verified."""
+        not change op/cron. Confirming a single entry raises on any failure. Confirming
+        every entry (entry_id=None) confirms what it can and raises
+        ScheduleConfirmPartialError naming the rest, rather than letting one bad entry
+        abort the whole batch (Peter's review)."""
         entries = self._load_raw()
-        confirmed = []
+        confirmed: list[str] = []
+        failures: list[tuple[str, str]] = []
         for e in entries:
             if entry_id is not None and e["id"] != entry_id:
                 continue
-            if parse_schedulable(e.get("op", "")) is None:
-                raise ScheduleConfirmError(e["id"], "op is not on the allowlist")
-            creator = e.get("creator") or "local:local"
-            kind = creator.partition(":")[0]
-            if kind in ("local", "local_admin"):
-                e["creator"] = creator
-                e["scopes"] = _FULL_SCOPES
+            reason = self._confirm_one(e)
+            if reason is None:
+                confirmed.append(e["id"])
             else:
-                if not _creator_still_valid(creator, _entry_scopes(e), self._wiki_root):
-                    raise ScheduleConfirmError(e["id"], "creator cannot be verified")
-                e["creator"] = creator
-            e["tag"] = sign_entry(e, self._wiki_root)
-            confirmed.append(e["id"])
-        if entry_id is not None and not confirmed:
-            raise ScheduleConfirmError(entry_id, "no such entry")
-        self._save_raw(entries)
+                failures.append((e["id"], reason))
+        if confirmed:
+            self._save_raw(entries)
+        if entry_id is not None:
+            if failures:
+                raise ScheduleConfirmError(*failures[0])
+            if not confirmed:
+                raise ScheduleConfirmError(entry_id, "no such entry")
+            return confirmed
+        if failures:
+            raise ScheduleConfirmPartialError(confirmed, failures)
         return confirmed
 
     # ------------------------------------------------------------------
@@ -364,8 +435,8 @@ async def _dispatch_in_process(
     orchestrator.ingest()/.lint(), which build smaller, chat/MCP-only payloads."""
     from synthadoc.core.queue import QueueFull
     from synthadoc.core.schedule_dispatch import (
-        BatchDirectoryOutsideWiki, build_ingest_payload, build_lint_payload,
-        expand_batch_sources,
+        BatchDirectoryNotFound, BatchDirectoryOutsideWiki, build_ingest_payload,
+        build_lint_payload, expand_batch_sources,
     )
     job_ids: list[str] = []
     if parsed.command == ("ingest",):
@@ -377,6 +448,8 @@ async def _dispatch_in_process(
                 sources = expand_batch_sources(wiki_root, parsed.arguments[0])
             except BatchDirectoryOutsideWiki:
                 return "failed", "batch directory is outside the wiki"
+            except BatchDirectoryNotFound:
+                return "failed", "batch directory not found"
         else:
             sources = parsed.arguments
         enqueued = 0
@@ -440,20 +513,13 @@ async def _run_scheduled_job(
     parsed = None
 
     if enforce:
-        parsed = parse_schedulable(op)
-        if parsed is None:
-            logger.warning("[schedule] %s  skipped: op is not on the allowlist", entry_id)
+        # One check function, shared with entry_state (4.8), so the fire loop and
+        # `schedule list` cannot disagree about whether an entry would run.
+        state, detail = await asyncio.to_thread(check_entry, entry, wiki_root)
+        if state != "ok":
+            logger.warning("[schedule] %s  skipped: %s", entry_id, detail)
             return
-        if not await asyncio.to_thread(entry_is_valid, entry, wiki_root):
-            logger.warning("[schedule] %s  skipped: entry is unsigned or tampered", entry_id)
-            return
-        snapshot_scopes = _entry_scopes(entry)
-        creator = entry.get("creator") or "local:local"
-        valid_creator = await asyncio.to_thread(
-            _creator_still_valid, creator, snapshot_scopes, wiki_root)
-        if not valid_creator or not _op_scope_ok(parsed, snapshot_scopes):
-            logger.warning("[schedule] %s  skipped: creator is suspended", entry_id)
-            return
+        parsed = parse_schedulable(op)  # cheap re-parse — check_entry already verified it
         if orch is None:
             logger.error(
                 "[schedule] %s  skipped: enforcement is on but no orchestrator was given to "

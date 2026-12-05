@@ -9,10 +9,11 @@ from synthadoc.cli.main import app
 runner = CliRunner()
 
 
-def _make_wiki(tmp_path: Path) -> Path:
+def _make_wiki(tmp_path: Path, *, enforce: bool = False) -> Path:
     (tmp_path / ".synthadoc").mkdir(exist_ok=True)
+    auth = "[auth]\nenforce = true\n" if enforce else ""
     (tmp_path / ".synthadoc" / "config.toml").write_text(
-        '[wiki]\ndomain = "Test"\n[server]\nport = 7070\n[schedule]\njobs = []\n',
+        f'[wiki]\ndomain = "Test"\n[server]\nport = 7070\n[schedule]\njobs = []\n{auth}',
         encoding="utf-8",
     )
     return tmp_path
@@ -139,14 +140,41 @@ def test_schedule_history_shows_entries(tmp_path):
     assert "lint" in result.output
 
 
-def test_schedule_add_refuses_non_allowlisted_op(tmp_path):
-    wiki = _make_wiki(tmp_path)
+def test_schedule_add_refuses_non_allowlisted_op_with_enforcement_on(tmp_path):
+    wiki = _make_wiki(tmp_path, enforce=True)
     result = runner.invoke(app, [
         "schedule", "add", "--op", "backup the database", "--cron", "0 * * * *",
         "--wiki", str(wiki),
     ])
     assert result.exit_code != 0
     assert "ERR-SCHED-001" in result.output
+
+
+def test_schedule_add_allows_non_allowlisted_op_with_enforcement_off(tmp_path):
+    """Enforcement off: neither check runs (design doc, 4.3) — an existing user who has
+    never turned auth on must keep scheduling anything, exactly as on main today."""
+    wiki = _make_wiki(tmp_path, enforce=False)
+    mock_sched = MagicMock()
+    mock_sched.add.return_value = "sched-001"
+    with patch("synthadoc.core.scheduler.Scheduler", return_value=mock_sched):
+        result = runner.invoke(app, [
+            "schedule", "add", "--op", "backup the database", "--cron", "0 * * * *",
+            "--wiki", str(wiki),
+        ])
+    assert result.exit_code == 0, result.output
+    mock_sched.add.assert_called_once()
+
+
+def test_schedule_add_never_opens_secret_store_with_enforcement_off(tmp_path, monkeypatch):
+    from synthadoc.security import secret_store
+    monkeypatch.setattr(
+        secret_store, "open_store",
+        lambda **kw: (_ for _ in ()).throw(AssertionError("store opened")))
+    wiki = _make_wiki(tmp_path, enforce=False)
+    result = runner.invoke(app, [
+        "schedule", "add", "--op", "lint run", "--cron", "0 * * * *", "--wiki", str(wiki),
+    ])
+    assert result.exit_code == 0, result.output
 
 
 def test_schedule_add_normalises_bare_lint(tmp_path):
@@ -193,16 +221,48 @@ def test_schedule_confirm_reports_failure(tmp_path):
     assert "ERR-SCHED-002" in result.output
 
 
-def test_schedule_apply_refuses_non_allowlisted_job(tmp_path):
+def test_schedule_apply_refuses_non_allowlisted_job_with_enforcement_on(tmp_path):
     wiki = _make_wiki(tmp_path)
     (wiki / ".synthadoc" / "config.toml").write_text(
-        '[wiki]\ndomain = "Test"\n[server]\nport = 7070\n'
+        '[wiki]\ndomain = "Test"\n[server]\nport = 7070\n[auth]\nenforce = true\n'
         '[[schedule.jobs]]\nop = "backup the database"\ncron = "0 0 * * *"\n',
         encoding="utf-8",
     )
     result = runner.invoke(app, ["schedule", "apply", "--wiki", str(wiki)])
     assert result.exit_code != 0
     assert "ERR-SCHED-001" in result.output
+
+
+def test_schedule_apply_allows_non_allowlisted_job_with_enforcement_off(tmp_path):
+    """Enforcement off: apply must not abort an existing user's whole batch over an op
+    that has always been accepted with auth off (design doc, 4.3)."""
+    wiki = _make_wiki(tmp_path, enforce=False)
+    (wiki / ".synthadoc" / "config.toml").write_text(
+        '[wiki]\ndomain = "Test"\n[server]\nport = 7070\n'
+        '[[schedule.jobs]]\nop = "backup the database"\ncron = "0 0 * * *"\n',
+        encoding="utf-8",
+    )
+    mock_sched = MagicMock()
+    mock_sched.apply.return_value = ["sched-002"]
+    with patch("synthadoc.core.scheduler.Scheduler", return_value=mock_sched):
+        result = runner.invoke(app, ["schedule", "apply", "--wiki", str(wiki)])
+    assert result.exit_code == 0, result.output
+    mock_sched.apply.assert_called_once()
+
+
+def test_schedule_apply_never_opens_secret_store_with_enforcement_off(tmp_path, monkeypatch):
+    from synthadoc.security import secret_store
+    monkeypatch.setattr(
+        secret_store, "open_store",
+        lambda **kw: (_ for _ in ()).throw(AssertionError("store opened")))
+    wiki = _make_wiki(tmp_path, enforce=False)
+    (wiki / ".synthadoc" / "config.toml").write_text(
+        '[wiki]\ndomain = "Test"\n[server]\nport = 7070\n'
+        '[[schedule.jobs]]\nop = "lint run"\ncron = "0 0 * * *"\n',
+        encoding="utf-8",
+    )
+    result = runner.invoke(app, ["schedule", "apply", "--wiki", str(wiki)])
+    assert result.exit_code == 0, result.output
 
 
 def test_schedule_apply_registers_jobs(tmp_path):

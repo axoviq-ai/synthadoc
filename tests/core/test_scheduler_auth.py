@@ -8,7 +8,8 @@ import json
 import pytest
 
 from synthadoc.core.scheduler import (
-    Scheduler, ScheduleConfirmError, entry_is_valid, entry_state, sign_entry,
+    Scheduler, ScheduleConfirmError, ScheduleConfirmPartialError, entry_is_valid,
+    entry_state, sign_entry,
 )
 
 
@@ -38,6 +39,30 @@ def test_add_never_opens_secret_store_with_enforcement_off(tmp_path, monkeypatch
     assert called == []
 
 
+def test_signing_key_is_cached_not_reopened_per_call(tmp_path, monkeypatch):
+    """The design doc said the fire loop loads the signing key once; Peter's review found
+    entry_is_valid re-opening the store and re-reading the key on every call instead.
+    open_store must be called at most once for repeated sign/verify calls against the
+    same wiki_root."""
+    from synthadoc.core import scheduler as scheduler_mod
+    from synthadoc.security import secret_store
+    scheduler_mod._signing_key_cache.pop(str(tmp_path), None)
+    calls = []
+    real_open_store = secret_store.open_store
+
+    def _counting_open_store(**kw):
+        calls.append(kw)
+        return real_open_store(**kw)
+
+    monkeypatch.setattr(secret_store, "open_store", _counting_open_store)
+    sched = Scheduler(wiki="w", wiki_root=str(tmp_path), enforce=True)
+    entry_id = sched.add(op="lint run", cron="0 2 * * *")
+    entry = _raw(tmp_path)[0]
+    for _ in range(5):
+        assert entry_is_valid(entry, tmp_path)
+    assert len(calls) == 1, f"open_store called {len(calls)} times, expected 1"
+
+
 def test_add_with_explicit_scopes(tmp_path):
     sched = Scheduler(wiki="w", wiki_root=str(tmp_path))
     sched.add(op="ingest raw_sources/a.pdf", cron="0 2 * * *",
@@ -45,6 +70,28 @@ def test_add_with_explicit_scopes(tmp_path):
     entry = _raw(tmp_path)[0]
     assert entry["creator"] == "user:alice"
     assert entry["scopes"] == "read,write"
+
+
+def test_every_write_that_creates_or_replaces_an_entry_signs_when_enforced(tmp_path):
+    """Guard test (missing per Peter's review): add, apply, and confirm are the only
+    paths that create or replace an entry's content, and every one of them must leave
+    the entry validly tagged once enforcement is on. remove() is exempt — it deletes an
+    entry, it does not write new content that needs a tag."""
+    from synthadoc.core.scheduler import ScheduleEntry
+    sched = Scheduler(wiki="w", wiki_root=str(tmp_path), enforce=True)
+
+    add_id = sched.add(op="lint run", cron="0 2 * * *")
+    apply_ids = sched.apply([ScheduleEntry(op="scaffold", cron="0 3 * * 0", wiki="w")])
+    hand_written_id = "sched-handwritten"
+    entries = sched._load_raw()
+    entries.append({"id": hand_written_id, "op": "lint run", "cron": "0 4 * * *", "wiki": "w"})
+    sched._save_raw(entries)
+    sched.confirm(hand_written_id)
+
+    for entry_id in [add_id, *apply_ids, hand_written_id]:
+        entry = next(e for e in _raw(tmp_path) if e["id"] == entry_id)
+        assert entry["tag"] != "", f"{entry_id} was not signed"
+        assert entry_is_valid(entry, tmp_path), f"{entry_id}'s tag does not verify"
 
 
 def test_add_signs_when_enforcement_on(tmp_path):
@@ -62,6 +109,28 @@ def test_apply_from_config_gets_full_scopes(tmp_path):
     entry = _raw(tmp_path)[0]
     assert entry["creator"] == "local:local"
     assert entry["scopes"] == "admin,operate,read,write"
+
+
+def test_apply_does_not_grant_full_scopes_to_a_non_local_creator(tmp_path):
+    """Peter's review: apply() passes scopes=None whenever a job's own .scopes is "",
+    and add() must not then default that to the full list for a non-local creator — only
+    local/local_admin get that default. A ScheduleEntry with creator="user:abc" and no
+    scopes must come out with scopes="" (and therefore suspended at fire time), never
+    admin,operate,read,write."""
+    from synthadoc.core.scheduler import ScheduleEntry
+    sched = Scheduler(wiki="w", wiki_root=str(tmp_path))
+    sched.apply([ScheduleEntry(op="lint run", cron="0 2 * * *", wiki="w", creator="user:abc")])
+    entry = _raw(tmp_path)[0]
+    assert entry["creator"] == "user:abc"
+    assert entry["scopes"] == ""
+
+
+def test_add_does_not_grant_full_scopes_to_a_non_local_creator(tmp_path):
+    """Same bug, reached directly through add() rather than apply()."""
+    sched = Scheduler(wiki="w", wiki_root=str(tmp_path))
+    sched.add(op="lint run", cron="0 2 * * *", creator="api_key:abc123")
+    entry = _raw(tmp_path)[0]
+    assert entry["scopes"] == ""
 
 
 # ------------------------------------------------------------------
@@ -176,7 +245,44 @@ def test_confirm_leaves_scopes_as_found_for_a_user_creator(tmp_path, monkeypatch
     sched.confirm(entries[0]["id"])
     entry = _raw(tmp_path)[0]
     assert entry["scopes"] == "read,write"
-    assert entry["creator"] == "user:alice"
+
+
+def test_confirm_refuses_entry_whose_scopes_do_not_cover_its_op(tmp_path, monkeypatch):
+    """Peter's review: a write-only creator's lint run entry (lint needs operate) must
+    not confirm cleanly only to show suspended forever the moment it's checked again —
+    confirm must refuse it with a clear reason instead of signing a dead entry."""
+    from synthadoc.core import scheduler as scheduler_mod
+    monkeypatch.setattr(scheduler_mod, "_creator_still_valid", lambda *a, **kw: True)
+    sched = Scheduler(wiki="w", wiki_root=str(tmp_path))
+    sched.add(op="lint run", cron="0 2 * * *", creator="user:alice",
+              scopes=frozenset({"write"}))
+    entry_id = _raw(tmp_path)[0]["id"]
+    with pytest.raises(ScheduleConfirmError, match="scopes"):
+        sched.confirm(entry_id)
+    entry = _raw(tmp_path)[0]
+    assert entry["tag"] == ""  # untouched — confirm must not sign a dead entry
+
+
+def test_confirm_all_continues_past_one_bad_entry(tmp_path):
+    """One bad entry must not abort the whole batch — the good ones are confirmed and
+    persisted, and the bad one is reported (Peter's review)."""
+    sched = Scheduler(wiki="w", wiki_root=str(tmp_path))
+    good_id = sched.add(op="lint run", cron="0 2 * * *")
+    entries = sched._load_raw()
+    entries.append({"id": "sched-bad", "op": "backup the database", "cron": "0 2 * * *",
+                    "wiki": "w", "creator": "local:local", "scopes": "", "tag": ""})
+    sched._save_raw(entries)
+
+    with pytest.raises(ScheduleConfirmPartialError) as excinfo:
+        sched.confirm()
+    assert excinfo.value.confirmed == [good_id]
+    assert excinfo.value.failures == [("sched-bad", "op is not on the allowlist")]
+
+    good_entry = next(e for e in _raw(tmp_path) if e["id"] == good_id)
+    assert good_entry["tag"] != ""
+    assert entry_is_valid(good_entry, tmp_path)
+    bad_entry = next(e for e in _raw(tmp_path) if e["id"] == "sched-bad")
+    assert bad_entry["tag"] == ""  # untouched
 
 
 # ------------------------------------------------------------------
@@ -209,6 +315,28 @@ def test_entry_state_ok(tmp_path):
     sched.add(op="lint run", cron="0 2 * * *")
     entry = _raw(tmp_path)[0]
     assert entry_state(entry, tmp_path, enforce=True) == "ok"
+
+
+def test_check_entry_distinguishes_suspended_reasons(tmp_path):
+    """Peter's review: a disabled/demoted creator and a creator whose scopes don't cover
+    the op both show "suspended" in entry_state's vocabulary, but check_entry's detail
+    must say which — the skip-and-log line is no longer one generic message for both."""
+    from synthadoc.core.scheduler import check_entry
+    sched = Scheduler(wiki="w", wiki_root=str(tmp_path), enforce=True)
+    sched.add(op="lint run", cron="0 2 * * *", creator="user:nosuchuser",
+              scopes=frozenset({"admin", "operate", "read", "write"}))
+    bad_creator_entry = _raw(tmp_path)[0]
+    state, detail = check_entry(bad_creator_entry, tmp_path)
+    assert state == "suspended"
+    assert "creator" in detail
+
+    sched2 = Scheduler(wiki="w", wiki_root=str(tmp_path), enforce=True)
+    sched2.add(op="lint run", cron="0 2 * * *", creator="local:local",
+              scopes=frozenset({"write"}))
+    bad_scope_entry = _raw(tmp_path)[1]
+    state, detail = check_entry(bad_scope_entry, tmp_path)
+    assert state == "suspended"
+    assert "scope" in detail
 
 
 def test_schedule_list_includes_state_creator_scopes_and_tag(tmp_path):

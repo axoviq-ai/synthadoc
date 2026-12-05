@@ -63,14 +63,20 @@ def add_cmd(
     from synthadoc.core.schedule_ops import parse_schedulable
     root = _resolve_and_validate(wiki)
     op = _normalise(op)
-    if parse_schedulable(op) is None:
+    enforce = _load_enforce(root)
+    # Enforcement off: neither check runs, in the scheduler or here (design doc, 4.3) —
+    # every entry still fires exactly as today, allowlisted or not. Peter's review (merge
+    # blocker 1) caught this gating missing: the allowlist check must not run unless
+    # enforcement is actually on, or every existing user who has never turned auth on
+    # would suddenly have schedule add refuse ops it accepts on main today.
+    if enforce and parse_schedulable(op) is None:
         E.cli_error(
             E.SCHED_NOT_ALLOWED,
             f"{op!r} is not on the scheduler's allowlist.",
             "Only `lint run`, `scaffold`, and `ingest` of a URL, search, or in-wiki file or "
             "directory may run unattended. See `synthadoc schedule add --help`.",
         )
-    sched = Scheduler(wiki=wiki, wiki_root=str(root), enforce=_load_enforce(root))
+    sched = Scheduler(wiki=wiki, wiki_root=str(root), enforce=enforce)
     entry_id = sched.add(op=op, cron=cron)
     typer.echo(f"Scheduled: {entry_id}")
 
@@ -128,15 +134,19 @@ def apply_cmd(wiki: Optional[str] = typer.Option(None, "--wiki", "-w")) -> None:
     except E.ConfigError as exc:
         E.cli_error(exc.code, str(exc), exc.hint)
     jobs = [ScheduleEntry(op=_normalise(j.op), cron=j.cron, wiki=wiki) for j in cfg.schedule.jobs]
-    for j in jobs:
-        if parse_schedulable(j.op) is None:
-            E.cli_error(
-                E.SCHED_NOT_ALLOWED,
-                f"{j.op!r} (from [[schedule.jobs]] in config.toml) is not on the scheduler's "
-                "allowlist.",
-                "Only `lint run`, `scaffold`, and `ingest` of a URL, search, or in-wiki file "
-                "or directory may run unattended.",
-            )
+    # Enforcement off: neither check runs here either (design doc, 4.3; Peter's review,
+    # merge blocker 1) — apply must not abort an existing user's whole batch over an op
+    # that has always been accepted with auth off.
+    if cfg.auth.enforce:
+        for j in jobs:
+            if parse_schedulable(j.op) is None:
+                E.cli_error(
+                    E.SCHED_NOT_ALLOWED,
+                    f"{j.op!r} (from [[schedule.jobs]] in config.toml) is not on the "
+                    "scheduler's allowlist.",
+                    "Only `lint run`, `scaffold`, and `ingest` of a URL, search, or in-wiki "
+                    "file or directory may run unattended.",
+                )
     sched = Scheduler(wiki=wiki, wiki_root=str(root), enforce=cfg.auth.enforce)
     ids = sched.apply(jobs)
     for entry_id in ids:
@@ -154,11 +164,20 @@ def confirm_cmd(
     schedule — only that this machine's operator approved the file as it now reads."""
     from synthadoc.cli._wiki import resolve_wiki
     wiki = resolve_wiki(wiki)
-    from synthadoc.core.scheduler import Scheduler, ScheduleConfirmError
+    from synthadoc.core.scheduler import (
+        Scheduler, ScheduleConfirmError, ScheduleConfirmPartialError,
+    )
     root = _resolve_and_validate(wiki)
     sched = Scheduler(wiki=wiki, wiki_root=str(root))
     try:
         confirmed = sched.confirm(entry_id)
+    except ScheduleConfirmPartialError as exc:
+        # One bad entry does not abort the batch: the good ones are already persisted.
+        for cid in exc.confirmed:
+            typer.echo(f"Confirmed: {cid}")
+        for cid, reason in exc.failures:
+            typer.echo(f"Failed: {cid} ({reason})", err=True)
+        raise typer.Exit(1)
     except ScheduleConfirmError as exc:
         E.cli_error(E.SCHED_CONFIRM_FAILED, str(exc),
                    "Fix or remove the entry in schedules.json, then try again.")
