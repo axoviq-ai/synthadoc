@@ -1134,9 +1134,29 @@ With enforcement on, the server also listens on a second, loopback-only port tha
 - **Plain HTTP.** With enforcement on, a server that would listen beyond loopback over plain HTTP does not start unless the operator accepts it on purpose (`allow_plain_http`), for example inside Docker behind a published loopback port. Behind a TLS proxy the server stays on loopback and nothing changes.
 - **`/mcp`.** Message bodies are capped like every other request, and the server has one Host check, not two.
 
+### Authorization: per-principal ownership and fairness
+
+> 🚧 **In progress (v1.6.0):** not yet available; may change before release.
+
+Every job records who submitted it (`Principal.subject`, the same convention chat sessions already use). A non-operator sees only their own jobs — through the job routes, chat and MCP alike — and a job that exists but belongs to someone else reads the same as one that doesn't exist. Operators and admins see every job, matching their existing wider access elsewhere. The per-submitter cap and round-robin dequeue that back this are a queue behaviour, not an authorization one — see *Job Queue*.
+
+- **Stdio MCP** sees every job regardless of enforcement — the local process is trusted like the CLI, the same rule the rest of authorization already gives it elsewhere.
+- **Upgrade note.** Jobs queued before enforcement was turned on are recorded as `local:local`; once enforcement is on, only operators and admins can see them — the same shift step 4's chat sessions went through.
+
 ### Scheduling from chat
 
 Chat can schedule routine maintenance of the current wiki only: `lint run`, `scaffold`, and `ingest` of a URL, a search or a path inside the wiki, each with its own options (`agents/chat_schedule.py`). `-w`, `--wiki` and `--file` are not accepted. Any other command is added on the host with `synthadoc schedule add`.
+
+### Scheduling: creator, scopes and an integrity tag
+
+> 🚧 **In progress (v1.6.0):** not yet available; may change before release.
+
+`schedules.json` lives in the wiki folder, which is synced, committed to git and restored from backups, and the scheduler runs whatever it says. An entry now records who created it and that creator's scopes at the time (never re-derived later, so a later role change can only narrow what it may still do, not widen it), and the whole entry is signed with a key kept outside the wiki folder — the same "can this file be edited, restored or synced in without the server noticing" problem a few other stores already solve, applied here to the scheduler. With `[auth] enforce` on, an entry only fires if its op is one of the three shapes chat already allows (the allowlist and the dispatcher read the same list, so nothing is "allowed but un-runnable"), its tag still verifies, and its creator is still active and still holds the scopes the op needs — anything else is skipped and logged, never attempted. A passing entry then runs inside the server process itself, the same way a chat or API request would, rather than as a subprocess with no credential of its own.
+
+- **Enforcement off** changes nothing: every entry still fires exactly as before, signed or not, and nothing here ever opens the secret store.
+- **`synthadoc schedule confirm`** re-signs an entry by hand — one edited directly in `schedules.json`, restored from a backup, or predating this feature entirely — without changing what it runs or when.
+- **Local and admin-listener principals** are trusted like the CLI and never suspended; a signed-in user or an API key is checked against its current status and role every time, not just at creation.
+- **Upgrade note.** An entry made before this feature existed has no tag; once enforcement is turned on, it is skipped (not run) until a human runs `synthadoc schedule confirm`.
 
 ### Which requests the server answers
 
@@ -2063,6 +2083,12 @@ When a URL fetch returns HTTP 401, 403, or 429, Synthadoc raises `DomainBlockedE
 **Shared implementation:** `synthadoc/core/domain_guard.py` exports `load_blocked_domains(root)` and `is_domain_blocked(url, root)`. All three paths above import from this single module so the logic stays in one place.
 
 **Re-enabling a domain:** The blocked list is append-only by design — Synthadoc never removes entries automatically. If a domain was blocked due to a transient error (e.g. a temporary 429 rate-limit that has since lifted), you can re-enable it by editing `.synthadoc/blocked_domains.json` and removing the domain string, then retrying the ingest.
+
+### Per-principal ownership and fairness
+
+> 🚧 **In progress (v1.6.0):** not yet available; may change before release.
+
+Each job records its submitter (`Principal.subject`). `dequeue()` round-robins by submitter, oldest-eligible job first within each, instead of plain FIFO, so one submitter's backlog can't starve another's. A flat cap of 200 pending jobs per submitter applies only when `[auth] enforce` is on; a child job the worker spawns mid-run (e.g. a manifest's fan-out) is exempt from the cap but still counts toward it. Who may *see* a job (as opposed to run or queue one) is an authorization rule, not a queue one — see *Authorization: per-principal ownership and fairness* under Security.
 
 ---
 
