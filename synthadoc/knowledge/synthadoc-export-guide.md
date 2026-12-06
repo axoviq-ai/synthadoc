@@ -63,6 +63,8 @@ synthadoc export --format okf --status active --output ~/exports/my-wiki-okf/
 
 > **Keep the bundle outside your wiki folder.** Files inside the vault are candidates for ingest; an OKF bundle contains derived Markdown that would be re-ingested as source material if left there.
 
+The root `index.md` carries `title` and `description` (the wiki's name and the first sentence of `wiki/purpose.md`, when present). A page archived with `synthadoc lifecycle archive <slug> --superseded-by <replacement-slug>` records that replacement on the page, but it does not currently appear in any OKF export: the default scope excludes archived pages, and `--status archived` excludes the (normally active) replacement, so the two are never in the same bundle.
+
 ## Filtering by Lifecycle State
 
 Use `--status` to export only pages in a specific lifecycle state:
