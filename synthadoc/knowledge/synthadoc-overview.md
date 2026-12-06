@@ -54,7 +54,7 @@ Unlike traditional retrieval-augmented generation (RAG) tools that synthesize at
 
 **Obsidian plugin** — query modal, ingest modal, jobs list, lifecycle management, lint report, candidates review, routing management, export wiki, claim provenance viewer, and an interactive **knowledge graph panel** (Canvas force-graph with type filter, hover tooltips, and click-to-open), all in the Command Palette.
 
-**Export formats** — `llms.txt` (compact index for AI consumption), `llms-full.txt` (full content), `graphml` (wikilink graph for yEd / Gephi), `json` (full dump with claims, lifecycle history, per-page cost), `okf` ([OKF v0.2](https://github.com/GoogleCloudPlatform/knowledge-catalog/blob/main/okf/SPEC.md) bundle directory — consumable by any OKF-aware agent without code changes).
+**Export formats** — `llms.txt` (compact index for AI consumption), `llms-full.txt` (full content), `graphml` (wikilink graph for yEd / Gephi), `json` (full dump with claims, lifecycle history, per-page cost), `okf` ([OKF v0.3](https://github.com/open-knowledge-format/open-knowledge-format/blob/main/SPEC.md) bundle directory — consumable by any OKF-aware agent without code changes).
 
 **Scheduling** — register cron-based recurring jobs (nightly ingest, weekly lint, weekly scaffold) via `synthadoc schedule add`.
 

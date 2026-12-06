@@ -30,7 +30,7 @@ def export_cmd(
         help="Export only pages in named context pack"),
     wiki: Optional[str] = typer.Option(None, "--wiki", "-w"),
 ):
-    """Export wiki as llms.txt, llms-full.txt, graphml, json, or OKF v0.2 bundle directory.
+    """Export wiki as llms.txt, llms-full.txt, graphml, json, or OKF v0.3 bundle directory.
 
     For --format okf, --output <base-dir> is required. The bundle is written
     into <base-dir>/<wiki>-okf-<YYYY-MM-DD>/ so each export gets its own

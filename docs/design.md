@@ -3032,28 +3032,28 @@ All edges carry `edge_type="wikilink"`. Self-links are suppressed. The file also
 
 Wiki-level fields: `total_compilation_cost_usd`, `routing.branch_memberships`, `exported_at`, `page_count`.
 
-**`okf`** — [Open Knowledge Format v0.2](https://github.com/GoogleCloudPlatform/knowledge-catalog/blob/main/okf/SPEC.md) bundle directory. Unlike other formats, `okf` produces a **directory tree** rather than a single file. The bundle is directly consumable by any OKF-aware agent or tool without code changes.
+**`okf`** — [Open Knowledge Format v0.3](https://github.com/open-knowledge-format/open-knowledge-format/blob/main/SPEC.md) bundle directory. Unlike other formats, `okf` produces a **directory tree** rather than a single file. The bundle is directly consumable by any OKF-aware agent or tool without code changes.
 
 Bundle layout:
 
 ```
 <output-dir>/
-  index.md        # OKF v0.2 index — okf_version: "0.2" frontmatter + pages grouped by type
+  index.md        # OKF v0.3 index — okf_version: "0.3", title, description + pages grouped by type
   log.md          # lifecycle change history, newest first (plain markdown, no frontmatter)
   wiki/
     <slug>.md     # one OKF concept file per wiki page
 ```
 
-Each concept file carries a conformant v0.2 frontmatter block:
+Each concept file carries a conformant v0.3 frontmatter block:
 
 ```yaml
 type: person
 title: Alan Turing
 description: Father of theoretical computer science and pioneer of the Turing machine.
 generated:
-  by: synthadoc/ingest-pipeline    # OKF v0.2 actor convention (tool/model)
+  by: synthadoc/ingest-pipeline    # OKF v0.3 actor convention (tool/model)
   at: '2026-04-22'                 # WikiPage.updated ?? WikiPage.created
-status: stable                     # OKF v0.2 values: draft | stable | deprecated
+status: stable                     # OKF v0.3 values: draft | stable | deprecated
 synthadoc_lifecycle: active        # Synthadoc extension — original lifecycle state
 confidence: high                   # Synthadoc extension
 resource: https://example.com/turing-bio   # omitted for local-file sources
@@ -3070,6 +3070,8 @@ verified:                          # present when page has a recorded "→ activ
 stale_after: '2026-07-21T10:00:00Z'  # present when url_staleness_days > 0
 ```
 
+An archived concept additionally carries `superseded_by: <slug>.md` when the page was archived with a recorded replacement (`synthadoc lifecycle archive <slug> --superseded-by <replacement-slug>`).
+
 **Breaking changes from v0.1:**
 
 | Field | v0.1 | v0.2 |
@@ -3079,7 +3081,14 @@ stale_after: '2026-07-21T10:00:00Z'  # present when url_staleness_days > 0
 | `index.md` frontmatter | `type: index`, `title`, `description`, `timestamp` | `okf_version: "0.2"` only |
 | `log.md` frontmatter | `type: log`, `title`, `timestamp` | none (plain markdown) |
 
-**Status mapping (Synthadoc → OKF v0.2):**
+**Breaking changes from v0.2:**
+
+| Field | v0.2 | v0.3 |
+|-------|------|------|
+| path fields without a leading `/` | resolved from the bundle root | resolved from the directory of the file |
+| `index.md` frontmatter | `okf_version` only | `okf_version`, `title`, `description` |
+
+**Status mapping (Synthadoc → OKF v0.3):**
 
 | Synthadoc lifecycle | OKF `status` | Note |
 |---------------------|--------------|------|
@@ -3091,7 +3100,7 @@ stale_after: '2026-07-21T10:00:00Z'  # present when url_staleness_days > 0
 
 The original Synthadoc lifecycle state is always preserved in the `synthadoc_lifecycle` extension field.
 
-**Type mapping (Synthadoc → OKF v0.2):**
+**Type mapping (Synthadoc → OKF v0.3):**
 
 | Synthadoc `type` | OKF `type` | Note |
 |------------------|------------|------|

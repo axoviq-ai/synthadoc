@@ -15,7 +15,7 @@ Synthadoc can export your wiki in several formats for use with AI tools, graph a
 | **llms-full.txt** | `--format llms-full.txt` | Complete page content including status, confidence, tags, and body. |
 | **GraphML** | `--format graphml` | Directed graph where wikilinks are edges. Includes citation counts, routing branches, orphan/inbound-link metadata. Open in Gephi or yEd. |
 | **JSON** | `--format json` | Full dump: pages, citations, lifecycle history, cost data, routing. |
-| **OKF** | `--format okf` | [OKF v0.2](https://github.com/GoogleCloudPlatform/knowledge-catalog/blob/main/okf/SPEC.md) bundle directory — one Markdown file per page, consumable by any OKF-aware agent without code changes. Requires `--output <directory>`. |
+| **OKF** | `--format okf` | [OKF v0.3](https://github.com/open-knowledge-format/open-knowledge-format/blob/main/SPEC.md) bundle directory — one Markdown file per page, consumable by any OKF-aware agent without code changes. Requires `--output <directory>`. |
 
 ## Obsidian Plugin
 
@@ -43,13 +43,13 @@ synthadoc export --format graphml --output wiki-graph.graphml
 # Export as JSON
 synthadoc export --format json --output wiki-data.json
 
-# Export as OKF v0.2 bundle (--output is required; must be a directory path)
+# Export as OKF v0.3 bundle (--output is required; must be a directory path)
 synthadoc export --format okf --output ~/exports/my-wiki-okf/
 ```
 
 ## OKF Bundle Export
 
-The `okf` format produces a directory tree that any [OKF v0.2](https://github.com/GoogleCloudPlatform/knowledge-catalog/blob/main/okf/SPEC.md)-aware agent or tool can read without knowing anything about Synthadoc. Each wiki page becomes a conformant Markdown file; `[[wikilinks]]` are rewritten to relative paths; an `index.md` groups pages by knowledge type.
+The `okf` format produces a directory tree that any [OKF v0.3](https://github.com/open-knowledge-format/open-knowledge-format/blob/main/SPEC.md)-aware agent or tool can read without knowing anything about Synthadoc. Each wiki page becomes a conformant Markdown file; `[[wikilinks]]` are rewritten to relative paths; an `index.md` groups pages by knowledge type.
 
 ```bash
 # Active + contradicted pages (default — draft and stale excluded)

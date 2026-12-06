@@ -383,7 +383,7 @@ an alias and one is a longer substring of the query, the longer one takes preced
 
 ### OKF compatibility fields
 
-Every page compiled by Synthadoc also carries two fields that align with Google's [Open Knowledge Format (OKF) v0.2](https://github.com/GoogleCloudPlatform/knowledge-catalog/blob/main/okf/SPEC.md):
+Every page compiled by Synthadoc also carries two fields that align with Google's [Open Knowledge Format (OKF) v0.3](https://github.com/open-knowledge-format/open-knowledge-format/blob/main/SPEC.md):
 
 
 | Field      | What it contains                                                                                          | Set by                                            |
@@ -639,6 +639,9 @@ synthadoc lifecycle activate alan-turing --reason "reviewed and verified"
 
 # Retire a page whose source has been superseded (any non-archived state → archived)
 synthadoc lifecycle archive alan-turing --reason "replaced by v2 source"
+
+# Archive a page and record what replaced it (shows up as superseded_by in OKF exports)
+synthadoc lifecycle archive alan-turing-v1 --reason "replaced by v2 source" --superseded-by alan-turing-v2
 
 # Restore an archived page back to draft for re-review (archived → draft)
 synthadoc lifecycle restore alan-turing --reason "source re-added to raw_sources"
@@ -2274,7 +2277,7 @@ Synthadoc exports your wiki in five machine-readable formats — all assembled s
 | `llms-full.txt` | Full page content for all pages, separated by`---` dividers, with status and confidence headers. Provenance footnotes (`^[source.txt:42-58]`) are preserved verbatim. No size limit.                                                                                                                                                                                                                                                                                                                                                                                                                          | Large-context LLM prompts, RAG pipelines, offline reading        |
 | `graphml`       | Directed wikilink graph — one node per page, one edge per`[[wikilink]]`. Each node carries the page title, lifecycle state, confidence level, orphan flag, inbound link count, and routing branch. Compatible with yEd, Gephi, and Cytoscape.                                                                                                                                                                                                                                                                                                                                                                | Visualising knowledge structure, detecting hub pages and orphans |
 | `json`          | Full structured dump per page: content, tags, sources, claims with source line ranges, lifecycle transition history, routing branch, and per-page ingest cost and token usage. Wiki-level: total compilation cost and routing branch memberships.                                                                                                                                                                                                                                                                                                                                                             | Agent pipelines, programmatic processing, compliance audits      |
-| `okf`           | [OKF v0.2](https://github.com/GoogleCloudPlatform/knowledge-catalog/blob/main/okf/SPEC.md) bundle directory — one Markdown file per page with conformant YAML frontmatter (`generated`, `status`, `synthadoc_lifecycle`, optional `sources`/`verified`/`stale_after`), an `index.md` with `okf_version: "0.2"`, and a plain-markdown `log.md` change log. `[[wikilinks]]` are rewritten to OKF relative paths. Default includes **active + contradicted** pages only; contradicted pages carry `status: draft`, `synthadoc_lifecycle: contradicted`, and a `> **Contradiction:** …` blockquote in the body. | Any OKF-aware agent or tool —**zero code changes needed**       |
+| `okf`           | [OKF v0.3](https://github.com/open-knowledge-format/open-knowledge-format/blob/main/SPEC.md) bundle directory — one Markdown file per page with conformant YAML frontmatter (`generated`, `status`, `synthadoc_lifecycle`, optional `sources`/`verified`/`stale_after`), an `index.md` with `okf_version: "0.3"`, and a plain-markdown `log.md` change log. `[[wikilinks]]` are rewritten to OKF relative paths. Default includes **active + contradicted** pages only; contradicted pages carry `status: draft`, `synthadoc_lifecycle: contradicted`, and a `> **Contradiction:** …` blockquote in the body. | Any OKF-aware agent or tool —**zero code changes needed**       |
 
 ### Status filter — export only what you trust
 
@@ -2290,7 +2293,7 @@ The `--status` flag scopes the export to a specific lifecycle state:
 | `contradicted`  | Pages with detected conflicts     | Targeted review of known issues                                                   |
 | `archived`      | Retired pages                     | Audit or recovery                                                                 |
 
-¹ **OKF exception:** `--format okf` with the default `all` includes only `active` and `contradicted` pages — draft and stale are excluded because they carry unverified content. Pass `--status active` for a clean trusted-only bundle.
+¹ **OKF exception:** `--format okf` with the default `all` includes only `active` and `contradicted` pages — draft and stale are excluded because they carry unverified content. Pass `--status active` for a clean trusted-only bundle. To include archived pages (and any `superseded_by` they carry), export with `--status archived` explicitly.
 
 ### CLI
 
@@ -2309,7 +2312,7 @@ synthadoc export --format graphml --output exports/history.graphml
 # Agent-ready JSON — claims, lifecycle history, per-page cost, routing
 synthadoc export --format json --output exports/history.json
 
-# OKF v0.2 bundle — consumable by any OKF-aware agent without code changes
+# OKF v0.3 bundle — consumable by any OKF-aware agent without code changes
 synthadoc export --format okf --output ~/exports/history-okf/
 ```
 
@@ -2369,7 +2372,7 @@ The exported `.graphml` file can be loaded in any of these free tools:
 
 ### OKF bundle export — zero-code agent consumption
 
-The `okf` format produces a directory bundle that any [OKF v0.2](https://github.com/GoogleCloudPlatform/knowledge-catalog/blob/main/okf/SPEC.md)-aware agent can read without knowing anything about Synthadoc. Every wiki page becomes a conformant Markdown file with YAML frontmatter; knowledge types, cross-links, and lifecycle history are all preserved.
+The `okf` format produces a directory bundle that any [OKF v0.3](https://github.com/open-knowledge-format/open-knowledge-format/blob/main/SPEC.md)-aware agent can read without knowing anything about Synthadoc. Every wiki page becomes a conformant Markdown file with YAML frontmatter; knowledge types, cross-links, and lifecycle history are all preserved.
 
 By default the bundle includes **active and contradicted pages only** — draft and stale pages are excluded because they contain unverified or outdated content. Contradicted pages are included deliberately: they carry `status: draft` and `synthadoc_lifecycle: contradicted` in their frontmatter so OKF consumers that read metadata can distinguish them from unverified drafts, and a `> **Contradiction:** …` blockquote appended to the body so consumers that only read Markdown text still see the conflict note.
 
