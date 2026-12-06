@@ -24,6 +24,7 @@ def _write_page(store, slug, title, status, content="", contradiction_note=None,
 def _agent(tmp_path, store):
     return ExportAgent(
         store=store,
+        wiki_root=tmp_path,
         wiki_name="test-wiki",
         audit_db_path=tmp_path / ".synthadoc" / "audit.db",
         routing_path=tmp_path / "ROUTING.md",
@@ -197,7 +198,7 @@ async def test_graphml_routing_branch_on_node(tmp_path):
     routing_path = tmp_path / "ROUTING.md"
     routing_path.write_text("## Pioneers\n- [[babbage]]\n", encoding="utf-8")
     agent = ExportAgent(
-        store=store, wiki_name="test-wiki",
+        store=store, wiki_root=tmp_path, wiki_name="test-wiki",
         audit_db_path=tmp_path / ".synthadoc" / "audit.db",
         routing_path=routing_path,
     )
@@ -323,7 +324,7 @@ async def test_json_page_ingest_cost_aggregates_from_audit_db(tmp_path):
     await audit.record_ingest("h2", 200, "src2.txt", "babbage", tokens=300, cost_usd=0.002)
     await audit.record_ingest("h3", 150, "src3.txt", "lovelace", tokens=100, cost_usd=0.0005)
     agent = ExportAgent(
-        store=store, wiki_name="test-wiki",
+        store=store, wiki_root=tmp_path, wiki_name="test-wiki",
         audit_db_path=audit_path,
         routing_path=tmp_path / "ROUTING.md",
     )
@@ -352,7 +353,7 @@ async def test_graphml_citation_count_from_audit_db(tmp_path):
         {"source_file": "src.txt", "line_start": 11, "line_end": 15, "claim_excerpt": "claim 3"},
     ])
     agent = ExportAgent(
-        store=store, wiki_name="test-wiki",
+        store=store, wiki_root=tmp_path, wiki_name="test-wiki",
         audit_db_path=audit_path,
         routing_path=tmp_path / "ROUTING.md",
     )
@@ -879,16 +880,55 @@ async def test_okf_spec_description_is_single_line(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_okf_spec_index_has_okf_version(tmp_path):
-    """OKF v0.2: index.md must carry okf_version: '0.2' as the sole frontmatter key."""
+async def test_okf_spec_index_has_version_title_and_no_type(tmp_path):
+    """OKF v0.3: index.md must carry okf_version '0.3' and a title; never a 'type' key."""
     store = _make_store(tmp_path)
     _write_okf_page(store, "alan-turing", "Alan Turing", LifecycleState.ACTIVE,
                     content="Content.", type_="person")
     agent = _agent(tmp_path, store)
     result = await agent.run(ExportOptions(format="okf"))
     fm = _parse_frontmatter(result["index.md"])
-    assert fm.get("okf_version") == "0.2"
+    assert fm.get("okf_version") == "0.3"
+    assert fm.get("title") == "test-wiki"
     assert "type" not in fm
+
+
+@pytest.mark.asyncio
+async def test_okf_index_description_omitted_when_purpose_md_missing(tmp_path):
+    """No wiki/purpose.md → index.md must have no 'description' key, never an empty one."""
+    store = _make_store(tmp_path)
+    _write_okf_page(store, "p", "P", LifecycleState.ACTIVE, content="Content.")
+    agent = _agent(tmp_path, store)
+    result = await agent.run(ExportOptions(format="okf"))
+    fm = _parse_frontmatter(result["index.md"])
+    assert "description" not in fm
+
+
+@pytest.mark.asyncio
+async def test_okf_index_description_omitted_when_purpose_md_blank(tmp_path):
+    """wiki/purpose.md present but whitespace-only → 'description' still omitted."""
+    store = _make_store(tmp_path)
+    _write_okf_page(store, "p", "P", LifecycleState.ACTIVE, content="Content.")
+    (tmp_path / "wiki" / "purpose.md").write_text("   \n\n  ", encoding="utf-8")
+    agent = _agent(tmp_path, store)
+    result = await agent.run(ExportOptions(format="okf"))
+    fm = _parse_frontmatter(result["index.md"])
+    assert "description" not in fm
+
+
+@pytest.mark.asyncio
+async def test_okf_index_description_is_first_sentence_of_purpose_md(tmp_path):
+    """description must be exactly the first sentence of purpose.md, not the whole file."""
+    store = _make_store(tmp_path)
+    _write_okf_page(store, "p", "P", LifecycleState.ACTIVE, content="Content.")
+    (tmp_path / "wiki" / "purpose.md").write_text(
+        "This wiki tracks computing history. It is maintained by the history team.\n",
+        encoding="utf-8",
+    )
+    agent = _agent(tmp_path, store)
+    result = await agent.run(ExportOptions(format="okf"))
+    fm = _parse_frontmatter(result["index.md"])
+    assert fm["description"] == "This wiki tracks computing history."
 
 
 @pytest.mark.asyncio
@@ -1135,7 +1175,7 @@ async def test_json_export_includes_branch_memberships(tmp_path):
     routing_path = tmp_path / "ROUTING.md"
     routing_path.write_text("## Pioneers\n- [[babbage]]\n", encoding="utf-8")
     agent = ExportAgent(
-        store=store, wiki_name="test-wiki",
+        store=store, wiki_root=tmp_path, wiki_name="test-wiki",
         audit_db_path=tmp_path / ".synthadoc" / "audit.db",
         routing_path=routing_path,
     )

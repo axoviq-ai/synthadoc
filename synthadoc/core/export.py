@@ -20,7 +20,7 @@ _SKIP_SLUGS = SYSTEM_PAGE_SLUGS
 _WIKILINK_RE = re.compile(r"\[\[([^\]]+)\]\]")
 EXPORT_FORMATS = frozenset({"llms.txt", "llms-full.txt", "graphml", "json", "okf"})
 
-# OKF v0.2 status mapping: Synthadoc lifecycle → OKF spec values (draft|stable|deprecated)
+# OKF v0.3 status mapping: Synthadoc lifecycle → OKF spec values (draft|stable|deprecated)
 _OKF_STATUS_MAP: dict[str, str] = {
     LifecycleState.ACTIVE:       "stable",
     LifecycleState.DRAFT:        "draft",
@@ -29,7 +29,7 @@ _OKF_STATUS_MAP: dict[str, str] = {
     LifecycleState.CONTRADICTED: "draft",
 }
 
-# OKF v0.2 type mapping: Synthadoc page type → OKF canonical type (article|reference|guide|tutorial)
+# OKF v0.3 type mapping: Synthadoc page type → OKF canonical type (article|reference|guide|tutorial)
 _OKF_TYPE_MAP: dict[str, str] = {
     "concept":      "article",
     "event":        "article",
@@ -60,12 +60,14 @@ class ExportAgent:
     def __init__(
         self,
         store: WikiStorage,
+        wiki_root: Path,
         wiki_name: str,
         audit_db_path: Path,
         routing_path: Path,
         url_staleness_days: int = 0,
     ) -> None:
         self._store = store
+        self._wiki_root = Path(wiki_root)
         self._wiki_name = wiki_name
         self._audit_db_path = Path(audit_db_path)
         self._routing_path = Path(routing_path)
@@ -375,7 +377,7 @@ class ExportAgent:
 
         return _json.dumps(output, ensure_ascii=False, indent=2)
 
-    # ── OKF v0.2 export ───────────────────────────────────────────────────────
+    # ── OKF v0.3 export ───────────────────────────────────────────────────────
 
     def _render_okf(
         self,
@@ -459,8 +461,13 @@ class ExportAgent:
 
     def _render_okf_index(self, pages: dict[str, WikiPage]) -> str:
         import yaml as _yaml
+        from synthadoc.cli._wiki import extract_purpose_summary
 
-        fm = {"okf_version": "0.2"}
+        fm: dict = {"okf_version": "0.3", "title": self._wiki_name}
+        description = _first_sentence(extract_purpose_summary(self._wiki_root))
+        if description:
+            fm["description"] = description
+        fm = {k: v for k, v in fm.items() if v not in ("", [], None)}
         lines = [
             "---",
             _yaml.dump(fm, default_flow_style=False, allow_unicode=True).rstrip(),

@@ -181,6 +181,7 @@ def create_mcp_server(orchestrator):
 
         agent = ExportAgent(
             store=orchestrator._store,
+            wiki_root=orchestrator._root,
             wiki_name=orchestrator._root.name,
             audit_db_path=orchestrator._root / ".synthadoc" / "audit.db",
             routing_path=orchestrator._root / "ROUTING.md",

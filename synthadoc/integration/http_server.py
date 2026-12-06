@@ -2983,6 +2983,7 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
                                 detail=f"Unknown format: {req.format!r}")
         agent = ExportAgent(
             store=app.state.orch._store,
+            wiki_root=wiki_root,
             wiki_name=wiki_root.name,
             audit_db_path=wiki_root / ".synthadoc" / "audit.db",
             routing_path=wiki_root / "ROUTING.md",
