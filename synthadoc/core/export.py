@@ -443,6 +443,9 @@ class ExportAgent:
                 except (ValueError, TypeError):
                     pass
 
+            if page.status == LifecycleState.ARCHIVED and page.superseded_by and page.superseded_by in pages:
+                fm["superseded_by"] = f"{page.superseded_by}.md"
+
             fm = {k: v for k, v in fm.items() if v not in ("", [], None)}
 
             body = _rewrite_wikilinks(page.content or "", slug_to_title)

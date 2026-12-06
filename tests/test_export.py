@@ -1203,3 +1203,44 @@ def test_okf_stale_after_skipped_on_bad_ingested_date(tmp_path):
     )
     fm = _parse_frontmatter(result["wiki/web-page.md"])
     assert "stale_after" not in fm
+
+
+def test_okf_superseded_by_emitted_when_target_in_export(tmp_path):
+    """An archived page's superseded_by must appear as a bare relative path when the target is exported too."""
+    store = _make_store(tmp_path)
+    old = WikiPage(title="Old CPU", tags=[], content="Retired design.",
+                   status=LifecycleState.ARCHIVED, confidence="high", sources=[],
+                   superseded_by="new-cpu")
+    new = WikiPage(title="New CPU", tags=[], content="Current design.",
+                   status=LifecycleState.ACTIVE, confidence="high", sources=[])
+    store.write_page("old-cpu", old)
+    store.write_page("new-cpu", new)
+    agent = _agent(tmp_path, store)
+    result = agent._render_okf({"old-cpu": old, "new-cpu": new}, [])
+    fm = _parse_frontmatter(result["wiki/old-cpu.md"])
+    assert fm["superseded_by"] == "new-cpu.md"
+
+
+def test_okf_superseded_by_omitted_when_target_not_in_export(tmp_path):
+    """If the replacement isn't part of this export's page set, superseded_by must not be emitted."""
+    store = _make_store(tmp_path)
+    old = WikiPage(title="Old CPU", tags=[], content="Retired design.",
+                   status=LifecycleState.ARCHIVED, confidence="high", sources=[],
+                   superseded_by="ghost-page")
+    store.write_page("old-cpu", old)
+    agent = _agent(tmp_path, store)
+    result = agent._render_okf({"old-cpu": old}, [])  # "ghost-page" not in this export's pages dict
+    fm = _parse_frontmatter(result["wiki/old-cpu.md"])
+    assert "superseded_by" not in fm
+
+
+def test_okf_superseded_by_omitted_when_not_set(tmp_path):
+    """An archived page with no superseded_by must not emit the key at all."""
+    store = _make_store(tmp_path)
+    old = WikiPage(title="Old Page", tags=[], content="Retired.",
+                   status=LifecycleState.ARCHIVED, confidence="high", sources=[])
+    store.write_page("old-page", old)
+    agent = _agent(tmp_path, store)
+    result = agent._render_okf({"old-page": old}, [])
+    fm = _parse_frontmatter(result["wiki/old-page.md"])
+    assert "superseded_by" not in fm
