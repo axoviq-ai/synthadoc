@@ -885,6 +885,91 @@ async def test_mcp_lifecycle_archive_returns_cascade_list(mock_orch):
 
 
 @pytest.mark.asyncio
+async def test_mcp_lifecycle_archive_with_superseded_by_succeeds(mock_orch):
+    from synthadoc.integration.mcp_server import create_mcp_server
+    from synthadoc.storage.wiki import WikiPage
+    mcp = create_mcp_server(mock_orch)
+    fake_page = WikiPage(title="Old CPU", tags=[], content="content",
+                         status="active", confidence="high", sources=[])
+    with patch("synthadoc.storage.wiki.WikiStorage.read_page", return_value=fake_page), \
+         patch("synthadoc.storage.wiki.WikiStorage.write_page") as mock_write, \
+         patch("synthadoc.storage.wiki.WikiStorage.page_exists", return_value=True), \
+         patch("synthadoc.storage.log.AuditDB.set_page_state", new=AsyncMock()), \
+         patch("synthadoc.storage.log.AuditDB.record_lifecycle_event", new=AsyncMock()), \
+         patch("synthadoc.storage.log.AuditDB.delete_graph_node", new=AsyncMock()):
+        result = await mcp._tool_manager.call_tool(
+            "synthadoc_lifecycle",
+            {"slug": "old-cpu", "to_state": "archived", "reason": "replaced",
+             "superseded_by": "new-cpu"},
+            convert_result=False,
+        )
+    assert "error" not in result
+    written_page = mock_write.call_args.args[1]
+    assert written_page.superseded_by == "new-cpu"
+
+
+@pytest.mark.asyncio
+async def test_mcp_lifecycle_superseded_by_rejected_on_non_archive(mock_orch):
+    from synthadoc.integration.mcp_server import create_mcp_server
+    from synthadoc.storage.wiki import WikiPage
+    mcp = create_mcp_server(mock_orch)
+    fake_page = WikiPage(title="A", tags=[], content="content",
+                         status="draft", confidence="high", sources=[])
+    with patch("synthadoc.storage.wiki.WikiStorage.read_page", return_value=fake_page), \
+         patch("synthadoc.storage.wiki.WikiStorage.write_page") as mock_write:
+        result = await mcp._tool_manager.call_tool(
+            "synthadoc_lifecycle",
+            {"slug": "a", "to_state": "active", "reason": "reviewed",
+             "superseded_by": "b"},
+            convert_result=False,
+        )
+    assert "error" in result
+    assert "superseded_by" in result["error"]
+    mock_write.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_mcp_lifecycle_superseded_by_rejects_self_reference(mock_orch):
+    from synthadoc.integration.mcp_server import create_mcp_server
+    from synthadoc.storage.wiki import WikiPage
+    mcp = create_mcp_server(mock_orch)
+    fake_page = WikiPage(title="A", tags=[], content="content",
+                         status="active", confidence="high", sources=[])
+    with patch("synthadoc.storage.wiki.WikiStorage.read_page", return_value=fake_page), \
+         patch("synthadoc.storage.wiki.WikiStorage.write_page") as mock_write:
+        result = await mcp._tool_manager.call_tool(
+            "synthadoc_lifecycle",
+            {"slug": "a", "to_state": "archived", "reason": "retired",
+             "superseded_by": "a"},
+            convert_result=False,
+        )
+    assert "error" in result
+    assert "itself" in result["error"]
+    mock_write.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_mcp_lifecycle_superseded_by_target_not_found_returns_error(mock_orch):
+    from synthadoc.integration.mcp_server import create_mcp_server
+    from synthadoc.storage.wiki import WikiPage
+    mcp = create_mcp_server(mock_orch)
+    fake_page = WikiPage(title="A", tags=[], content="content",
+                         status="active", confidence="high", sources=[])
+    with patch("synthadoc.storage.wiki.WikiStorage.read_page", return_value=fake_page), \
+         patch("synthadoc.storage.wiki.WikiStorage.page_exists", return_value=False), \
+         patch("synthadoc.storage.wiki.WikiStorage.write_page") as mock_write:
+        result = await mcp._tool_manager.call_tool(
+            "synthadoc_lifecycle",
+            {"slug": "a", "to_state": "archived", "reason": "retired",
+             "superseded_by": "does-not-exist"},
+            convert_result=False,
+        )
+    assert "error" in result
+    assert "not found" in result["error"]
+    mock_write.assert_not_called()
+
+
+@pytest.mark.asyncio
 async def test_mcp_jobs_invalid_status_returns_error(mock_orch):
     from synthadoc.integration.mcp_server import create_mcp_server
     mcp = create_mcp_server(mock_orch)

@@ -1299,6 +1299,89 @@ def test_lifecycle_transition_non_archive_has_empty_cascade(tmp_wiki):
     assert data["cascade_links_removed_from"] == []
 
 
+def test_lifecycle_transition_archive_with_superseded_by_succeeds(tmp_wiki):
+    import asyncio
+    from synthadoc.integration.http_server import create_app
+    from synthadoc.storage.wiki import WikiStorage
+
+    wiki_dir = tmp_wiki / "wiki"
+    (wiki_dir / "old-cpu.md").write_text(
+        "---\nstatus: active\n---\n# Old CPU\n\nRetired.\n", encoding="utf-8")
+    (wiki_dir / "new-cpu.md").write_text(
+        "---\nstatus: active\n---\n# New CPU\n\nCurrent.\n", encoding="utf-8")
+    db = AuditDB(tmp_wiki / ".synthadoc" / "audit.db")
+    asyncio.run(db.init())
+    asyncio.run(db.set_page_state("old-cpu", "active", "ingest"))
+    asyncio.run(db.set_page_state("new-cpu", "active", "ingest"))
+
+    with TestClient(create_app(wiki_root=tmp_wiki)) as client:
+        resp = client.post("/lifecycle/transition", json={
+            "slug": "old-cpu", "to_state": "archived", "reason": "replaced",
+            "superseded_by": "new-cpu",
+        })
+    assert resp.status_code == 200, resp.json()
+
+    store = WikiStorage(wiki_dir)
+    assert store.read_page("old-cpu").superseded_by == "new-cpu"
+
+
+def test_lifecycle_transition_superseded_by_rejected_on_non_archive(tmp_wiki):
+    import asyncio
+    from synthadoc.integration.http_server import create_app
+
+    wiki_dir = tmp_wiki / "wiki"
+    (wiki_dir / "a.md").write_text("---\nstatus: draft\n---\n# A\n\nBody.\n", encoding="utf-8")
+    (wiki_dir / "b.md").write_text("---\nstatus: active\n---\n# B\n\nBody.\n", encoding="utf-8")
+    db = AuditDB(tmp_wiki / ".synthadoc" / "audit.db")
+    asyncio.run(db.init())
+    asyncio.run(db.set_page_state("a", "draft", "ingest"))
+
+    with TestClient(create_app(wiki_root=tmp_wiki)) as client:
+        resp = client.post("/lifecycle/transition", json={
+            "slug": "a", "to_state": "active", "reason": "reviewed",
+            "superseded_by": "b",
+        })
+    assert resp.status_code == 422
+    assert "superseded_by" in resp.json()["detail"]
+
+
+def test_lifecycle_transition_superseded_by_rejects_self_reference(tmp_wiki):
+    import asyncio
+    from synthadoc.integration.http_server import create_app
+
+    wiki_dir = tmp_wiki / "wiki"
+    (wiki_dir / "a.md").write_text("---\nstatus: active\n---\n# A\n\nBody.\n", encoding="utf-8")
+    db = AuditDB(tmp_wiki / ".synthadoc" / "audit.db")
+    asyncio.run(db.init())
+    asyncio.run(db.set_page_state("a", "active", "ingest"))
+
+    with TestClient(create_app(wiki_root=tmp_wiki)) as client:
+        resp = client.post("/lifecycle/transition", json={
+            "slug": "a", "to_state": "archived", "reason": "retired",
+            "superseded_by": "a",
+        })
+    assert resp.status_code == 422
+    assert "itself" in resp.json()["detail"]
+
+
+def test_lifecycle_transition_superseded_by_404_when_target_missing(tmp_wiki):
+    import asyncio
+    from synthadoc.integration.http_server import create_app
+
+    wiki_dir = tmp_wiki / "wiki"
+    (wiki_dir / "a.md").write_text("---\nstatus: active\n---\n# A\n\nBody.\n", encoding="utf-8")
+    db = AuditDB(tmp_wiki / ".synthadoc" / "audit.db")
+    asyncio.run(db.init())
+    asyncio.run(db.set_page_state("a", "active", "ingest"))
+
+    with TestClient(create_app(wiki_root=tmp_wiki)) as client:
+        resp = client.post("/lifecycle/transition", json={
+            "slug": "a", "to_state": "archived", "reason": "retired",
+            "superseded_by": "does-not-exist",
+        })
+    assert resp.status_code == 404
+
+
 def test_lifecycle_transition_returns_slug_states_timestamp(tmp_wiki):
     """POST /lifecycle/transition always returns slug, from_state, to_state, timestamp."""
     import asyncio

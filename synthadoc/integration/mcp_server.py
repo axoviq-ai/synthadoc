@@ -438,11 +438,13 @@ def create_mcp_server(orchestrator):
         }
 
     @mcp.tool()
-    async def synthadoc_lifecycle(slug: str, to_state: str, reason: str) -> dict:
+    async def synthadoc_lifecycle(slug: str, to_state: str, reason: str, superseded_by: str = "") -> dict:
         """Transition a wiki page's lifecycle state.
 
         Valid to_state values: active, draft, stale, contradicted, archived.
         Only permitted transitions are accepted; invalid paths return an error dict.
+        superseded_by (optional): slug of the page that replaces this one. Only valid
+        when to_state='archived'; must name an existing page other than slug itself.
         """
         from datetime import datetime, timezone
         from synthadoc.storage.wiki import validate_lifecycle_transition
@@ -461,7 +463,19 @@ def create_mcp_server(orchestrator):
         err = validate_lifecycle_transition(from_state, to_state)
         if err:
             return {"error": err, "slug": slug, "from_state": from_state, "cascade_links_removed_from": []}
+        if superseded_by:
+            if to_state != LifecycleState.ARCHIVED:
+                return {"error": "superseded_by is only valid when to_state='archived'",
+                        "slug": slug, "from_state": from_state, "cascade_links_removed_from": []}
+            if superseded_by == slug:
+                return {"error": "superseded_by cannot reference the page itself",
+                        "slug": slug, "from_state": from_state, "cascade_links_removed_from": []}
+            if not orchestrator._store.page_exists(superseded_by):
+                return {"error": f"superseded_by target not found: {superseded_by}",
+                        "slug": slug, "from_state": from_state, "cascade_links_removed_from": []}
         page.status = to_state
+        if superseded_by:
+            page.superseded_by = superseded_by
         orchestrator._store.write_page(slug, page)
         await orchestrator._audit.set_page_state(slug, to_state, TriggerSource.MCP)
         await orchestrator._audit.record_lifecycle_event(
