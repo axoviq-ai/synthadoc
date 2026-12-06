@@ -640,7 +640,8 @@ synthadoc lifecycle activate alan-turing --reason "reviewed and verified"
 # Retire a page whose source has been superseded (any non-archived state → archived)
 synthadoc lifecycle archive alan-turing --reason "replaced by v2 source"
 
-# Archive a page and record what replaced it (shows up as superseded_by in OKF exports)
+# Archive a page and record what replaced it (recorded on the page; see the OKF
+# export footnote below for the current limits on when this reaches a bundle)
 synthadoc lifecycle archive alan-turing-v1 --reason "replaced by v2 source" --superseded-by alan-turing-v2
 
 # Restore an archived page back to draft for re-review (archived → draft)
@@ -2293,7 +2294,7 @@ The `--status` flag scopes the export to a specific lifecycle state:
 | `contradicted`  | Pages with detected conflicts     | Targeted review of known issues                                                   |
 | `archived`      | Retired pages                     | Audit or recovery                                                                 |
 
-¹ **OKF exception:** `--format okf` with the default `all` includes only `active` and `contradicted` pages — draft and stale are excluded because they carry unverified content. Pass `--status active` for a clean trusted-only bundle. To include archived pages (and any `superseded_by` they carry), export with `--status archived` explicitly.
+¹ **OKF exception:** `--format okf` with the default `all` includes only `active` and `contradicted` pages — draft and stale are excluded because they carry unverified content. Pass `--status active` for a clean trusted-only bundle. `--status archived` exports *only* archived pages — since `--status` takes one value, a page's `superseded_by` replacement (normally active) is never in the same export, so `superseded_by` does not currently appear in any OKF bundle produced by this command, under any `--status` value. The field is still recorded on the page itself and is available to anything reading the wiki directly (or a custom export built on `ExportAgent._render_okf`).
 
 ### CLI
 

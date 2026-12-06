@@ -2816,15 +2816,22 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
                     status_code=422,
                     detail="superseded_by cannot reference the page itself",
                 )
-            if not orch._store.page_exists(req.superseded_by):
+            try:
+                superseded_by_exists = orch._store.page_exists(req.superseded_by)
+            except PermissionError:
+                superseded_by_exists = False
+            if not superseded_by_exists:
                 raise HTTPException(
                     status_code=404,
                     detail=f"superseded_by target not found: {req.superseded_by}",
                 )
         clear_stale_fix_record_on_fresh_contradiction(page, from_state, req.to_state)
         page.status = req.to_state
-        if req.superseded_by:
-            page.superseded_by = req.superseded_by
+        if req.to_state == LifecycleState.ARCHIVED:
+            if req.superseded_by:
+                page.superseded_by = req.superseded_by
+        else:
+            page.superseded_by = None
         orch._store.write_page(req.slug, page)
         from datetime import datetime, timezone
         ts = datetime.now(timezone.utc).isoformat()

@@ -523,10 +523,13 @@ _CITATION_RE = re.compile(r"\^\[[^\]]*\]")
 
 
 _HR_PATTERNS = frozenset({"---", "***", "___", "- - -", "* * *", "_ _ _"})
+_HTML_COMMENT_RE = re.compile(r"<!--.*?-->", re.DOTALL)
+_MD_EMPHASIS_RE = re.compile(r"\*\*|__|`")
 
 
 def _first_sentence(text: str) -> str:
     text = text.strip()
+    text = _HTML_COMMENT_RE.sub("", text)      # strip <!-- synthadoc:scaffold --> etc.
     lines = [
         ln for ln in text.splitlines()
         if ln.strip() and not ln.strip().startswith("#") and ln.strip() not in _HR_PATTERNS
@@ -536,6 +539,7 @@ def _first_sentence(text: str) -> str:
     flat = _WIKILINK_RE.sub(                   # strip [[wikilinks]] → display text only
         lambda m: m.group(1).split("|", 1)[-1].strip(), flat
     )
+    flat = _MD_EMPHASIS_RE.sub("", flat)       # strip **bold**/__italic__/`code` markers
     flat = " ".join(flat.split())              # collapse extra whitespace
     m = re.search(r"(.+?\.)\s", flat)
     if m:

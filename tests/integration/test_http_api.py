@@ -1325,6 +1325,40 @@ def test_lifecycle_transition_archive_with_superseded_by_succeeds(tmp_wiki):
     assert store.read_page("old-cpu").superseded_by == "new-cpu"
 
 
+def test_lifecycle_transition_restore_clears_stale_superseded_by(tmp_wiki):
+    """Restoring an archived page must clear superseded_by — otherwise a later,
+    unrelated archive with no replacement would still carry the old one."""
+    import asyncio
+    from synthadoc.integration.http_server import create_app
+    from synthadoc.storage.wiki import WikiStorage
+
+    wiki_dir = tmp_wiki / "wiki"
+    (wiki_dir / "old-cpu.md").write_text(
+        "---\nstatus: active\n---\n# Old CPU\n\nRetired.\n", encoding="utf-8")
+    (wiki_dir / "new-cpu.md").write_text(
+        "---\nstatus: active\n---\n# New CPU\n\nCurrent.\n", encoding="utf-8")
+    db = AuditDB(tmp_wiki / ".synthadoc" / "audit.db")
+    asyncio.run(db.init())
+    asyncio.run(db.set_page_state("old-cpu", "active", "ingest"))
+    asyncio.run(db.set_page_state("new-cpu", "active", "ingest"))
+
+    with TestClient(create_app(wiki_root=tmp_wiki)) as client:
+        resp = client.post("/lifecycle/transition", json={
+            "slug": "old-cpu", "to_state": "archived", "reason": "replaced",
+            "superseded_by": "new-cpu",
+        })
+        assert resp.status_code == 200, resp.json()
+
+        # Restore: archived → draft. Must clear the stale superseded_by.
+        resp = client.post("/lifecycle/transition", json={
+            "slug": "old-cpu", "to_state": "draft", "reason": "re-opening",
+        })
+        assert resp.status_code == 200, resp.json()
+
+    store = WikiStorage(wiki_dir)
+    assert store.read_page("old-cpu").superseded_by is None
+
+
 def test_lifecycle_transition_superseded_by_rejected_on_non_archive(tmp_wiki):
     import asyncio
     from synthadoc.integration.http_server import create_app
@@ -1380,6 +1414,27 @@ def test_lifecycle_transition_superseded_by_404_when_target_missing(tmp_wiki):
             "superseded_by": "does-not-exist",
         })
     assert resp.status_code == 404
+
+
+def test_lifecycle_transition_superseded_by_path_shaped_returns_clean_4xx_not_500(tmp_wiki):
+    """A path-shaped superseded_by (e.g. 'x/y' or '../a') can never name a real page —
+    it must return a clean 4xx, not crash with an unhandled PermissionError (500)."""
+    import asyncio
+    from synthadoc.integration.http_server import create_app
+
+    wiki_dir = tmp_wiki / "wiki"
+    (wiki_dir / "a.md").write_text("---\nstatus: active\n---\n# A\n\nBody.\n", encoding="utf-8")
+    db = AuditDB(tmp_wiki / ".synthadoc" / "audit.db")
+    asyncio.run(db.init())
+    asyncio.run(db.set_page_state("a", "active", "ingest"))
+
+    with TestClient(create_app(wiki_root=tmp_wiki)) as client:
+        for bad_slug in ("x/y", "../a"):
+            resp = client.post("/lifecycle/transition", json={
+                "slug": "a", "to_state": "archived", "reason": "retired",
+                "superseded_by": bad_slug,
+            })
+            assert resp.status_code < 500, (bad_slug, resp.status_code, resp.text)
 
 
 def test_lifecycle_transition_returns_slug_states_timestamp(tmp_wiki):

@@ -3070,7 +3070,7 @@ verified:                          # present when page has a recorded "→ activ
 stale_after: '2026-07-21T10:00:00Z'  # present when url_staleness_days > 0
 ```
 
-An archived concept additionally carries `superseded_by: <slug>.md` when the page was archived with a recorded replacement (`synthadoc lifecycle archive <slug> --superseded-by <replacement-slug>`).
+An archived concept additionally carries `superseded_by: <slug>.md` when the page was archived with a recorded replacement (`synthadoc lifecycle archive <slug> --superseded-by <replacement-slug>`) **and** that replacement is part of the same export's page set. In practice, no `--status` value produces both today: the default (`all`) excludes archived pages, and `--status archived` excludes the (normally active) replacement. The field is still recorded on the page and visible to anything reading the wiki or a custom export built on `ExportAgent._render_okf`.
 
 **Breaking changes from v0.1:**
 

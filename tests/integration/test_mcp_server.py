@@ -909,6 +909,45 @@ async def test_mcp_lifecycle_archive_with_superseded_by_succeeds(mock_orch):
 
 
 @pytest.mark.asyncio
+async def test_mcp_lifecycle_restore_clears_stale_superseded_by(mock_orch):
+    """Restoring an archived page must clear superseded_by — otherwise a later,
+    unrelated archive with no replacement would still carry the old one."""
+    from synthadoc.integration.mcp_server import create_mcp_server
+    from synthadoc.storage.wiki import WikiPage
+    mcp = create_mcp_server(mock_orch)
+    fake_page = WikiPage(title="Old CPU", tags=[], content="content",
+                         status="active", confidence="high", sources=[])
+    with patch("synthadoc.storage.wiki.WikiStorage.read_page", return_value=fake_page), \
+         patch("synthadoc.storage.wiki.WikiStorage.write_page") as mock_write, \
+         patch("synthadoc.storage.wiki.WikiStorage.page_exists", return_value=True), \
+         patch("synthadoc.storage.log.AuditDB.set_page_state", new=AsyncMock()), \
+         patch("synthadoc.storage.log.AuditDB.record_lifecycle_event", new=AsyncMock()), \
+         patch("synthadoc.storage.log.AuditDB.delete_graph_node", new=AsyncMock()):
+        await mcp._tool_manager.call_tool(
+            "synthadoc_lifecycle",
+            {"slug": "old-cpu", "to_state": "archived", "reason": "replaced",
+             "superseded_by": "new-cpu"},
+            convert_result=False,
+        )
+        archived_page = mock_write.call_args.args[1]
+        assert archived_page.superseded_by == "new-cpu"
+
+    # Simulate persistence: restore reads back the page state written above.
+    with patch("synthadoc.storage.wiki.WikiStorage.read_page", return_value=archived_page), \
+         patch("synthadoc.storage.wiki.WikiStorage.write_page") as mock_write2, \
+         patch("synthadoc.storage.log.AuditDB.set_page_state", new=AsyncMock()), \
+         patch("synthadoc.storage.log.AuditDB.record_lifecycle_event", new=AsyncMock()):
+        result = await mcp._tool_manager.call_tool(
+            "synthadoc_lifecycle",
+            {"slug": "old-cpu", "to_state": "draft", "reason": "re-opening"},
+            convert_result=False,
+        )
+    assert "error" not in result
+    restored_page = mock_write2.call_args.args[1]
+    assert restored_page.superseded_by is None
+
+
+@pytest.mark.asyncio
 async def test_mcp_lifecycle_superseded_by_rejected_on_non_archive(mock_orch):
     from synthadoc.integration.mcp_server import create_mcp_server
     from synthadoc.storage.wiki import WikiPage
@@ -966,6 +1005,29 @@ async def test_mcp_lifecycle_superseded_by_target_not_found_returns_error(mock_o
         )
     assert "error" in result
     assert "not found" in result["error"]
+    mock_write.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_mcp_lifecycle_superseded_by_path_shaped_returns_error_not_exception(mock_orch):
+    """A path-shaped superseded_by (e.g. 'x/y') can never name a real page — it must
+    come back as an error dict, not an unhandled PermissionError/ToolError."""
+    from synthadoc.integration.mcp_server import create_mcp_server
+    from synthadoc.storage.wiki import WikiPage
+    mcp = create_mcp_server(mock_orch)
+    fake_page = WikiPage(title="A", tags=[], content="content",
+                         status="active", confidence="high", sources=[])
+    # page_exists is NOT mocked here — the real WikiStorage.page_exists must be reached
+    # with a path-shaped slug and must not raise PermissionError out of the tool.
+    with patch("synthadoc.storage.wiki.WikiStorage.read_page", return_value=fake_page), \
+         patch("synthadoc.storage.wiki.WikiStorage.write_page") as mock_write:
+        result = await mcp._tool_manager.call_tool(
+            "synthadoc_lifecycle",
+            {"slug": "a", "to_state": "archived", "reason": "retired",
+             "superseded_by": "x/y"},
+            convert_result=False,
+        )
+    assert "error" in result
     mock_write.assert_not_called()
 
 

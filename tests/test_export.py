@@ -794,6 +794,19 @@ def test_first_sentence_skips_horizontal_rules():
     assert _first_sentence("___\nUnderscore rule skipped. More follows.") == "Underscore rule skipped."
 
 
+def test_first_sentence_strips_html_comments():
+    """A scaffold marker like <!-- synthadoc:scaffold --> must never leak into
+    an OKF description — real demo wikis carry this exact comment in purpose.md."""
+    result = _first_sentence("<!-- synthadoc:scaffold -->\n\nThis wiki documents history. More follows.")
+    assert result == "This wiki documents history."
+
+
+def test_first_sentence_strips_markdown_emphasis():
+    """Bold/italic/code markers must not survive into an OKF description."""
+    result = _first_sentence("**Include:** Regulatory compliance obligations. More follows.")
+    assert result == "Include: Regulatory compliance obligations."
+
+
 @pytest.mark.asyncio
 async def test_okf_description_survives_horizontal_rule_content(tmp_path):
     """OKF export of a page whose content opens with '---' must produce
@@ -929,6 +942,23 @@ async def test_okf_index_description_is_first_sentence_of_purpose_md(tmp_path):
     result = await agent.run(ExportOptions(format="okf"))
     fm = _parse_frontmatter(result["index.md"])
     assert fm["description"] == "This wiki tracks computing history."
+
+
+@pytest.mark.asyncio
+async def test_okf_index_description_excludes_scaffold_marker(tmp_path):
+    """Real demo/template purpose.md files put headings and a <!-- synthadoc:scaffold -->
+    marker before the actual prose. The description must be the real sentence, not the marker."""
+    store = _make_store(tmp_path)
+    _write_okf_page(store, "p", "P", LifecycleState.ACTIVE, content="Content.")
+    (tmp_path / "wiki" / "purpose.md").write_text(
+        "# Wiki Purpose\n\n## Overview\n\n<!-- synthadoc:scaffold -->\n\n"
+        "This wiki documents the history of computing. More follows.\n",
+        encoding="utf-8",
+    )
+    agent = _agent(tmp_path, store)
+    result = await agent.run(ExportOptions(format="okf"))
+    fm = _parse_frontmatter(result["index.md"])
+    assert fm["description"] == "This wiki documents the history of computing."
 
 
 @pytest.mark.asyncio
@@ -1243,4 +1273,37 @@ def test_okf_superseded_by_omitted_when_not_set(tmp_path):
     agent = _agent(tmp_path, store)
     result = agent._render_okf({"old-page": old}, [])
     fm = _parse_frontmatter(result["wiki/old-page.md"])
+    assert "superseded_by" not in fm
+
+
+@pytest.mark.asyncio
+async def test_okf_superseded_by_absent_via_default_export_because_archived_excluded(tmp_path):
+    """Documents a real limitation: the default OKF export (status_filter='all') excludes
+    ARCHIVED pages entirely, so an archived page's superseded_by never reaches a default
+    bundle. See docs/plans/2026-12-05-okf-v0.3-support-design.md decision 6."""
+    store = _make_store(tmp_path)
+    store.write_page("old-cpu", WikiPage(title="Old CPU", tags=[], content="Retired.",
+                     status=LifecycleState.ARCHIVED, confidence="high", sources=[],
+                     superseded_by="new-cpu"))
+    store.write_page("new-cpu", WikiPage(title="New CPU", tags=[], content="Current.",
+                     status=LifecycleState.ACTIVE, confidence="high", sources=[]))
+    agent = _agent(tmp_path, store)
+    result = await agent.run(ExportOptions(format="okf"))
+    assert "wiki/old-cpu.md" not in result
+
+
+@pytest.mark.asyncio
+async def test_okf_superseded_by_absent_via_archived_status_because_replacement_excluded(tmp_path):
+    """Documents the other half of the same limitation: --status archived exports only
+    archived pages, so the (normally active) replacement is excluded and superseded_by
+    is dropped by the 'target must be in this export' guard."""
+    store = _make_store(tmp_path)
+    store.write_page("old-cpu", WikiPage(title="Old CPU", tags=[], content="Retired.",
+                     status=LifecycleState.ARCHIVED, confidence="high", sources=[],
+                     superseded_by="new-cpu"))
+    store.write_page("new-cpu", WikiPage(title="New CPU", tags=[], content="Current.",
+                     status=LifecycleState.ACTIVE, confidence="high", sources=[]))
+    agent = _agent(tmp_path, store)
+    result = await agent.run(ExportOptions(format="okf", status_filter=LifecycleState.ARCHIVED))
+    fm = _parse_frontmatter(result["wiki/old-cpu.md"])
     assert "superseded_by" not in fm
