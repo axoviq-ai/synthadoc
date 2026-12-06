@@ -311,6 +311,40 @@ def test_type_resource_missing_defaults_to_none(tmp_wiki):
     assert loaded.resource is None
 
 
+def test_superseded_by_roundtrip(tmp_wiki):
+    """superseded_by must survive a write/read cycle."""
+    store = WikiStorage(tmp_wiki / "wiki")
+    page = WikiPage(title="Old CPU", tags=[], content="Body.",
+                    status="archived", confidence="high", sources=[],
+                    superseded_by="new-cpu")
+    store.write_page("old-cpu", page)
+    loaded = store.read_page("old-cpu")
+    assert loaded is not None
+    assert loaded.superseded_by == "new-cpu"
+
+
+def test_superseded_by_none_omitted_from_yaml(tmp_wiki):
+    """superseded_by=None must not emit a 'superseded_by:' key in the YAML frontmatter."""
+    store = WikiStorage(tmp_wiki / "wiki")
+    store.write_page("no-replacement", WikiPage(title="X", tags=[], content="body",
+                     status="active", confidence="medium", sources=[]))
+    raw = (tmp_wiki / "wiki" / "no-replacement.md").read_text()
+    assert "superseded_by:" not in raw
+
+
+def test_superseded_by_missing_defaults_to_none(tmp_wiki):
+    """Pages written without superseded_by must read back as None (backward compat)."""
+    store = WikiStorage(tmp_wiki / "wiki")
+    (tmp_wiki / "wiki").mkdir(parents=True, exist_ok=True)
+    (tmp_wiki / "wiki" / "old-page.md").write_text(
+        "---\ntitle: Old\ntags: []\nstatus: active\nconfidence: high\nsources: []\n---\n\nbody",
+        encoding="utf-8"
+    )
+    loaded = store.read_page("old-page")
+    assert loaded is not None
+    assert loaded.superseded_by is None
+
+
 # ── updated field ─────────────────────────────────────────────────────────────
 
 def test_updated_roundtrip(tmp_wiki):

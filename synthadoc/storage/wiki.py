@@ -163,6 +163,7 @@ class WikiPage:
     content_health_issues: list[dict] = field(default_factory=list)
     content_health_fix_record: Optional[dict] = None
     last_fix_record: Optional[dict] = None
+    superseded_by: Optional[str] = None        # OKF v0.3: slug of the page that replaces this one
 
 
 def _sources_to_dicts(sources: list[SourceRef], root: Optional[Path] = None) -> list[dict]:
@@ -259,6 +260,8 @@ class WikiStorage:
                 fm["content_health_fix_record"] = page.content_health_fix_record
             if page.last_fix_record is not None:
                 fm["last_fix_record"] = page.last_fix_record
+            if page.superseded_by:
+                fm["superseded_by"] = page.superseded_by
             body = page.content
         else:
             fm = frontmatter or {}
@@ -315,6 +318,7 @@ class WikiStorage:
             content_health_issues=fm.get("content_health_issues") or [],
             content_health_fix_record=fm.get("content_health_fix_record") or None,
             last_fix_record=fm.get("last_fix_record") or None,
+            superseded_by=fm.get("superseded_by") or None,
         )
 
     def page_exists(self, slug: str) -> bool:
