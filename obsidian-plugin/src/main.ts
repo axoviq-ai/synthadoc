@@ -5586,7 +5586,9 @@ class ExportModal extends Modal {
         const statusSel = statusRow.createEl("select");
         const allOpt = statusSel.createEl("option", { text: "All pages", value: "all" }) as HTMLOptionElement;
         const activeOpt = statusSel.createEl("option", { text: "Active only", value: "active" }) as HTMLOptionElement;
+        const archivedOpt = statusSel.createEl("option", { text: "Archived only", value: "archived" }) as HTMLOptionElement;
         if (this._statusFilter === "all") allOpt.selected = true;
+        else if (this._statusFilter === "archived") archivedOpt.selected = true;
         else activeOpt.selected = true;
 
         // Button row

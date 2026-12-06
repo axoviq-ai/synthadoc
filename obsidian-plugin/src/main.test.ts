@@ -2526,6 +2526,23 @@ describe("CandidatesModal", () => {
 
 // ── Graph View Modal ──────────────────────────────────────────────────────────
 
+describe("ExportModal status filter", () => {
+    it("offers All pages / Active only / Archived only as status options", async () => {
+        const { ModalClass } = await getModal("synthadoc-export-wiki");
+        const modal = new ModalClass();
+        modal.onOpen();
+        const selects = modal.contentEl.querySelectorAll("select");
+        const statusSel = selects[1];
+        const options = statusSel._children.map((o: any) => ({ text: o._html, value: o.value }));
+        expect(options).toEqual([
+            { text: "All pages", value: "all" },
+            { text: "Active only", value: "active" },
+            { text: "Archived only", value: "archived" },
+        ]);
+    });
+
+});
+
 describe("Graph View Modal", () => {
     const EMPTY_GRAPHML = '<?xml version="1.0"?><graphml xmlns="http://graphml.graphdrawing.org/graphml"><graph id="wiki" edgedefault="directed"></graph></graphml>';
 
