@@ -31,6 +31,7 @@ from synthadoc.security.ssrf import UrlPolicy, make_fetcher
 from synthadoc.storage.log import AuditDB, LogWriter
 from synthadoc.storage.search import HybridSearch
 from synthadoc.storage.wiki import SourceRef, WikiPage, WikiStorage, LifecycleState, is_url, TriggerSource, portable_source_path
+from synthadoc.utils import split_frontmatter
 from synthadoc.skills.web_search.scripts.main import _INTENT_RE as _WEB_INTENT_RE
 from synthadoc.agents.lint_agent import LINT_SKIP_SLUGS
 from synthadoc.core.sanitizer import sanitize as _sanitize_source
@@ -388,11 +389,9 @@ def _strip_leading_frontmatter(content: str) -> str:
     that corrupts BM25 indexing (YAML syntax becomes the searchable body text).
     """
     content = content.strip()
-    if not content.startswith("---"):
-        return content
-    parts = content.split("---", 2)
-    if len(parts) >= 3:
-        return parts[2].lstrip("\n")
+    split = split_frontmatter(content)
+    if split is not None:
+        return split[1].lstrip("\n")
     return content
 
 

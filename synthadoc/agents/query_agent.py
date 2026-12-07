@@ -32,7 +32,7 @@ from synthadoc.providers.base import LLMProvider, Message
 from synthadoc.storage.log import AuditDB
 from synthadoc.storage.search import HybridSearch, SearchResult, merge_results
 from synthadoc.storage.wiki import WikiStorage
-from synthadoc.utils import fmt_ts
+from synthadoc.utils import fmt_ts, split_frontmatter
 
 logger = logging.getLogger(__name__)
 
@@ -77,22 +77,21 @@ def _load_system_knowledge() -> list[_SystemPage]:
             keywords: list[str] = []
             title = md_file.stem
             content = text
-            if text.startswith("---"):
-                parts = text.split("---", 2)
-                if len(parts) >= 3:
-                    fm = parts[1]
-                    content = parts[2].strip()
-                    for line in fm.splitlines():
-                        if line.startswith("title:"):
-                            title = line[6:].strip()
-                        elif line.startswith("keywords:"):
-                            kw_raw = line[9:].strip()
-                            if kw_raw.startswith("["):
-                                keywords = [
-                                    k.strip().strip("\"'")
-                                    for k in kw_raw.strip("[]").split(",")
-                                    if k.strip()
-                                ]
+            split = split_frontmatter(text)
+            if split is not None:
+                fm = split[0]
+                content = split[1].strip()
+                for line in fm.splitlines():
+                    if line.startswith("title:"):
+                        title = line[6:].strip()
+                    elif line.startswith("keywords:"):
+                        kw_raw = line[9:].strip()
+                        if kw_raw.startswith("["):
+                            keywords = [
+                                k.strip().strip("\"'")
+                                for k in kw_raw.strip("[]").split(",")
+                                if k.strip()
+                            ]
             pages.append(_SystemPage(keywords=keywords, title=title, content=content))
         except Exception as exc:
             logger.warning("system knowledge: could not load %s (%s)", md_file, exc)

@@ -127,6 +127,8 @@ sources:
 Content with [[wikilinks]] to related pages…
 ```
 
+**Frontmatter boundaries.** The block ends at the first line that is exactly `---`. A `---` inside a value, such as a URL like `https://host/coso---internal-control` or a title, is data and does not end the block; every reader of a page uses the same rule. Earlier versions cut the block at the first `---` anywhere, so a page whose URL contained `---` lost its status, title and sources the next time it was rewritten; re-ingest such a page with `--force` to rebuild it.
+
 **`type` values** _(added in v0.9.0, OKF-required field)_: `concept` (default), `person`, `organization`, `technology`, `event`, `location`, `product`. Set automatically by IngestAgent during the analysis pass; absent on pages ingested before v0.9.0.
 
 **`resource`** _(added in v0.9.0, OKF-optional field)_: the primary source URL for pages ingested from a URL source. Absent for local file sources and pre-v0.9.0 pages.

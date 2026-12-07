@@ -11,7 +11,7 @@ from typing import Optional
 import yaml
 from filelock import FileLock
 
-from synthadoc.utils import atomic_write_text, load_yaml, strip_control_chars
+from synthadoc.utils import atomic_write_text, load_yaml, split_frontmatter, strip_control_chars
 
 _FRONTMATTER_FIELDS = ("title", "tags", "status", "confidence", "created", "updated", "sources", "orphan",
                        "categories", "aliases", "contradiction_note", "unresolved_note", "lint_warnings",
@@ -282,14 +282,15 @@ class WikiStorage:
         # Parse frontmatter block
         fm: dict = {}
         body = raw
-        if raw.startswith("---"):
-            parts = raw.split("---", 2)
-            if len(parts) >= 3:
-                try:
-                    fm = load_yaml(parts[1]) or {}
-                except yaml.YAMLError:
-                    fm = {}
-                body = parts[2].lstrip("\n")
+        split = split_frontmatter(raw)
+        if split is not None:
+            try:
+                fm = load_yaml(split[0]) or {}
+            except yaml.YAMLError:
+                fm = {}
+            if not isinstance(fm, dict):
+                fm = {}
+            body = split[1].lstrip("\n")
 
         sources = _sources_from_dicts(fm.get("sources", []), self._root)
         raw_cats = fm.get("categories", [])

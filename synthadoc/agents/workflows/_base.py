@@ -11,6 +11,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Awaitable, Callable
 
+from synthadoc.utils import split_frontmatter
+
 _logger = logging.getLogger(__name__)
 
 SseEventFn = Callable[[str, dict], Awaitable[None]]
@@ -77,10 +79,8 @@ def _read_current_body(ctx: "WorkflowContext", slug: str) -> "tuple[str | None, 
             if not candidate.exists():
                 continue
             raw = candidate.read_text(encoding="utf-8", errors="replace")
-            if raw.startswith("---"):
-                parts = raw.split("---", 2)
-                return (parts[2].lstrip("\n") if len(parts) >= 3 else raw), True
-            return raw, True
+            split = split_frontmatter(raw)
+            return (split[1].lstrip("\n") if split is not None else raw), True
         except Exception as exc:
             _logger.debug("_build_fallback: direct read of %r failed: %s", candidate, exc)
             return None, True  # file exists but unreadable

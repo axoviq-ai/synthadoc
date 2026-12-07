@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from pathlib import Path
 
 import yaml
@@ -15,6 +16,18 @@ logger = logging.getLogger(__name__)
 # Safe loading, with libyaml's faster parser when PyYAML has it. Kept here, not taken from
 # synthadoc.utils: nothing under skills/ imports Synthadoc code outside it.
 _YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+# The frontmatter ends at the first line that is exactly "---", not at a "---" inside a value.
+# Same rule as synthadoc.utils.split_frontmatter, copied here for the same reason as the
+# loader above (a test enforces that skills import nothing outside the skills package).
+_FRONTMATTER_RE = re.compile(
+    r"\A---(?P<fm>[ \t]*\r?\n(?:.*?\r?\n)?)---[ \t]*(?=\r?\n|\Z)", re.DOTALL)
+
+
+def split_frontmatter(text: str):
+    m = _FRONTMATTER_RE.match(text)
+    return None if m is None else (m.group("fm"), text[m.end():])
+
 
 _REQUIRED = {"name", "version", "description", "entry", "triggers"}
 _CACHE_VERSION = 1
@@ -32,11 +45,11 @@ def parse_skill_md(skill_dir: Path) -> SkillMeta:
     text = skill_md.read_text(encoding="utf-8")
     if not text.startswith("---"):
         raise SkillManifestError(f"{skill_md}: must begin with YAML frontmatter (---)")
-    parts = text.split("---", 2)
-    if len(parts) < 3:
+    split = split_frontmatter(text)
+    if split is None:
         raise SkillManifestError(f"{skill_md}: unterminated frontmatter block")
     try:
-        fm = yaml.load(parts[1], Loader=_YAML_LOADER) or {}
+        fm = yaml.load(split[0], Loader=_YAML_LOADER) or {}
     except yaml.YAMLError as exc:
         raise SkillManifestError(f"{skill_md}: invalid YAML — {exc}") from exc
     missing = _REQUIRED - fm.keys()
