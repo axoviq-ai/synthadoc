@@ -46,6 +46,32 @@ def test_lifecycle_archive_calls_transition():
         assert call_body["to_state"] == LifecycleState.ARCHIVED
 
 
+def test_lifecycle_archive_with_superseded_by_calls_transition():
+    with patch("synthadoc.cli.lifecycle.post") as mock_post, \
+         patch("synthadoc.cli.lifecycle.resolve_wiki", return_value="test-wiki"):
+        mock_post.return_value = {"slug": "old-cpu", "from_state": "active", "to_state": "archived", "timestamp": "2026-01-01T00:00:00Z"}
+        result = runner.invoke(app, [
+            "lifecycle", "archive", "old-cpu",
+            "-w", "test-wiki", "--reason", "replaced", "--superseded-by", "new-cpu",
+        ])
+        assert result.exit_code == 0
+        call_body = mock_post.call_args[0][2]
+        assert call_body["superseded_by"] == "new-cpu"
+
+
+def test_lifecycle_archive_without_superseded_by_omits_it():
+    with patch("synthadoc.cli.lifecycle.post") as mock_post, \
+         patch("synthadoc.cli.lifecycle.resolve_wiki", return_value="test-wiki"):
+        mock_post.return_value = {"slug": "old-cpu", "from_state": "active", "to_state": "archived", "timestamp": "2026-01-01T00:00:00Z"}
+        result = runner.invoke(app, [
+            "lifecycle", "archive", "old-cpu",
+            "-w", "test-wiki", "--reason", "replaced",
+        ])
+        assert result.exit_code == 0
+        call_body = mock_post.call_args[0][2]
+        assert "superseded_by" not in call_body
+
+
 def test_lifecycle_restore_calls_transition():
     with patch("synthadoc.cli.lifecycle.post") as mock_post, \
          patch("synthadoc.cli.lifecycle.resolve_wiki", return_value="test-wiki"):

@@ -4552,7 +4552,13 @@ const TriggerSource = {
 
 class ReasonModal extends Modal {
     private reason = "";
-    constructor(app: App, private label: string, private onConfirm: (r: string) => void) {
+    private secondaryValue = "";
+    constructor(
+        app: App,
+        private label: string,
+        private onConfirm: (reason: string, secondaryValue?: string) => void,
+        private secondaryField?: { placeholder: string },
+    ) {
         super(app);
     }
     onOpen() {
@@ -4564,6 +4570,13 @@ class ReasonModal extends Modal {
         input.style.cssText = "width:100%;margin:8px 0 12px 0;padding:4px 8px";
         input.placeholder = "Reason (required)";
         input.addEventListener("input", () => { this.reason = input.value; });
+        let secondaryInput: HTMLInputElement | undefined;
+        if (this.secondaryField) {
+            secondaryInput = contentEl.createEl("input", { type: "text" }) as HTMLInputElement;
+            secondaryInput.style.cssText = "width:100%;margin:0 0 12px 0;padding:4px 8px";
+            secondaryInput.placeholder = this.secondaryField.placeholder;
+            secondaryInput.addEventListener("input", () => { this.secondaryValue = secondaryInput!.value; });
+        }
         const row = contentEl.createDiv();
         row.style.cssText = "display:flex;gap:8px;justify-content:flex-end";
         const cancel = row.createEl("button", { text: "Cancel" });
@@ -4572,7 +4585,7 @@ class ReasonModal extends Modal {
         confirm.style.cssText = "background:var(--interactive-accent);color:var(--text-on-accent)";
         confirm.addEventListener("click", () => {
             if (!this.reason.trim()) { input.style.border = "1px solid red"; return; }
-            this.onConfirm(this.reason.trim());
+            this.onConfirm(this.reason.trim(), this.secondaryValue.trim() || undefined);
             this.close();
         });
         setTimeout(() => input.focus(), 50);
@@ -5343,14 +5356,21 @@ export class LifecycleModal extends Modal {
                 btn.style.cssText = "margin-right:4px;font-size:11px;padding:2px 8px";
                 btn.addEventListener("click", () => {
                     const slug = pg.slug ?? "";
-                    new ReasonModal(this.app, `Transition "${slug}" to ${toState}`, async (reason) => {
-                        try {
-                            await api.lifecycleTransition(slug, toState, reason);
-                            await this._fetchAndRender();
-                        } catch {
-                            new Notice("Synthadoc: lifecycle transition failed — is the server running?");
-                        }
-                    }).open();
+                    const isArchive = toState === LifecycleState.ARCHIVED;
+                    new ReasonModal(
+                        this.app,
+                        `Transition "${slug}" to ${toState}`,
+                        async (reason, supersededBy) => {
+                            try {
+                                await api.lifecycleTransition(slug, toState, reason, supersededBy);
+                                await this._fetchAndRender();
+                            } catch (err) {
+                                const detail = err instanceof Error ? err.message : "is the server running?";
+                                new Notice(`Synthadoc: lifecycle transition failed — ${detail}`);
+                            }
+                        },
+                        isArchive ? { placeholder: "Replaced by (optional) — existing page slug" } : undefined,
+                    ).open();
                 });
             }
         }
@@ -5516,7 +5536,7 @@ class ExportModal extends Modal {
             "<li><b>llms.txt</b> — active pages in the <a href='https://llmstxt.org'>llmstxt.org</a> format (for AI tools)</li>",
             "<li><b>llms-full.txt</b> — full page content with provenance footnotes inline</li>",
             "<li><b>graphml</b> — wikilink graph — open in <b>yEd</b>, <b>Gephi</b>, or <b>Cytoscape</b></li>",
-            "<li><b>okf</b> — OKF v0.2 bundle (active + contradicted pages) written <em>outside</em> the vault — readable by any OKF-aware agent without code changes</li>",
+            "<li><b>okf</b> — OKF v0.3 bundle (active + contradicted pages) written <em>outside</em> the vault — readable by any OKF-aware agent without code changes</li>",
             "</ul>",
         ].join("");
 
@@ -5566,7 +5586,9 @@ class ExportModal extends Modal {
         const statusSel = statusRow.createEl("select");
         const allOpt = statusSel.createEl("option", { text: "All pages", value: "all" }) as HTMLOptionElement;
         const activeOpt = statusSel.createEl("option", { text: "Active only", value: "active" }) as HTMLOptionElement;
+        const archivedOpt = statusSel.createEl("option", { text: "Archived only", value: "archived" }) as HTMLOptionElement;
         if (this._statusFilter === "all") allOpt.selected = true;
+        else if (this._statusFilter === "archived") archivedOpt.selected = true;
         else activeOpt.selected = true;
 
         // Button row

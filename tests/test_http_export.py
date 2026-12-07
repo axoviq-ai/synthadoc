@@ -25,6 +25,7 @@ def _make_export_app(wiki_root: Path, store: WikiStorage) -> FastAPI:
             raise HTTPException(status_code=422, detail=f"Unknown format: {req.format!r}")
         agent = ExportAgent(
             store=store,
+            wiki_root=wiki_root,
             wiki_name=wiki_root.name,
             audit_db_path=wiki_root / ".synthadoc" / "audit.db",
             routing_path=wiki_root / "ROUTING.md",

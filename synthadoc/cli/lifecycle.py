@@ -14,10 +14,12 @@ from synthadoc.utils import fmt_ts
 lifecycle_app = typer.Typer(name="lifecycle", help="Manage page lifecycle states.")
 
 
-def _transition_cmd(slug: str, to_state: str, wiki: str, reason: str) -> None:
-    result = post(wiki, "/lifecycle/transition", {
-        "slug": slug, "to_state": to_state, "reason": reason,
-    })
+def _transition_cmd(slug: str, to_state: str, wiki: str, reason: str,
+                     superseded_by: Optional[str] = None) -> None:
+    body = {"slug": slug, "to_state": to_state, "reason": reason}
+    if superseded_by:
+        body["superseded_by"] = superseded_by
+    result = post(wiki, "/lifecycle/transition", body)
     if "slug" in result:  # success: {slug, from_state, to_state, timestamp}
         typer.echo(f"  {slug}: {result['from_state']} -> {result['to_state']}")
         affected = result.get("cascade_links_removed_from", [])
@@ -46,9 +48,13 @@ def lifecycle_archive(
     slug: str = typer.Argument(..., help="Page slug to archive"),
     wiki: Optional[str] = typer.Option(None, "--wiki", "-w"),
     reason: str = typer.Option(..., "--reason", help="Reason for archiving (required)"),
+    superseded_by: Optional[str] = typer.Option(
+        None, "--superseded-by", help="Slug of the page that replaces this one"
+    ),
 ) -> None:
     """Archive a page (retain for reference)."""
-    _transition_cmd(slug, LifecycleState.ARCHIVED, resolve_wiki(wiki), reason)
+    _transition_cmd(slug, LifecycleState.ARCHIVED, resolve_wiki(wiki), reason,
+                     superseded_by=superseded_by)
 
 
 @lifecycle_app.command("restore")

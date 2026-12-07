@@ -171,6 +171,41 @@ describe("error handling", () => {
         mockResponse({}, 404);
         await expect(api.query("test")).rejects.toThrow("synthadoc API 404");
     });
+
+    it("includes the server's detail message when present", async () => {
+        mockResponse({ detail: "superseded_by target not found: ghost-page" }, 404);
+        await expect(api.lifecycleTransition("old", "archived", "retired", "ghost-page"))
+            .rejects.toThrow("synthadoc API 404: superseded_by target not found: ghost-page");
+    });
+
+    it("falls back to a generic message when the body has no detail", async () => {
+        mockResponse({}, 500);
+        await expect(api.health()).rejects.toThrow("synthadoc API 500");
+    });
+});
+
+describe("api.lifecycleTransition", () => {
+    it("omits superseded_by from the request body when not given", async () => {
+        mockResponse({ slug: "a", from_state: "active", to_state: "archived", timestamp: "t" });
+        await api.lifecycleTransition("a", "archived", "retired");
+        expect(mockRequestUrl).toHaveBeenCalledWith(
+            expect.objectContaining({
+                url: "http://127.0.0.1:7070/lifecycle/transition",
+                body: JSON.stringify({ slug: "a", to_state: "archived", reason: "retired" }),
+            })
+        );
+    });
+
+    it("includes superseded_by in the request body when given", async () => {
+        mockResponse({ slug: "a", from_state: "active", to_state: "archived", timestamp: "t" });
+        await api.lifecycleTransition("a", "archived", "retired", "new-cpu");
+        expect(mockRequestUrl).toHaveBeenCalledWith(
+            expect.objectContaining({
+                url: "http://127.0.0.1:7070/lifecycle/transition",
+                body: JSON.stringify({ slug: "a", to_state: "archived", reason: "retired", superseded_by: "new-cpu" }),
+            })
+        );
+    });
 });
 
 describe("api.routingStatus", () => {

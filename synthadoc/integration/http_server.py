@@ -410,6 +410,7 @@ class LifecycleTransitionRequest(BaseModel):
     slug: str
     to_state: str
     reason: str
+    superseded_by: Optional[str] = None
 
 
 class RollbackRequest(BaseModel):
@@ -2799,12 +2800,38 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
         from_state = page.status
         from synthadoc.storage.wiki import (
             validate_lifecycle_transition, clear_stale_fix_record_on_fresh_contradiction,
+            LifecycleState,
         )
         err = validate_lifecycle_transition(from_state, req.to_state)
         if err:
             raise HTTPException(status_code=422, detail=err)
+        if req.superseded_by:
+            if req.to_state != LifecycleState.ARCHIVED:
+                raise HTTPException(
+                    status_code=422,
+                    detail="superseded_by is only valid when to_state='archived'",
+                )
+            if req.superseded_by == req.slug:
+                raise HTTPException(
+                    status_code=422,
+                    detail="superseded_by cannot reference the page itself",
+                )
+            try:
+                superseded_by_exists = orch._store.page_exists(req.superseded_by)
+            except PermissionError:
+                superseded_by_exists = False
+            if not superseded_by_exists:
+                raise HTTPException(
+                    status_code=404,
+                    detail=f"superseded_by target not found: {req.superseded_by}",
+                )
         clear_stale_fix_record_on_fresh_contradiction(page, from_state, req.to_state)
         page.status = req.to_state
+        if req.to_state == LifecycleState.ARCHIVED:
+            if req.superseded_by:
+                page.superseded_by = req.superseded_by
+        else:
+            page.superseded_by = None
         orch._store.write_page(req.slug, page)
         from datetime import datetime, timezone
         ts = datetime.now(timezone.utc).isoformat()
@@ -2983,6 +3010,7 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
                                 detail=f"Unknown format: {req.format!r}")
         agent = ExportAgent(
             store=app.state.orch._store,
+            wiki_root=wiki_root,
             wiki_name=wiki_root.name,
             audit_db_path=wiki_root / ".synthadoc" / "audit.db",
             routing_path=wiki_root / "ROUTING.md",

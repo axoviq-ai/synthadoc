@@ -122,6 +122,9 @@ synthadoc lifecycle activate <slug> --reason "reviewed and verified" -w <wiki>
 synthadoc lifecycle archive <slug> --reason "superseded by newer source" -w <wiki>
 # active → archived (cascade cleanup removes all [[slug]] links)
 
+synthadoc lifecycle archive <slug> --reason "replaced by v2" --superseded-by <replacement-slug> -w <wiki>
+# optionally record the replacement page; stored on the page itself (not yet surfaced in OKF exports)
+
 synthadoc lifecycle restore <slug> --reason "re-opening for update" -w <wiki>
 # archived → draft (ready for re-ingest and re-activation)
 

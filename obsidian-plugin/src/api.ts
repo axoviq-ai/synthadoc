@@ -32,7 +32,10 @@ async function _callInner(path: string, method = "GET", body?: object) {
     }
     if (res.status < 200 || res.status >= 300) {
         const hint = describeAuthFailure(res.status);
-        throw new Error(hint ? `synthadoc API ${res.status}: ${hint}` : `synthadoc API ${res.status}`);
+        if (hint) throw new Error(`synthadoc API ${res.status}: ${hint}`);
+        let detail: string | undefined;
+        try { detail = (res.json as any)?.detail; } catch { /* body is not JSON */ }
+        throw new Error(detail ? `synthadoc API ${res.status}: ${detail}` : `synthadoc API ${res.status}`);
     }
     return res;
 }
@@ -94,8 +97,11 @@ export const api = {
         const qs = p.toString();
         return call(qs ? `/lifecycle/events?${qs}` : "/lifecycle/events");
     },
-    lifecycleTransition: (slug: string, to_state: string, reason: string) =>
-        call("/lifecycle/transition", "POST", { slug, to_state, reason }),
+    lifecycleTransition: (slug: string, to_state: string, reason: string, superseded_by?: string) =>
+        call("/lifecycle/transition", "POST", {
+            slug, to_state, reason,
+            ...(superseded_by ? { superseded_by } : {}),
+        }),
 
     exportWiki: (format: string, statusFilter = "all", contextPack?: string) =>
         callRaw("/export", "POST", {

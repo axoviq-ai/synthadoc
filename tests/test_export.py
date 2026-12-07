@@ -24,6 +24,7 @@ def _write_page(store, slug, title, status, content="", contradiction_note=None,
 def _agent(tmp_path, store):
     return ExportAgent(
         store=store,
+        wiki_root=tmp_path,
         wiki_name="test-wiki",
         audit_db_path=tmp_path / ".synthadoc" / "audit.db",
         routing_path=tmp_path / "ROUTING.md",
@@ -197,7 +198,7 @@ async def test_graphml_routing_branch_on_node(tmp_path):
     routing_path = tmp_path / "ROUTING.md"
     routing_path.write_text("## Pioneers\n- [[babbage]]\n", encoding="utf-8")
     agent = ExportAgent(
-        store=store, wiki_name="test-wiki",
+        store=store, wiki_root=tmp_path, wiki_name="test-wiki",
         audit_db_path=tmp_path / ".synthadoc" / "audit.db",
         routing_path=routing_path,
     )
@@ -323,7 +324,7 @@ async def test_json_page_ingest_cost_aggregates_from_audit_db(tmp_path):
     await audit.record_ingest("h2", 200, "src2.txt", "babbage", tokens=300, cost_usd=0.002)
     await audit.record_ingest("h3", 150, "src3.txt", "lovelace", tokens=100, cost_usd=0.0005)
     agent = ExportAgent(
-        store=store, wiki_name="test-wiki",
+        store=store, wiki_root=tmp_path, wiki_name="test-wiki",
         audit_db_path=audit_path,
         routing_path=tmp_path / "ROUTING.md",
     )
@@ -352,7 +353,7 @@ async def test_graphml_citation_count_from_audit_db(tmp_path):
         {"source_file": "src.txt", "line_start": 11, "line_end": 15, "claim_excerpt": "claim 3"},
     ])
     agent = ExportAgent(
-        store=store, wiki_name="test-wiki",
+        store=store, wiki_root=tmp_path, wiki_name="test-wiki",
         audit_db_path=audit_path,
         routing_path=tmp_path / "ROUTING.md",
     )
@@ -793,6 +794,19 @@ def test_first_sentence_skips_horizontal_rules():
     assert _first_sentence("___\nUnderscore rule skipped. More follows.") == "Underscore rule skipped."
 
 
+def test_first_sentence_strips_html_comments():
+    """A scaffold marker like <!-- synthadoc:scaffold --> must never leak into
+    an OKF description — real demo wikis carry this exact comment in purpose.md."""
+    result = _first_sentence("<!-- synthadoc:scaffold -->\n\nThis wiki documents history. More follows.")
+    assert result == "This wiki documents history."
+
+
+def test_first_sentence_strips_markdown_emphasis():
+    """Bold/italic/code markers must not survive into an OKF description."""
+    result = _first_sentence("**Include:** Regulatory compliance obligations. More follows.")
+    assert result == "Include: Regulatory compliance obligations."
+
+
 @pytest.mark.asyncio
 async def test_okf_description_survives_horizontal_rule_content(tmp_path):
     """OKF export of a page whose content opens with '---' must produce
@@ -879,16 +893,72 @@ async def test_okf_spec_description_is_single_line(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_okf_spec_index_has_okf_version(tmp_path):
-    """OKF v0.2: index.md must carry okf_version: '0.2' as the sole frontmatter key."""
+async def test_okf_spec_index_has_version_title_and_no_type(tmp_path):
+    """OKF v0.3: index.md must carry okf_version '0.3' and a title; never a 'type' key."""
     store = _make_store(tmp_path)
     _write_okf_page(store, "alan-turing", "Alan Turing", LifecycleState.ACTIVE,
                     content="Content.", type_="person")
     agent = _agent(tmp_path, store)
     result = await agent.run(ExportOptions(format="okf"))
     fm = _parse_frontmatter(result["index.md"])
-    assert fm.get("okf_version") == "0.2"
+    assert fm.get("okf_version") == "0.3"
+    assert fm.get("title") == "test-wiki"
     assert "type" not in fm
+
+
+@pytest.mark.asyncio
+async def test_okf_index_description_omitted_when_purpose_md_missing(tmp_path):
+    """No wiki/purpose.md → index.md must have no 'description' key, never an empty one."""
+    store = _make_store(tmp_path)
+    _write_okf_page(store, "p", "P", LifecycleState.ACTIVE, content="Content.")
+    agent = _agent(tmp_path, store)
+    result = await agent.run(ExportOptions(format="okf"))
+    fm = _parse_frontmatter(result["index.md"])
+    assert "description" not in fm
+
+
+@pytest.mark.asyncio
+async def test_okf_index_description_omitted_when_purpose_md_blank(tmp_path):
+    """wiki/purpose.md present but whitespace-only → 'description' still omitted."""
+    store = _make_store(tmp_path)
+    _write_okf_page(store, "p", "P", LifecycleState.ACTIVE, content="Content.")
+    (tmp_path / "wiki" / "purpose.md").write_text("   \n\n  ", encoding="utf-8")
+    agent = _agent(tmp_path, store)
+    result = await agent.run(ExportOptions(format="okf"))
+    fm = _parse_frontmatter(result["index.md"])
+    assert "description" not in fm
+
+
+@pytest.mark.asyncio
+async def test_okf_index_description_is_first_sentence_of_purpose_md(tmp_path):
+    """description must be exactly the first sentence of purpose.md, not the whole file."""
+    store = _make_store(tmp_path)
+    _write_okf_page(store, "p", "P", LifecycleState.ACTIVE, content="Content.")
+    (tmp_path / "wiki" / "purpose.md").write_text(
+        "This wiki tracks computing history. It is maintained by the history team.\n",
+        encoding="utf-8",
+    )
+    agent = _agent(tmp_path, store)
+    result = await agent.run(ExportOptions(format="okf"))
+    fm = _parse_frontmatter(result["index.md"])
+    assert fm["description"] == "This wiki tracks computing history."
+
+
+@pytest.mark.asyncio
+async def test_okf_index_description_excludes_scaffold_marker(tmp_path):
+    """Real demo/template purpose.md files put headings and a <!-- synthadoc:scaffold -->
+    marker before the actual prose. The description must be the real sentence, not the marker."""
+    store = _make_store(tmp_path)
+    _write_okf_page(store, "p", "P", LifecycleState.ACTIVE, content="Content.")
+    (tmp_path / "wiki" / "purpose.md").write_text(
+        "# Wiki Purpose\n\n## Overview\n\n<!-- synthadoc:scaffold -->\n\n"
+        "This wiki documents the history of computing. More follows.\n",
+        encoding="utf-8",
+    )
+    agent = _agent(tmp_path, store)
+    result = await agent.run(ExportOptions(format="okf"))
+    fm = _parse_frontmatter(result["index.md"])
+    assert fm["description"] == "This wiki documents the history of computing."
 
 
 @pytest.mark.asyncio
@@ -1135,7 +1205,7 @@ async def test_json_export_includes_branch_memberships(tmp_path):
     routing_path = tmp_path / "ROUTING.md"
     routing_path.write_text("## Pioneers\n- [[babbage]]\n", encoding="utf-8")
     agent = ExportAgent(
-        store=store, wiki_name="test-wiki",
+        store=store, wiki_root=tmp_path, wiki_name="test-wiki",
         audit_db_path=tmp_path / ".synthadoc" / "audit.db",
         routing_path=routing_path,
     )
@@ -1163,3 +1233,77 @@ def test_okf_stale_after_skipped_on_bad_ingested_date(tmp_path):
     )
     fm = _parse_frontmatter(result["wiki/web-page.md"])
     assert "stale_after" not in fm
+
+
+def test_okf_superseded_by_emitted_when_target_in_export(tmp_path):
+    """An archived page's superseded_by must appear as a bare relative path when the target is exported too."""
+    store = _make_store(tmp_path)
+    old = WikiPage(title="Old CPU", tags=[], content="Retired design.",
+                   status=LifecycleState.ARCHIVED, confidence="high", sources=[],
+                   superseded_by="new-cpu")
+    new = WikiPage(title="New CPU", tags=[], content="Current design.",
+                   status=LifecycleState.ACTIVE, confidence="high", sources=[])
+    store.write_page("old-cpu", old)
+    store.write_page("new-cpu", new)
+    agent = _agent(tmp_path, store)
+    result = agent._render_okf({"old-cpu": old, "new-cpu": new}, [])
+    fm = _parse_frontmatter(result["wiki/old-cpu.md"])
+    assert fm["superseded_by"] == "new-cpu.md"
+
+
+def test_okf_superseded_by_omitted_when_target_not_in_export(tmp_path):
+    """If the replacement isn't part of this export's page set, superseded_by must not be emitted."""
+    store = _make_store(tmp_path)
+    old = WikiPage(title="Old CPU", tags=[], content="Retired design.",
+                   status=LifecycleState.ARCHIVED, confidence="high", sources=[],
+                   superseded_by="ghost-page")
+    store.write_page("old-cpu", old)
+    agent = _agent(tmp_path, store)
+    result = agent._render_okf({"old-cpu": old}, [])  # "ghost-page" not in this export's pages dict
+    fm = _parse_frontmatter(result["wiki/old-cpu.md"])
+    assert "superseded_by" not in fm
+
+
+def test_okf_superseded_by_omitted_when_not_set(tmp_path):
+    """An archived page with no superseded_by must not emit the key at all."""
+    store = _make_store(tmp_path)
+    old = WikiPage(title="Old Page", tags=[], content="Retired.",
+                   status=LifecycleState.ARCHIVED, confidence="high", sources=[])
+    store.write_page("old-page", old)
+    agent = _agent(tmp_path, store)
+    result = agent._render_okf({"old-page": old}, [])
+    fm = _parse_frontmatter(result["wiki/old-page.md"])
+    assert "superseded_by" not in fm
+
+
+@pytest.mark.asyncio
+async def test_okf_superseded_by_absent_via_default_export_because_archived_excluded(tmp_path):
+    """Documents a real limitation: the default OKF export (status_filter='all') excludes
+    ARCHIVED pages entirely, so an archived page's superseded_by never reaches a default
+    bundle. See docs/plans/2026-12-05-okf-v0.3-support-design.md decision 6."""
+    store = _make_store(tmp_path)
+    store.write_page("old-cpu", WikiPage(title="Old CPU", tags=[], content="Retired.",
+                     status=LifecycleState.ARCHIVED, confidence="high", sources=[],
+                     superseded_by="new-cpu"))
+    store.write_page("new-cpu", WikiPage(title="New CPU", tags=[], content="Current.",
+                     status=LifecycleState.ACTIVE, confidence="high", sources=[]))
+    agent = _agent(tmp_path, store)
+    result = await agent.run(ExportOptions(format="okf"))
+    assert "wiki/old-cpu.md" not in result
+
+
+@pytest.mark.asyncio
+async def test_okf_superseded_by_absent_via_archived_status_because_replacement_excluded(tmp_path):
+    """Documents the other half of the same limitation: --status archived exports only
+    archived pages, so the (normally active) replacement is excluded and superseded_by
+    is dropped by the 'target must be in this export' guard."""
+    store = _make_store(tmp_path)
+    store.write_page("old-cpu", WikiPage(title="Old CPU", tags=[], content="Retired.",
+                     status=LifecycleState.ARCHIVED, confidence="high", sources=[],
+                     superseded_by="new-cpu"))
+    store.write_page("new-cpu", WikiPage(title="New CPU", tags=[], content="Current.",
+                     status=LifecycleState.ACTIVE, confidence="high", sources=[]))
+    agent = _agent(tmp_path, store)
+    result = await agent.run(ExportOptions(format="okf", status_filter=LifecycleState.ARCHIVED))
+    fm = _parse_frontmatter(result["wiki/old-cpu.md"])
+    assert "superseded_by" not in fm

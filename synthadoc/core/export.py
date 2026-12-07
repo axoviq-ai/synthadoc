@@ -20,7 +20,7 @@ _SKIP_SLUGS = SYSTEM_PAGE_SLUGS
 _WIKILINK_RE = re.compile(r"\[\[([^\]]+)\]\]")
 EXPORT_FORMATS = frozenset({"llms.txt", "llms-full.txt", "graphml", "json", "okf"})
 
-# OKF v0.2 status mapping: Synthadoc lifecycle → OKF spec values (draft|stable|deprecated)
+# OKF v0.3 status mapping: Synthadoc lifecycle → OKF spec values (draft|stable|deprecated)
 _OKF_STATUS_MAP: dict[str, str] = {
     LifecycleState.ACTIVE:       "stable",
     LifecycleState.DRAFT:        "draft",
@@ -29,7 +29,7 @@ _OKF_STATUS_MAP: dict[str, str] = {
     LifecycleState.CONTRADICTED: "draft",
 }
 
-# OKF v0.2 type mapping: Synthadoc page type → OKF canonical type (article|reference|guide|tutorial)
+# OKF v0.3 type mapping: Synthadoc page type → OKF canonical type (article|reference|guide|tutorial)
 _OKF_TYPE_MAP: dict[str, str] = {
     "concept":      "article",
     "event":        "article",
@@ -60,12 +60,14 @@ class ExportAgent:
     def __init__(
         self,
         store: WikiStorage,
+        wiki_root: Path,
         wiki_name: str,
         audit_db_path: Path,
         routing_path: Path,
         url_staleness_days: int = 0,
     ) -> None:
         self._store = store
+        self._wiki_root = Path(wiki_root)
         self._wiki_name = wiki_name
         self._audit_db_path = Path(audit_db_path)
         self._routing_path = Path(routing_path)
@@ -375,7 +377,7 @@ class ExportAgent:
 
         return _json.dumps(output, ensure_ascii=False, indent=2)
 
-    # ── OKF v0.2 export ───────────────────────────────────────────────────────
+    # ── OKF v0.3 export ───────────────────────────────────────────────────────
 
     def _render_okf(
         self,
@@ -441,6 +443,9 @@ class ExportAgent:
                 except (ValueError, TypeError):
                     pass
 
+            if page.status == LifecycleState.ARCHIVED and page.superseded_by and page.superseded_by in pages:
+                fm["superseded_by"] = f"{page.superseded_by}.md"
+
             fm = {k: v for k, v in fm.items() if v not in ("", [], None)}
 
             body = _rewrite_wikilinks(page.content or "", slug_to_title)
@@ -459,8 +464,13 @@ class ExportAgent:
 
     def _render_okf_index(self, pages: dict[str, WikiPage]) -> str:
         import yaml as _yaml
+        from synthadoc.cli._wiki import extract_purpose_summary
 
-        fm = {"okf_version": "0.2"}
+        fm: dict = {"okf_version": "0.3", "title": self._wiki_name}
+        description = _first_sentence(extract_purpose_summary(self._wiki_root))
+        if description:
+            fm["description"] = description
+        fm = {k: v for k, v in fm.items() if v not in ("", [], None)}
         lines = [
             "---",
             _yaml.dump(fm, default_flow_style=False, allow_unicode=True).rstrip(),
@@ -513,10 +523,13 @@ _CITATION_RE = re.compile(r"\^\[[^\]]*\]")
 
 
 _HR_PATTERNS = frozenset({"---", "***", "___", "- - -", "* * *", "_ _ _"})
+_HTML_COMMENT_RE = re.compile(r"<!--.*?-->", re.DOTALL)
+_MD_EMPHASIS_RE = re.compile(r"\*\*|__|`")
 
 
 def _first_sentence(text: str) -> str:
     text = text.strip()
+    text = _HTML_COMMENT_RE.sub("", text)      # strip <!-- synthadoc:scaffold --> etc.
     lines = [
         ln for ln in text.splitlines()
         if ln.strip() and not ln.strip().startswith("#") and ln.strip() not in _HR_PATTERNS
@@ -526,6 +539,7 @@ def _first_sentence(text: str) -> str:
     flat = _WIKILINK_RE.sub(                   # strip [[wikilinks]] → display text only
         lambda m: m.group(1).split("|", 1)[-1].strip(), flat
     )
+    flat = _MD_EMPHASIS_RE.sub("", flat)       # strip **bold**/__italic__/`code` markers
     flat = " ".join(flat.split())              # collapse extra whitespace
     m = re.search(r"(.+?\.)\s", flat)
     if m:
