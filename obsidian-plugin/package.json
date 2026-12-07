@@ -1,6 +1,6 @@
 {
   "name": "synthadoc-obsidian",
-  "version": "1.5.5",
+  "version": "1.5.6",
   "scripts": {
     "build": "node esbuild.config.mjs production",
     "dev": "node esbuild.config.mjs",
