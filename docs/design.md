@@ -1,6 +1,6 @@
 # Synthadoc — Design Document
 
-**Version:** 1.5.5
+**Version:** 1.5.6
 **Audience:** Product users who want to understand how the system works; developers adding features, skills, and plugins.
 
 **Document owners:** Paul Chen, William Johnason
@@ -1177,7 +1177,7 @@ The HTTP server runs a background task that polls `jobs.db` every 2 seconds and 
 
 **Package:** `synthadoc-obsidian` (TypeScript)
 **Location:** `obsidian-plugin/` in the repo
-**Version:** 1.1.0
+**Version:** 1.5.6 (tracks the main project version)
 
 Each vault configures its server URL in plugin settings (default `http://localhost:7070`).
 
@@ -1300,7 +1300,7 @@ synthadoc
 ├── status [-w wiki] [--all]                         — with --all: show running/stopped state for every registered wiki
 ├── lifecycle
 │   ├── activate <slug> [-w wiki] [--reason "<str>"]
-│   ├── archive  <slug> [-w wiki] [--reason "<str>"]
+│   ├── archive  <slug> [-w wiki] [--reason "<str>"] [--superseded-by <slug>]
 │   ├── restore  <slug> [-w wiki] [--reason "<str>"]
 │   ├── log      [slug] [-w wiki] [--state <state>]
 │   ├── history  <slug> [-w wiki] [--index N] [--show-content]    list content snapshots (newest first)
@@ -5067,6 +5067,18 @@ Pull the new image and re-create the container; wiki data lives on the host (for
 ---
 
 ## Appendix A — Release Feature Index
+
+### v1.5.6
+
+**Main feature: OKF v0.3.**
+
+- **OKF export moves to v0.3** (Google's spec, released November 19, 2026) — `okf_version: "0.3"`; root `index.md` now also carries `title` and `description`; `--status archived` is newly reachable from the CLI, HTTP, MCP, and the Obsidian plugin's export dialog (previously archived pages could not be exported from the plugin at all). See *Export Formats* (§24, `okf` format).
+- **`superseded_by`** — an archived page can record the slug that replaced it (`synthadoc lifecycle archive <slug> --superseded-by <replacement-slug>`), settable from the CLI, HTTP, MCP, and the Obsidian archive dialog's optional "Replaced by" field (server-validated: must name an existing page, can't reference itself). Exported only when the replacement is also in the bundle's filtered page set — never as a dangling link; today, no single `--status` value includes both an archived page and its active replacement in the same bundle.
+- **Conformance proof** — OKF's own `validate.py`/`scan.py` (pinned upstream commit) now run against every exported bundle in tests, verifying the output is both spec-conformant and discoverable by the real `okf-consume` tooling, not just our own assertions.
+- **Fixes:** a `<!-- synthadoc:scaffold -->` marker or markdown emphasis no longer leaks into the new `index.md` description; a path-shaped `superseded_by` value returns a clean error instead of crashing; `superseded_by` is cleared on any transition out of `archived`, so it can't resurface stale on a later, unrelated archive.
+- **Chat scheduling:** a disallowed scheduling request, a one-letter typo of "schedule", and a non-schedulable op (e.g. deleting a scheduled task) are now routed and refused correctly instead of falling through to Q&A.
+- **Security:** `cross-spawn` pinned to 7.1.2, closing a critical command-injection advisory; `opentelemetry-sdk`/`-api` capped below the version that broke every request under FastAPI's native telemetry, with the floor also raised past two known DoS CVEs.
+- Authentication and role-based access remain in progress and are not available in this release.
 
 ### v1.5.5
 
