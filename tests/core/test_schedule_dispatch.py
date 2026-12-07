@@ -103,27 +103,31 @@ def test_nonexistent_batch_directory_raises_not_silent_success(tmp_path):
         expand_batch_sources(tmp_path, "raw_sources_typo")
 
 
-@pytest.mark.skipif(os.name == "nt", reason="symlinks need elevated privileges on Windows")
-def test_symlinked_directory_pointing_outside_wiki_raises(tmp_path):
+def test_symlinked_directory_pointing_outside_wiki_raises(tmp_path, link_to):
     outside = tmp_path.parent / (tmp_path.name + "-outside_target")
     outside.mkdir(exist_ok=True)
     (outside / "secret.pdf").write_bytes(b"x")
-    link = tmp_path / "raw_sources"
-    link.symlink_to(outside, target_is_directory=True)
+    link_to(tmp_path / "raw_sources", outside)
     with pytest.raises(BatchDirectoryOutsideWiki):
         expand_batch_sources(tmp_path, "raw_sources")
 
 
-@pytest.mark.skipif(os.name == "nt", reason="symlinks need elevated privileges on Windows")
-def test_symlinked_file_pointing_outside_wiki_is_skipped_not_followed(tmp_path):
-    """A directory genuinely inside the wiki can still contain a symlinked file pointing
-    outside it — the per-file check (not just the directory check) must catch this."""
+def test_symlinked_file_pointing_outside_wiki_is_skipped_not_followed(tmp_path, link_to):
+    """A directory genuinely inside the wiki can still contain a link to something outside
+    it — the per-file check (not just the directory check) must catch this.
+
+    Windows cannot make a file symlink without a privilege, so there the link is a
+    directory junction inside the wiki: the file under it is found by the scan inside the
+    wiki, and only its real path is outside, which is the same per-file case."""
     outside = tmp_path.parent / (tmp_path.name + "-outside_target")
     outside.mkdir(exist_ok=True)
     (outside / "secret.pdf").write_bytes(b"x")
     (tmp_path / "raw_sources").mkdir()
     (tmp_path / "raw_sources" / "legit.pdf").write_bytes(b"x")
-    (tmp_path / "raw_sources" / "linked.pdf").symlink_to(outside / "secret.pdf")
+    try:
+        (tmp_path / "raw_sources" / "linked.pdf").symlink_to(outside / "secret.pdf")
+    except OSError:                       # Windows without the privilege
+        link_to(tmp_path / "raw_sources" / "linked_dir", outside)
     sources = expand_batch_sources(tmp_path, "raw_sources")
     names = {os.path.basename(s) for s in sources}
     assert names == {"legit.pdf"}

@@ -109,8 +109,7 @@ async def test_batch_enqueues_one_job_per_discovered_file(tmp_path):
     assert "job-1" in detail and "job-2" in detail
 
 
-@pytest.mark.skipif(__import__("os").name == "nt", reason="symlinks need elevated privileges on Windows")
-async def test_batch_directory_outside_wiki_fails_cleanly(tmp_path):
+async def test_batch_directory_outside_wiki_fails_cleanly(tmp_path, link_to):
     """A textually in-wiki batch directory (so it passes the allowlist's _inside_wiki
     check) that is actually a symlink pointing outside must still be refused at dispatch,
     by expand_batch_sources's realpath containment check."""
@@ -119,7 +118,7 @@ async def test_batch_directory_outside_wiki_fails_cleanly(tmp_path):
     # colliding with some unrelated test's own directory of the same bare name.
     outside = tmp_path.parent / (tmp_path.name + "-outside")
     outside.mkdir(exist_ok=True)
-    (tmp_path / "raw_sources").symlink_to(outside, target_is_directory=True)
+    link_to(tmp_path / "raw_sources", outside)
     parsed = parse_schedulable("ingest --batch raw_sources")
     orch = _mock_orch()
     status, detail = await _dispatch_in_process(parsed, orch, tmp_path, "schedule:x", 30)
