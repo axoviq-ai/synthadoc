@@ -2,6 +2,7 @@
 # Copyright (C) 2026 Paul Chen / axoviq.com
 from __future__ import annotations
 
+import os
 import threading
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -11,8 +12,8 @@ from typing import Optional
 import yaml
 from filelock import FileLock
 
-from synthadoc.utils import (atomic_write_text, load_yaml, read_text_retry, split_frontmatter,
-                             strip_control_chars)
+from synthadoc.utils import (atomic_write_text, confined_path, load_yaml, read_text_retry,
+                             split_frontmatter, strip_control_chars)
 
 _FRONTMATTER_FIELDS = ("title", "tags", "status", "confidence", "created", "updated", "sources", "orphan",
                        "categories", "aliases", "contradiction_note", "unresolved_note", "lint_warnings",
@@ -198,30 +199,35 @@ class WikiStorage:
         self._locks: dict[str, threading.Lock] = {}
         self._locks_meta = threading.Lock()
 
-    def _assert_in_root(self, path: Path) -> None:
-        resolved = path.resolve()
-        root_resolved = self._root.resolve()
-        try:
-            resolved.relative_to(root_resolved)
-        except ValueError:
-            raise PermissionError(
-                f"Path {resolved} is outside wiki root {root_resolved}"
-            )
-
-    def _page_path(self, slug: str) -> Path:
+    @staticmethod
+    def _check_slug(slug: str) -> None:
         # A slug must name a single file directly under root — reject
-        # embedded path separators up front rather than relying solely on
-        # the post-hoc resolve()+relative_to() check below, which only
-        # catches an escape *outside* root. "sub/dir" stays inside root but
+        # embedded path separators up front. "sub/dir" would stay inside root but
         # still lets user-controlled input dictate filesystem shape (nested
         # dirs) the slug contract never promised. #CodeQL py/path-injection
         if "/" in slug or "\\" in slug:
             raise PermissionError(
                 f"Slug {slug!r} contains a path separator and could place the page outside wiki root"
             )
-        page_path = self._root / f"{slug}.md"
-        self._assert_in_root(page_path)
-        return page_path
+
+    def _confined(self, filename: str) -> str:
+        """The real path of *filename* in the wiki folder; it must be inside that folder.
+
+        realpath (so a link that leads outside is followed), then one startswith test that must
+        pass before a path is returned. This is the form CodeQL's py/path-injection query
+        recognises as a sanitiser, and it is done here, where a slug becomes a path, so every
+        read, write, exists() and lock file after it is covered. resolve()+relative_to() is not
+        recognised, and neither is a test with a second way past it. The path returned is the
+        real one, inside the real root.
+        """
+        try:
+            return confined_path(os.path.join(str(self._root), filename), self._root)
+        except PermissionError as exc:
+            raise PermissionError(f"Path {filename!r} is outside wiki root {self._root}") from exc
+
+    def _page_path(self, slug: str) -> Path:
+        self._check_slug(slug)
+        return Path(self._confined(f"{slug}.md"))
 
     def write_page(
         self,
@@ -449,9 +455,10 @@ class WikiStorage:
         only the read, modify and write inside. ``tests/agents/test_page_lock_async_safety.py``
         fails the build when an ``await`` appears under it.
         """
+        self._check_slug(slug)
+        lock_file = self._confined(f".{slug}.lock")      # never a file outside the wiki folder
         lock = self._get_thread_lock(slug)
-        lock_file = self._root / f".{slug}.lock"
-        file_lock = FileLock(str(lock_file))
+        file_lock = FileLock(lock_file)
         with lock:
             with file_lock:
                 yield
