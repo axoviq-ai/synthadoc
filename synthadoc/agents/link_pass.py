@@ -115,7 +115,14 @@ class _RelatedIndex:
         for slug in store.list_pages():
             if slug in SYSTEM_PAGE_SLUGS:
                 continue
-            page = store.read_page(slug)
+            try:
+                page = store.read_page(slug)
+            except OSError as exc:
+                # Locked past the reader's retry, or moved or deleted since it was listed (a
+                # promote request is moving candidates in as this runs). One such page must not
+                # cost the whole pass; it is just not linked this time.
+                logger.warning("link pass: leaving %s out, it could not be read (%s)", slug, exc)
+                continue
             if not _is_linkable(page):
                 continue
             self.pages[slug] = page
@@ -184,7 +191,11 @@ def link_promoted_pages(
                 _added.extend(t for t, _ in _pairs if not _links_to(page.content or "", t))
                 page.content = updated
 
-        store.update_page(slug, _apply)
+        try:
+            store.update_page(slug, _apply)
+        except OSError as exc:
+            logger.warning("link pass: could not update %s (%s)", slug, exc)
+            continue
         if added:
             result.added[slug] = added
 

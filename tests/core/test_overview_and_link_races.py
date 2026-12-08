@@ -143,3 +143,52 @@ async def test_one_failed_link_pass_does_not_stop_the_next(orch, monkeypatch):
     await asyncio.gather(orch.link_promoted_pages(["bad"]), orch.link_promoted_pages(["good"]))
 
     assert sorted(calls) == [["bad"], ["good"]]
+
+
+# ------------------------------------------------------------------ the page reader itself
+# The promote request moves a candidate into wiki/ while a link pass from an earlier promote
+# is reading every page. The pass died at the first page it could not open, so none of the
+# promoted pages got their links and the log showed a traceback.
+
+def _store_with(tmp_path: Path, pages: dict[str, tuple[str, str]]):
+    from synthadoc.storage.wiki import WikiPage, WikiStorage
+    store = WikiStorage(tmp_path / "wiki")
+    (tmp_path / "wiki").mkdir(exist_ok=True)
+    for slug, (title, text) in pages.items():
+        store.write_page(slug, WikiPage(title=title, tags=[], content=text, status="active",
+                                        confidence="high", sources=[]))
+    return store
+
+
+def test_read_page_retries_a_page_that_is_locked_for_a_moment(tmp_path, monkeypatch):
+    store = _store_with(tmp_path, {"p": ("P", "Body of p.")})
+    _locked_reads(monkeypatch, "p.md", failures=2)
+    assert store.read_page("p").title == "P"
+
+
+def test_read_page_still_raises_when_the_page_stays_locked(tmp_path, monkeypatch):
+    store = _store_with(tmp_path, {"p": ("P", "Body of p.")})
+    _locked_reads(monkeypatch, "p.md", failures=None)
+    with pytest.raises(PermissionError):
+        store.read_page("p")
+
+
+def test_a_link_pass_skips_a_page_it_cannot_read_and_links_the_rest(tmp_path, monkeypatch):
+    from synthadoc.agents.link_pass import RELATED_MARKER, link_promoted_pages
+    from synthadoc.storage.search import HybridSearch
+    store = _store_with(tmp_path, {
+        "spaced-retrieval": ("Spaced Retrieval Practice",
+                             "Spaced retrieval practice schedules memory recall tests over growing "
+                             "intervals. Retrieval practice strengthens long term memory."),
+        "spacing-effect": ("Spacing Effect",
+                           "The spacing effect shows memory improves when study sessions are "
+                           "spaced. Spacing and retrieval practice work together for long term memory."),
+        "locked-page": ("Locked", "Held open by another program for a long time."),
+    })
+    search = HybridSearch(store, tmp_path / "embeddings.db")
+    _locked_reads(monkeypatch, "locked-page.md", failures=None)
+
+    result = link_promoted_pages(store, search, ["spaced-retrieval", "spacing-effect"])  # must not raise
+
+    assert result.pages_changed >= 1
+    assert RELATED_MARKER in (tmp_path / "wiki" / "spaced-retrieval.md").read_text(encoding="utf-8")
