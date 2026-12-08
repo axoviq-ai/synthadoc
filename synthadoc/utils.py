@@ -132,11 +132,15 @@ def read_text_retry(
     Blocking: call it from a worker thread when on the event loop. Waits 0.05 s, 0.1 s, 0.2 s,
     0.4 s (~0.75 s) before giving up, then re-raises. Other errors propagate immediately.
     """
-    # realpath + string-prefix check: the containment idiom CodeQL's py/path-injection query
-    # recognises (see the /ingest route, 3347c5d); resolve()+relative_to() is not.
+    # realpath, then one startswith test that must be true before the file is touched: the
+    # containment form CodeQL's py/path-injection query recognises. resolve()+relative_to()
+    # is not recognised, and neither is a test with a second way past it (an earlier
+    # "real != real_root and not real.startswith(...)" left a path to the read that never
+    # evaluated the startswith, so the read still counted as unguarded). The root directory
+    # itself is not a file, so it needs no exception.
     real = os.path.realpath(str(path))
     real_root = os.path.realpath(str(root))
-    if real != real_root and not real.startswith(real_root + os.sep):
+    if not real.startswith(real_root + os.sep):
         raise PermissionError(f"{path} is outside {root}")
     for attempt in range(retries + 1):
         try:
