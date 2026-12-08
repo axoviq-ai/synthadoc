@@ -9,6 +9,7 @@ from pathlib import Path
 import yaml
 
 from synthadoc.skills.base import SkillMeta, Triggers
+from synthadoc.skills.frontmatter import split_frontmatter
 
 logger = logging.getLogger(__name__)
 
@@ -32,11 +33,11 @@ def parse_skill_md(skill_dir: Path) -> SkillMeta:
     text = skill_md.read_text(encoding="utf-8")
     if not text.startswith("---"):
         raise SkillManifestError(f"{skill_md}: must begin with YAML frontmatter (---)")
-    parts = text.split("---", 2)
-    if len(parts) < 3:
+    split = split_frontmatter(text)
+    if split is None:
         raise SkillManifestError(f"{skill_md}: unterminated frontmatter block")
     try:
-        fm = yaml.load(parts[1], Loader=_YAML_LOADER) or {}
+        fm = yaml.load(split[0], Loader=_YAML_LOADER) or {}
     except yaml.YAMLError as exc:
         raise SkillManifestError(f"{skill_md}: invalid YAML — {exc}") from exc
     missing = _REQUIRED - fm.keys()

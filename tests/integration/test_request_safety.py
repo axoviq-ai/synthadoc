@@ -161,7 +161,7 @@ def test_a_staged_page_name_cannot_leave_the_folder(client, victim, tmp_wiki, sl
     assert not (tmp_wiki / "wiki" / "victim.md").exists()
 
 
-@pytest.mark.parametrize("slug", ["../../victim", "..\..\victim", "C:victim", ".."])
+@pytest.mark.parametrize("slug", ["../../victim", r"..\..\victim", "C:victim", ".."])
 def test_a_transition_does_not_look_outside_the_wiki(client, victim, slug):
     response = client.post("/lifecycle/transition",
                            json={"slug": slug, "to_state": "archived", "reason": "x"})

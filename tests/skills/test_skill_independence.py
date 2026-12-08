@@ -42,7 +42,7 @@ def test_all_known_skills_are_discovered():
 # ---- 1. static scan ----------------------------------------------------------
 
 # Modules every skill may use, all directly under synthadoc/skills/.
-_SHARED = ("base", "net_guard", "masking")
+_SHARED = ("base", "net_guard", "masking", "frontmatter")
 
 
 def _allowed(dotted: str, own: str | None) -> bool:

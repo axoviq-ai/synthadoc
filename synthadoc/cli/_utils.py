@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 from typing import Optional
 
-from synthadoc.utils import atomic_write_text
+from synthadoc.utils import atomic_write_text, split_frontmatter
 
 
 def _resolve_root(wiki_root: Optional[str]) -> Path:
@@ -88,20 +88,18 @@ def _strip_bom(text: str) -> str:
 def _extract_body(text: str) -> str:
     """Return everything after the closing '---' of a YAML frontmatter block."""
     text = _strip_bom(text)
-    if text.startswith("---"):
-        parts = text.split("---", 2)
-        if len(parts) >= 3:
-            return parts[2]
+    split = split_frontmatter(text)
+    if split is not None:
+        return split[1]
     return "\n" + text
 
 
 def _extract_frontmatter_block(text: str) -> str:
     """Return the YAML between '---' markers, normalised to exactly one leading/trailing newline."""
     text = _strip_bom(text)
-    if text.startswith("---"):
-        parts = text.split("---", 2)
-        if len(parts) >= 3:
-            return "\n" + parts[1].strip() + "\n"
+    split = split_frontmatter(text)
+    if split is not None:
+        return "\n" + split[0].strip() + "\n"
     return ""
 
 

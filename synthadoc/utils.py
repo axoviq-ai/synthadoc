@@ -11,6 +11,10 @@ from pathlib import Path
 
 import yaml
 
+# The one definition lives in skills/frontmatter.py (stdlib only, so skills/ can use it without
+# depending on the rest of Synthadoc); it is re-exported here for every other reader.
+from synthadoc.skills.frontmatter import split_frontmatter  # noqa: F401
+
 
 # libyaml's C parser when PyYAML was built with it (~7x faster on page
 # frontmatter, identical results); the pure-Python parser otherwise.
@@ -107,6 +111,45 @@ def atomic_write_text(
         _replace_windows(tmp, path)
     else:
         os.replace(tmp, path)
+
+
+def read_text_retry(
+    path: Path,
+    root: Path,
+    encoding: str = "utf-8",
+    retries: int = 4,
+    base_delay: float = 0.05,
+) -> str:
+    """``path.read_text()`` with a short backoff for Windows' transient PermissionError.
+
+    *root* is the folder *path* must be inside (after symlinks are resolved); anything else
+    raises PermissionError without being opened, so this shared helper can never be turned
+    into a read of an arbitrary file by a caller that passes a request-derived path.
+
+    Opening a file at the instant another thread or process replaces it (what
+    :func:`atomic_write_text` does) raises PermissionError (WinError 5) for a few
+    milliseconds; the writer retries that, so readers that can race a writer must too.
+    Blocking: call it from a worker thread when on the event loop. Waits 0.05 s, 0.1 s, 0.2 s,
+    0.4 s (~0.75 s) before giving up, then re-raises. Other errors propagate immediately.
+    """
+    # realpath, then one startswith test that must be true before the file is touched: the
+    # containment form CodeQL's py/path-injection query recognises. resolve()+relative_to()
+    # is not recognised, and neither is a test with a second way past it (an earlier
+    # "real != real_root and not real.startswith(...)" left a path to the read that never
+    # evaluated the startswith, so the read still counted as unguarded). The root directory
+    # itself is not a file, so it needs no exception.
+    real = os.path.realpath(str(path))
+    real_root = os.path.realpath(str(root))
+    if not real.startswith(real_root + os.sep):
+        raise PermissionError(f"{path} is outside {root}")
+    for attempt in range(retries + 1):
+        try:
+            return Path(real).read_text(encoding=encoding)
+        except PermissionError:
+            if attempt == retries:
+                raise
+            time.sleep(base_delay * (2 ** attempt))
+    raise AssertionError("unreachable")  # pragma: no cover
 
 
 def _replace_windows(

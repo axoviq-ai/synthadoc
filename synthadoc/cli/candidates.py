@@ -13,7 +13,7 @@ from synthadoc.cli._wiki import resolve_wiki
 from synthadoc.cli._wiki import resolve_wiki_path
 from synthadoc.cli.main import app
 from synthadoc.config import STAGING_POLICIES, STAGING_CONFIDENCE_LEVELS
-from synthadoc.utils import atomic_write_text, load_yaml
+from synthadoc.utils import atomic_write_text, load_yaml, split_frontmatter
 
 staging_app = typer.Typer(name="staging", help="Manage staging policy for new wiki pages.")
 candidates_app = typer.Typer(name="candidates", help="Review, promote, or discard candidate pages.")
@@ -173,12 +173,10 @@ def candidates_discard(
 
 def _read_frontmatter(path: Path) -> dict:
     text = path.read_text(encoding="utf-8")
-    if not text.startswith("---"):
-        return {}
-    parts = text.split("---", 2)
-    if len(parts) < 3:
+    split = split_frontmatter(text)
+    if split is None:
         return {}
     try:
-        return load_yaml(parts[1]) or {}
+        return load_yaml(split[0]) or {}
     except Exception:
         return {}

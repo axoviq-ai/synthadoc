@@ -71,6 +71,30 @@ def _disable_mcp_when_unavailable(monkeypatch):
 
 
 @pytest.fixture
+def link_to():
+    """``link_to(link, target)``: make *link* point at the directory *target*, on any OS.
+
+    A symlink where the OS lets this user make one (always on macOS/Linux; on Windows only
+    with Developer Mode or elevation). Otherwise a directory junction, which Windows lets
+    anyone make and which ``os.path.realpath`` resolves the same way, so a containment
+    check that must refuse a link out of a folder is exercised either way instead of the
+    test being skipped. Returns ``"symlink"`` or ``"junction"``.
+    """
+    def make(link: Path, target: Path) -> str:
+        link, target = Path(link), Path(target)
+        try:
+            link.symlink_to(target, target_is_directory=True)
+            return "symlink"
+        except OSError:
+            if sys.platform != "win32":
+                raise
+        import _winapi
+        _winapi.CreateJunction(str(target), str(link))
+        return "junction"
+    return make
+
+
+@pytest.fixture
 def tmp_wiki(tmp_path: Path) -> Path:
     """Minimal wiki root with all required subdirectories."""
     (tmp_path / "wiki").mkdir()
