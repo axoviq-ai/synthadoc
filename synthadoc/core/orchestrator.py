@@ -121,6 +121,10 @@ class Orchestrator:
             search_cfg=self._cfg.search,
         )
         self._log    = LogWriter(wiki_root / "log.md")
+        # One link pass at a time: each promote request queues its own, and passes that overlap
+        # rewrite the same neighbouring pages (one overwrites the other's links, and on Windows
+        # a reader can hit a page mid-replace).
+        self._link_pass_lock = asyncio.Lock()
         self._cost   = CostGuard(self._cfg.cost)
         self._hooks  = HookExecutor(self._cfg.hooks)
         self._wiki_epoch: int = 0
@@ -507,9 +511,10 @@ class Orchestrator:
         import asyncio
         from synthadoc.agents.link_pass import link_promoted_pages
         try:
-            result = await asyncio.to_thread(
-                link_promoted_pages, self._store, self._search, list(slugs),
-                max_per_page=ig.link_max_per_page)
+            async with self._link_pass_lock:
+                result = await asyncio.to_thread(
+                    link_promoted_pages, self._store, self._search, list(slugs),
+                    max_per_page=ig.link_max_per_page)
             if result.pages_changed:
                 await self.wiki_changed()
         except Exception:

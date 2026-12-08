@@ -31,7 +31,7 @@ from synthadoc.security.ssrf import UrlPolicy, make_fetcher
 from synthadoc.storage.log import AuditDB, LogWriter
 from synthadoc.storage.search import HybridSearch
 from synthadoc.storage.wiki import SourceRef, WikiPage, WikiStorage, LifecycleState, is_url, TriggerSource, portable_source_path
-from synthadoc.utils import split_frontmatter
+from synthadoc.utils import read_text_retry, split_frontmatter
 from synthadoc.skills.web_search.scripts.main import _INTENT_RE as _WEB_INTENT_RE
 from synthadoc.agents.lint_agent import LINT_SKIP_SLUGS
 from synthadoc.core.sanitizer import sanitize as _sanitize_source
@@ -135,6 +135,30 @@ CITATION_PASS4_CACHE_VERSION = "v4"  # bumped: total_lines ceiling in prompt + p
 _OVERVIEW_SYSTEM_SLUGS = frozenset({"overview", "index", "dashboard", "log"})
 
 
+def _overview_mtime(p: Path) -> float:
+    try:
+        return p.stat().st_mtime
+    except OSError:                  # replaced or deleted while the folder was being listed
+        return 0.0
+
+
+def _overview_page_context(pages: list[Path]) -> list[str]:
+    """One ``- slug: first 200 characters`` line per page. Blocking; run it in a thread.
+
+    A page that cannot be read (locked for longer than the retry, or deleted meanwhile) is
+    left out of the overview's context, with a warning: the overview is a summary of the
+    ten newest pages, so one missing page must not cost the whole refresh."""
+    lines: list[str] = []
+    for p in pages:
+        try:
+            text = read_text_retry(p)
+        except OSError as exc:
+            logger.warning("overview: leaving %s out, it could not be read (%s)", p.stem, exc)
+            continue
+        lines.append(f"- {p.stem}: {text[:200].replace(chr(10), ' ')}")
+    return lines
+
+
 async def _regenerate_overview(wiki_dir: Path, provider: "LLMProvider") -> None:
     """Regenerate wiki/overview.md from the 10 most-recently-modified content pages.
 
@@ -143,13 +167,16 @@ async def _regenerate_overview(wiki_dir: Path, provider: "LLMProvider") -> None:
     """
     pages = sorted(
         [p for p in wiki_dir.glob("*.md") if p.stem not in _OVERVIEW_SYSTEM_SLUGS],
-        key=lambda p: p.stat().st_mtime,
+        key=_overview_mtime,
         reverse=True,
     )[:10]
     if not pages:
         return
-    page_ctx = [f"- {p.stem}: {p.read_text(encoding='utf-8')[:200].replace(chr(10), ' ')}"
-                for p in pages]
+    # Read off the event loop: a page being rewritten at this moment (a link pass, an ingest)
+    # makes the read retry for a fraction of a second on Windows.
+    page_ctx = await asyncio.to_thread(_overview_page_context, pages)
+    if not page_ctx:
+        return
     resp = await provider.complete(
         messages=[Message(role="user",
                           content=_OVERVIEW_PROMPT.format(pages="\n".join(page_ctx)))],

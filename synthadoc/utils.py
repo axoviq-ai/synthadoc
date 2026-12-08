@@ -113,6 +113,30 @@ def atomic_write_text(
         os.replace(tmp, path)
 
 
+def read_text_retry(
+    path: Path,
+    encoding: str = "utf-8",
+    retries: int = 4,
+    base_delay: float = 0.05,
+) -> str:
+    """``path.read_text()`` with a short backoff for Windows' transient PermissionError.
+
+    Opening a file at the instant another thread or process replaces it (what
+    :func:`atomic_write_text` does) raises PermissionError (WinError 5) for a few
+    milliseconds; the writer retries that, so readers that can race a writer must too.
+    Blocking: call it from a worker thread when on the event loop. Waits 0.05 s, 0.1 s, 0.2 s,
+    0.4 s (~0.75 s) before giving up, then re-raises. Other errors propagate immediately.
+    """
+    for attempt in range(retries + 1):
+        try:
+            return Path(path).read_text(encoding=encoding)
+        except PermissionError:
+            if attempt == retries:
+                raise
+            time.sleep(base_delay * (2 ** attempt))
+    raise AssertionError("unreachable")  # pragma: no cover
+
+
 def _replace_windows(
     src: Path,
     dst: Path,

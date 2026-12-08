@@ -1,0 +1,145 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 William Johnason / axoviq.com
+"""Promoting several candidates at once must not break the overview refresh.
+
+Each ``POST /candidates/{slug}/promote`` queues its own link pass, which runs in a worker
+thread and rewrites neighbouring pages. Promoting seven candidates in a second ran seven
+passes at the same time, plus the overview refresh, which reads the ten newest pages. On
+Windows, opening a file at the instant another thread replaces it raises PermissionError;
+the writer retries that, the overview reader did not, so the refresh failed with a traceback
+and wiki/overview.md stayed stale. Concurrent passes also read-modify-write the same pages,
+so one could overwrite another's links.
+
+Fixed two ways: link passes run one at a time, and the overview reads each page with a short
+retry and leaves out a page that stays locked instead of giving up on the whole overview.
+"""
+from __future__ import annotations
+
+import asyncio
+import threading
+import time
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from synthadoc.agents import ingest_agent
+from synthadoc.config import load_config
+from synthadoc.core.orchestrator import Orchestrator
+
+
+class _Provider:
+    def __init__(self):
+        self.prompts: list[str] = []
+
+    async def complete(self, messages, **kwargs):
+        self.prompts.append(messages[0].content)
+        return SimpleNamespace(text="An overview.")
+
+
+def _wiki(tmp_path: Path, slugs=("alpha", "beta")) -> Path:
+    wiki = tmp_path / "wiki"
+    wiki.mkdir()
+    for s in slugs:
+        (wiki / f"{s}.md").write_text(f"---\ntitle: {s}\n---\n\nBody of {s}\n", encoding="utf-8")
+    return wiki
+
+
+def _locked_reads(monkeypatch, name: str, failures: int | None):
+    """Make reading *name* raise PermissionError *failures* times (None: every time)."""
+    real = Path.read_text
+    state = {"left": failures}
+
+    def read_text(self, *a, **k):
+        if self.name == name and (state["left"] is None or state["left"] > 0):
+            if state["left"] is not None:
+                state["left"] -= 1
+            raise PermissionError(13, "Permission denied", str(self))
+        return real(self, *a, **k)
+
+    monkeypatch.setattr(Path, "read_text", read_text)
+
+
+# ------------------------------------------------------------------ the overview reader
+
+async def test_a_page_locked_for_a_moment_is_still_in_the_overview(tmp_path, monkeypatch):
+    wiki = _wiki(tmp_path)
+    _locked_reads(monkeypatch, "alpha.md", failures=2)
+    provider = _Provider()
+
+    await ingest_agent._regenerate_overview(wiki, provider)
+
+    assert (wiki / "overview.md").exists()
+    assert "alpha:" in provider.prompts[0] and "beta:" in provider.prompts[0]
+
+
+async def test_a_page_that_stays_locked_is_left_out_not_fatal(tmp_path, monkeypatch):
+    wiki = _wiki(tmp_path)
+    _locked_reads(monkeypatch, "alpha.md", failures=None)
+    provider = _Provider()
+
+    await ingest_agent._regenerate_overview(wiki, provider)      # must not raise
+
+    assert (wiki / "overview.md").exists()
+    assert "beta:" in provider.prompts[0] and "alpha:" not in provider.prompts[0]
+
+
+async def test_a_page_deleted_while_the_overview_is_listing_is_skipped(tmp_path, monkeypatch):
+    wiki = _wiki(tmp_path)
+    real_stat = Path.stat
+
+    def stat(self, *a, **k):
+        if self.name == "alpha.md":
+            raise FileNotFoundError(2, "gone", str(self))
+        return real_stat(self, *a, **k)
+
+    monkeypatch.setattr(Path, "stat", stat)
+    provider = _Provider()
+    await ingest_agent._regenerate_overview(wiki, provider)
+    assert (wiki / "overview.md").exists()
+
+
+# ------------------------------------------------------------------ the link passes
+
+@pytest.fixture
+async def orch(tmp_wiki):
+    cfg = load_config()
+    cfg.ingest.link_on_promote = True
+    async with Orchestrator(wiki_root=tmp_wiki, config=cfg) as o:
+        yield o
+
+
+async def test_link_passes_started_together_run_one_at_a_time(orch, monkeypatch):
+    active = {"now": 0, "max": 0}
+    guard = threading.Lock()
+
+    def fake_pass(store, search, slugs, **kwargs):
+        with guard:
+            active["now"] += 1
+            active["max"] = max(active["max"], active["now"])
+        time.sleep(0.05)
+        with guard:
+            active["now"] -= 1
+        return SimpleNamespace(pages_changed=0)
+
+    monkeypatch.setattr("synthadoc.agents.link_pass.link_promoted_pages", fake_pass)
+
+    await asyncio.gather(*(orch.link_promoted_pages([f"s{i}"]) for i in range(6)))
+
+    assert active["max"] == 1
+
+
+async def test_one_failed_link_pass_does_not_stop_the_next(orch, monkeypatch):
+    calls: list[list[str]] = []
+
+    def fake_pass(store, search, slugs, **kwargs):
+        calls.append(list(slugs))
+        if slugs == ["bad"]:
+            raise RuntimeError("boom")
+        return SimpleNamespace(pages_changed=0)
+
+    monkeypatch.setattr("synthadoc.agents.link_pass.link_promoted_pages", fake_pass)
+
+    await asyncio.gather(orch.link_promoted_pages(["bad"]), orch.link_promoted_pages(["good"]))
+
+    assert sorted(calls) == [["bad"], ["good"]]
