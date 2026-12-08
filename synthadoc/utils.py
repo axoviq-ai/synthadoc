@@ -115,11 +115,16 @@ def atomic_write_text(
 
 def read_text_retry(
     path: Path,
+    root: Path,
     encoding: str = "utf-8",
     retries: int = 4,
     base_delay: float = 0.05,
 ) -> str:
     """``path.read_text()`` with a short backoff for Windows' transient PermissionError.
+
+    *root* is the folder *path* must be inside (after symlinks are resolved); anything else
+    raises PermissionError without being opened, so this shared helper can never be turned
+    into a read of an arbitrary file by a caller that passes a request-derived path.
 
     Opening a file at the instant another thread or process replaces it (what
     :func:`atomic_write_text` does) raises PermissionError (WinError 5) for a few
@@ -127,9 +132,15 @@ def read_text_retry(
     Blocking: call it from a worker thread when on the event loop. Waits 0.05 s, 0.1 s, 0.2 s,
     0.4 s (~0.75 s) before giving up, then re-raises. Other errors propagate immediately.
     """
+    # realpath + string-prefix check: the containment idiom CodeQL's py/path-injection query
+    # recognises (see the /ingest route, 3347c5d); resolve()+relative_to() is not.
+    real = os.path.realpath(str(path))
+    real_root = os.path.realpath(str(root))
+    if real != real_root and not real.startswith(real_root + os.sep):
+        raise PermissionError(f"{path} is outside {root}")
     for attempt in range(retries + 1):
         try:
-            return Path(path).read_text(encoding=encoding)
+            return Path(real).read_text(encoding=encoding)
         except PermissionError:
             if attempt == retries:
                 raise

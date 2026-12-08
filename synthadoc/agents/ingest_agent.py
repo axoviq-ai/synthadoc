@@ -142,7 +142,7 @@ def _overview_mtime(p: Path) -> float:
         return 0.0
 
 
-def _overview_page_context(pages: list[Path]) -> list[str]:
+def _overview_page_context(pages: list[Path], wiki_dir: Path) -> list[str]:
     """One ``- slug: first 200 characters`` line per page. Blocking; run it in a thread.
 
     A page that cannot be read (locked for longer than the retry, or deleted meanwhile) is
@@ -151,7 +151,7 @@ def _overview_page_context(pages: list[Path]) -> list[str]:
     lines: list[str] = []
     for p in pages:
         try:
-            text = read_text_retry(p)
+            text = read_text_retry(p, wiki_dir)
         except OSError as exc:
             logger.warning("overview: leaving %s out, it could not be read (%s)", p.stem, exc)
             continue
@@ -174,7 +174,7 @@ async def _regenerate_overview(wiki_dir: Path, provider: "LLMProvider") -> None:
         return
     # Read off the event loop: a page being rewritten at this moment (a link pass, an ingest)
     # makes the read retry for a fraction of a second on Windows.
-    page_ctx = await asyncio.to_thread(_overview_page_context, pages)
+    page_ctx = await asyncio.to_thread(_overview_page_context, pages, wiki_dir)
     if not page_ctx:
         return
     resp = await provider.complete(

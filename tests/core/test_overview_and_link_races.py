@@ -145,6 +145,32 @@ async def test_one_failed_link_pass_does_not_stop_the_next(orch, monkeypatch):
     assert sorted(calls) == [["bad"], ["good"]]
 
 
+# ------------------------------------------------------------------ the retry helper's own guard
+# read_text_retry takes the folder the file must be in, and refuses anything else. It is a
+# shared helper, so it must not be a way to read an arbitrary path if a caller ever passes
+# one in from a request (CodeQL py/path-injection); today's callers already validate slugs.
+
+def test_read_text_retry_reads_a_file_inside_its_root(tmp_path):
+    from synthadoc.utils import read_text_retry
+    (tmp_path / "a.md").write_text("hello", encoding="utf-8")
+    assert read_text_retry(tmp_path / "a.md", tmp_path) == "hello"
+
+
+def test_read_text_retry_refuses_a_file_outside_its_root(tmp_path):
+    from synthadoc.utils import read_text_retry
+    root = tmp_path / "wiki"
+    root.mkdir()
+    (tmp_path / "secret.txt").write_text("nope", encoding="utf-8")
+    with pytest.raises(PermissionError):
+        read_text_retry(tmp_path / "secret.txt", root)
+    with pytest.raises(PermissionError):
+        read_text_retry(root / ".." / "secret.txt", root)
+    with pytest.raises(PermissionError):                       # a sibling that shares the prefix
+        (tmp_path / "wiki-evil").mkdir()
+        (tmp_path / "wiki-evil" / "x.md").write_text("x", encoding="utf-8")
+        read_text_retry(tmp_path / "wiki-evil" / "x.md", root)
+
+
 # ------------------------------------------------------------------ the page reader itself
 # The promote request moves a candidate into wiki/ while a link pass from an earlier promote
 # is reading every page. The pass died at the first page it could not open, so none of the

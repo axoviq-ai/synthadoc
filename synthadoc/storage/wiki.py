@@ -280,7 +280,7 @@ class WikiStorage:
 
         # On Windows a page being replaced or moved into place at this instant cannot be opened
         # for a few milliseconds; wait it out, like the writer does for its own replace.
-        raw = read_text_retry(target)
+        raw = read_text_retry(target, self._root)
 
         # Parse frontmatter block
         fm: dict = {}
