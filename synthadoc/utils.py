@@ -113,6 +113,43 @@ def atomic_write_text(
         os.replace(tmp, path)
 
 
+_EXTENDED_UNC = "\\\\?\\UNC\\"
+_EXTENDED = "\\\\?\\"
+
+
+def _plain_windows_path(p: str) -> str:
+    """*p* without Windows' extended-length prefix (``\\\\?\\C:\\x`` -> ``C:\\x``, the UNC form
+    ``\\\\?\\UNC\\host\\share`` -> ``\\\\host\\share``); unchanged when it has none."""
+    if p.startswith(_EXTENDED_UNC):
+        return "\\\\" + p[len(_EXTENDED_UNC):]
+    if p.startswith(_EXTENDED):
+        return p[len(_EXTENDED):]
+    return p
+
+
+def confined_path(path: Path | str, root: Path | str) -> str:
+    """The real path of *path*, which must be inside the real path of *root*, else PermissionError.
+
+    realpath (so a link that leads outside is followed), then one startswith test that must be
+    true before a path is returned: the containment form CodeQL's py/path-injection query
+    recognises. resolve()+relative_to() is not recognised, and neither is a test with a second
+    way past it (an earlier ``real != real_root and not real.startswith(...)`` left a path to the
+    use that never evaluated the startswith). The root directory itself is not a file, so it
+    needs no exception.
+
+    On Windows ``os.path.realpath`` answers in the extended-length form (``\\\\?\\C:\\...``) for a
+    file that is open, locked or being deleted at that instant, and in the plain form for the
+    folder it is in. That is not a difference in where the file is, so the prefix is dropped
+    before the two are compared; without that a page was refused as "outside" exactly while
+    another thread was writing it.
+    """
+    real = _plain_windows_path(os.path.realpath(str(path)))
+    real_root = _plain_windows_path(os.path.realpath(str(root)))
+    if not real.startswith(real_root + os.sep):
+        raise PermissionError(f"{path} is outside {root}")
+    return real
+
+
 def read_text_retry(
     path: Path,
     root: Path,
@@ -132,16 +169,7 @@ def read_text_retry(
     Blocking: call it from a worker thread when on the event loop. Waits 0.05 s, 0.1 s, 0.2 s,
     0.4 s (~0.75 s) before giving up, then re-raises. Other errors propagate immediately.
     """
-    # realpath, then one startswith test that must be true before the file is touched: the
-    # containment form CodeQL's py/path-injection query recognises. resolve()+relative_to()
-    # is not recognised, and neither is a test with a second way past it (an earlier
-    # "real != real_root and not real.startswith(...)" left a path to the read that never
-    # evaluated the startswith, so the read still counted as unguarded). The root directory
-    # itself is not a file, so it needs no exception.
-    real = os.path.realpath(str(path))
-    real_root = os.path.realpath(str(root))
-    if not real.startswith(real_root + os.sep):
-        raise PermissionError(f"{path} is outside {root}")
+    real = confined_path(path, root)
     for attempt in range(retries + 1):
         try:
             return Path(real).read_text(encoding=encoding)
