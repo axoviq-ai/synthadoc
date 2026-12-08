@@ -11,6 +11,10 @@ from pathlib import Path
 
 import yaml
 
+# The one definition lives in skills/frontmatter.py (stdlib only, so skills/ can use it without
+# depending on the rest of Synthadoc); it is re-exported here for every other reader.
+from synthadoc.skills.frontmatter import split_frontmatter  # noqa: F401
+
 
 # libyaml's C parser when PyYAML was built with it (~7x faster on page
 # frontmatter, identical results); the pure-Python parser otherwise.
@@ -20,28 +24,6 @@ _YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 def load_yaml(text: str):
     """``yaml.safe_load`` using the C parser when available."""
     return yaml.load(text, Loader=_YAML_LOADER)
-
-
-# The fence is a line that is exactly "---" (trailing blanks allowed), at the very start of the
-# text for the opening one. A "---" inside a value (a URL such as ".../coso---internal-control")
-# is not a fence. "fm" and "body" are the text before and after the closing fence, so
-# ``text[3:]`` splits the same way the old ``text.split("---", 2)`` did for ordinary files.
-_FRONTMATTER_RE = re.compile(
-    r"\A---(?P<fm>[ \t]*\r?\n(?:.*?\r?\n)?)---[ \t]*(?=\r?\n|\Z)", re.DOTALL)
-
-
-def split_frontmatter(text: str) -> tuple[str, str] | None:
-    """``(yaml_text, body)`` for a page that starts with a ``---`` block, else ``None``.
-
-    The block ends at the first line that is exactly ``---``. Never split on the first
-    ``---`` anywhere in the text: a URL, title or tag may contain three dashes, and cutting
-    the block there loses the status, title and sources and, once the page is written back,
-    keeps the loss.
-    """
-    m = _FRONTMATTER_RE.match(text)
-    if m is None:
-        return None
-    return m.group("fm"), text[m.end():]
 
 
 def fmt_ts(ts: str | None, fmt: str = "%Y-%m-%d %H:%M", tz: tzinfo | None = None) -> str:

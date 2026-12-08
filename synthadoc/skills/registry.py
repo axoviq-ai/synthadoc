@@ -4,30 +4,18 @@ from __future__ import annotations
 
 import json
 import logging
-import re
 from pathlib import Path
 
 import yaml
 
 from synthadoc.skills.base import SkillMeta, Triggers
+from synthadoc.skills.frontmatter import split_frontmatter
 
 logger = logging.getLogger(__name__)
 
 # Safe loading, with libyaml's faster parser when PyYAML has it. Kept here, not taken from
 # synthadoc.utils: nothing under skills/ imports Synthadoc code outside it.
 _YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
-
-# The frontmatter ends at the first line that is exactly "---", not at a "---" inside a value.
-# Same rule as synthadoc.utils.split_frontmatter, copied here for the same reason as the
-# loader above (a test enforces that skills import nothing outside the skills package).
-_FRONTMATTER_RE = re.compile(
-    r"\A---(?P<fm>[ \t]*\r?\n(?:.*?\r?\n)?)---[ \t]*(?=\r?\n|\Z)", re.DOTALL)
-
-
-def split_frontmatter(text: str):
-    m = _FRONTMATTER_RE.match(text)
-    return None if m is None else (m.group("fm"), text[m.end():])
-
 
 _REQUIRED = {"name", "version", "description", "entry", "triggers"}
 _CACHE_VERSION = 1
