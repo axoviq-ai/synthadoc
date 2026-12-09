@@ -44,17 +44,19 @@ dependencies = [
     "openpyxl>=3.1",
     "rank_bm25>=0.2",
     "filelock>=3.15",
-    # <1.46: 1.46.0 made opentelemetry._logs.get_logger's params keyword-only (was
-    # positional). FastAPI's native telemetry (fastapi>=0.16x, auto-activates once any
-    # provider is configured, e.g. our own setup_telemetry()'s TracerProvider) calls it
-    # positionally and crashes every request with that version — an upstream FastAPI/
-    # OpenTelemetry incompatibility (reproduced directly, 2026-12-04), not anything of
-    # ours. Revisit this cap once FastAPI's native telemetry catches up.
+    # !=1.46.0: that one release made opentelemetry._logs.get_logger's params keyword-only
+    # (was positional). FastAPI's native telemetry (auto-activates once any provider is
+    # configured, e.g. our own setup_telemetry()'s TracerProvider) called it positionally up to
+    # FastAPI 0.164.0 and crashed every request. Fixed on both sides: OpenTelemetry 1.46.1 works
+    # with every FastAPI version tried (0.154.0 to 0.166.0), and FastAPI 0.165.0+ passes the
+    # arguments by keyword. Verified 2026-12-09 with a clean install of FastAPI 0.166.0 /
+    # OpenTelemetry 1.46.1 (the repro, and synthadoc's telemetry, orchestrator and HTTP/MCP
+    # integration tests). Replaces the earlier "<1.46" cap, so 1.46.1 and later are allowed.
     # >=1.45.2: floor raised past two DoS CVEs otherwise still in range (CVE-2026-114603,
     # tracestate parsing, fixed 1.45.1; CVE-2026-126360, quadratic-time traceparent
     # parsing, fixed 1.45.2) — the old >=1.25 floor technically allowed either.
-    "opentelemetry-sdk>=1.45.2,<1.46",
-    "opentelemetry-api>=1.45.2,<1.46",
+    "opentelemetry-sdk>=1.45.2,!=1.46.0",
+    "opentelemetry-api>=1.45.2,!=1.46.0",
     "pydantic>=2.7",
     "pyyaml>=6.0",
     "tavily-python>=0.5",
