@@ -10,8 +10,10 @@ to it. A request is trusted because it holds the key, never because of where it 
 from __future__ import annotations
 
 import hmac
+import os
 import re
 import secrets
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
@@ -90,6 +92,69 @@ def ensure_admin_key(wiki_root: Path, *, store: Optional[SecretStore] = None) ->
     _check_shape(existing)
     directory = paths.secret_dir("auth", wiki_id, wiki_root=wiki_root)
     return AdminKeyStatus(directory / ADMIN_KEY_NAME, created, existing)
+
+
+MARKER_NAME = "admin.pid"
+
+
+def marker_path(wiki_root: Path) -> Path:
+    """Where ``serve`` records that its admin listener is up (in the wiki's ``.synthadoc``,
+    which holds a process id and nothing secret)."""
+    return Path(wiki_root) / ".synthadoc" / MARKER_NAME
+
+
+def write_marker(path: Path) -> None:
+    Path(path).write_text(str(os.getpid()), encoding="ascii")
+
+
+def remove_marker(path: Path) -> None:
+    try:
+        Path(path).unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+def pid_alive(pid: int) -> bool:
+    """Is a process with this id running? It only asks: on Windows ``os.kill(pid, 0)`` would
+    terminate the process, so the query goes through ``OpenProcess``."""
+    if not isinstance(pid, int) or pid <= 0:
+        return False
+    if sys.platform == "win32":
+        import ctypes
+        from ctypes import wintypes
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.OpenProcess.restype = wintypes.HANDLE
+        kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        kernel32.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+        handle = kernel32.OpenProcess(0x1000, False, pid)        # PROCESS_QUERY_LIMITED_INFORMATION
+        if not handle:
+            return False
+        try:
+            code = wintypes.DWORD()
+            return bool(kernel32.GetExitCodeProcess(handle, ctypes.byref(code)))                 and code.value == 259                            # STILL_ACTIVE
+        finally:
+            kernel32.CloseHandle(handle)
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OverflowError:
+        return False
+    return True
+
+
+def listener_running(wiki_root: Path) -> bool:
+    """True when the wiki's marker names a live process. This narrows the window in which the
+    CLI could hand the admin key to whatever holds a free loopback port (a stopped server);
+    it does not prove who is listening."""
+    try:
+        text = marker_path(wiki_root).read_text(encoding="ascii").strip()
+        return text.isdigit() and pid_alive(int(text))
+    except (OSError, ValueError):
+        return False
 
 
 def read_admin_key(wiki_root: Path) -> Optional[Secret]:

@@ -149,3 +149,37 @@ def test_read_admin_key_ignores_a_malformed_key(wiki, monkeypatch):
     from synthadoc.auth.admin_key import read_admin_key
     monkeypatch.setenv("SYNTHADOC_SECRET_AUTH_ADMIN_KEY", "not-an-admin-key")
     assert read_admin_key(wiki) is None
+
+
+# ------------------------------------------------ the marker that says the admin listener is up
+
+def test_marker_round_trip_and_liveness(tmp_path):
+    marker = tmp_path / "admin.pid"
+    assert admin_key.marker_path(tmp_path) == tmp_path / ".synthadoc" / "admin.pid"
+    admin_key.write_marker(marker)
+    assert marker.read_text().strip().isdigit()
+    (tmp_path / ".synthadoc").mkdir()
+    admin_key.write_marker(admin_key.marker_path(tmp_path))
+    assert admin_key.listener_running(tmp_path) is True          # this very process
+    admin_key.remove_marker(admin_key.marker_path(tmp_path))
+    admin_key.remove_marker(admin_key.marker_path(tmp_path))     # idempotent
+    assert admin_key.listener_running(tmp_path) is False
+
+
+def test_a_finished_process_and_garbage_are_not_a_running_listener(tmp_path):
+    import subprocess
+    done = subprocess.Popen([sys.executable, "-c", "pass"])
+    done.wait()
+    (tmp_path / ".synthadoc").mkdir()
+    marker = admin_key.marker_path(tmp_path)
+    marker.write_text(str(done.pid))
+    assert admin_key.listener_running(tmp_path) is False
+    for junk in ("", "abc", "-5", "0", "99999999999999999999"):
+        marker.write_text(junk)
+        assert admin_key.listener_running(tmp_path) is False
+
+
+def test_pid_alive_never_signals_the_process():
+    """On Windows os.kill(pid, 0) would terminate it: the check must only query."""
+    import os
+    assert admin_key.pid_alive(os.getpid()) is True

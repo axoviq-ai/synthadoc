@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import pytest
 
-from synthadoc.auth.admin_key import ensure_admin_key
+from synthadoc.auth.admin_key import ensure_admin_key, marker_path, write_marker
 from synthadoc.cli._credentials import ENV_NAME, NoCredential, target_for
 from synthadoc.config import load_config
 
@@ -41,8 +41,9 @@ def test_env_key_goes_to_the_public_url(env, monkeypatch):
     assert t.headers == {"Authorization": f"Bearer {KEY}"}
 
 
-def test_admin_key_goes_to_the_admin_url(env):
+def test_admin_key_goes_to_the_admin_url_while_its_listener_runs(env):
     made = ensure_admin_key(env)
+    write_marker(marker_path(env))
     t = target_for(env, cfg_for(env))
     assert t.url == "http://127.0.0.1:17070" and t.kind == "admin"
     assert t.headers == {"Authorization": "Bearer " + made.secret.reveal().decode()}
@@ -50,6 +51,7 @@ def test_admin_key_goes_to_the_admin_url(env):
 
 def test_the_env_key_wins_over_the_admin_key(env, monkeypatch):
     ensure_admin_key(env)
+    write_marker(marker_path(env))
     monkeypatch.setenv(ENV_NAME, KEY)
     assert target_for(env, cfg_for(env)).kind == "env"
 
@@ -62,6 +64,7 @@ def test_no_credential_is_an_error_with_a_fix(env):
 
 def test_the_admin_key_is_never_sent_beyond_loopback(env):
     ensure_admin_key(env)
+    write_marker(marker_path(env))
     with pytest.raises(NoCredential) as err:
         target_for(env, cfg_for(env, '[auth]\nenforce = true\n[server]\nadmin_host = "0.0.0.0"\n'))
     assert "loopback" in err.value.message
@@ -92,3 +95,25 @@ def test_an_unreadable_key_file_is_a_local_error(env, monkeypatch, tmp_path):
     monkeypatch.setenv(ENV_NAME + "_FILE", str(tmp_path / "missing.txt"))
     with pytest.raises(NoCredential):
         target_for(env, cfg_for(env))
+
+
+def test_the_admin_key_is_withheld_when_no_listener_is_known_to_run(env):
+    """No marker (server down, or not ours to trust): the key is not sent to the port."""
+    ensure_admin_key(env)
+    t = target_for(env, cfg_for(env))
+    assert t.kind == "none" and t.headers == {} and t.url == "http://127.0.0.1:17070"
+
+
+def test_the_admin_key_is_withheld_when_the_marker_names_a_dead_process(env):
+    import subprocess
+    import sys
+    ensure_admin_key(env)
+    done = subprocess.Popen([sys.executable, "-c", "pass"])
+    done.wait()
+    marker_path(env).write_text(str(done.pid))
+    assert target_for(env, cfg_for(env)).headers == {}
+
+
+def test_the_env_key_does_not_need_a_marker(env, monkeypatch):
+    monkeypatch.setenv(ENV_NAME, KEY)
+    assert target_for(env, cfg_for(env)).kind == "env"

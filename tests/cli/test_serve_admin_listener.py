@@ -376,3 +376,45 @@ def test_a_port_option_that_leaves_no_room_for_the_admin_port_is_a_clear_error_n
     assert ok.exit_code == 0, ok.output
     off, _ = _serve_with(_cfg(False, port=7070), ["--port", "60000"])
     assert off.exit_code == 0, off.output
+
+
+def test_the_admin_marker_is_written_once_the_admin_server_is_up_and_removed_after_it_stops(tmp_path):
+    import os
+    events, marker = [], tmp_path / "admin.pid"
+    public, admin = Fake("public", events), Fake("admin", events)
+    listeners = _Listeners(public, admin, marker=marker)
+    seen = {}
+
+    async def scenario():
+        task = asyncio.ensure_future(listeners.run())
+        while not admin.started:
+            await asyncio.sleep(0.005)
+        for _ in range(200):
+            if marker.exists():
+                break
+            await asyncio.sleep(0.005)
+        seen["pid"] = marker.read_text().strip()
+        listeners.request_stop()
+        await task
+
+    _run(scenario())
+    assert seen["pid"] == str(os.getpid()) and not marker.exists()
+
+
+def test_no_marker_when_the_admin_server_fails_to_bind_or_there_is_none(tmp_path):
+    marker = tmp_path / "admin.pid"
+    events = []
+    with pytest.raises(SystemExit):
+        _run(_Listeners(Fake("public", events), Fake("admin", events, fail_at_bind=True),
+                        marker=marker).run(), timeout=3)
+    assert not marker.exists()
+
+    async def only_public():
+        listeners = _Listeners(Fake("public", events), None, marker=marker)
+        task = asyncio.ensure_future(listeners.run())
+        await asyncio.sleep(0.05)
+        listeners.request_stop()
+        await task
+
+    _run(only_public())
+    assert not marker.exists()

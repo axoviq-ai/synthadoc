@@ -8,7 +8,7 @@ from unittest.mock import MagicMock, patch
 import httpx
 import pytest
 
-from synthadoc.auth.admin_key import ensure_admin_key
+from synthadoc.auth.admin_key import ensure_admin_key, marker_path, write_marker
 
 KEY = "sd_" + "a" * 12 + "_" + "b" * 64
 BASE = '[agents]\ndefault = { provider = "anthropic", model = "claude-opus-4-6" }\n'
@@ -37,6 +37,7 @@ def test_stop_sends_the_env_key_to_the_public_url(wiki, monkeypatch):
 def test_stop_sends_the_admin_key_to_the_admin_url(wiki):
     from synthadoc.cli.stop import _stop_wiki
     made = ensure_admin_key(wiki)
+    write_marker(marker_path(wiki))
     ok = MagicMock(status_code=200)
     with patch("synthadoc.cli.stop.resolve_wiki_path", return_value=wiki), \
             patch("synthadoc.cli.stop.httpx.post", return_value=ok) as post:
@@ -76,6 +77,7 @@ def test_status_all_sends_each_wikis_own_admin_key_to_its_admin_url(wiki):
     from typer.testing import CliRunner
     from synthadoc.cli.main import app
     made = ensure_admin_key(wiki)
+    write_marker(marker_path(wiki))
     registry = {"w": {"port": 7070, "path": str(wiki)}}
     seen = {}
 
@@ -90,3 +92,11 @@ def test_status_all_sends_each_wikis_own_admin_key_to_its_admin_url(wiki):
     assert result.exit_code == 0 and "running" in result.output
     assert seen["url"] == "http://127.0.0.1:17070/status"
     assert seen["headers"] == {"Authorization": "Bearer " + made.secret.reveal().decode()}
+
+
+def test_stop_does_not_send_the_admin_key_when_no_listener_is_known_to_run(wiki):
+    from synthadoc.cli.stop import _stop_wiki
+    ensure_admin_key(wiki)
+    with patch("synthadoc.cli.stop.resolve_wiki_path", return_value=wiki),             patch("synthadoc.cli.stop.httpx.post", side_effect=httpx.ConnectError("down")) as post:
+        assert _stop_wiki("w") is False
+    assert not post.call_args.kwargs.get("headers")

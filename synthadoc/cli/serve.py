@@ -15,6 +15,7 @@ from typing import Optional
 
 import typer
 
+from synthadoc.auth import admin_key
 from synthadoc.cli.main import app
 from synthadoc.cli._wiki import (
     resolve_wiki_path, read_registry_all, _raise_wiki_not_registered,
@@ -142,8 +143,9 @@ class _Listeners:
     the one reported.
     """
 
-    def __init__(self, public, admin=None) -> None:
+    def __init__(self, public, admin=None, marker: Optional[Path] = None) -> None:
         self.public, self.admin = public, admin
+        self._marker = marker               # written once the admin server is up, for the CLI
         self._loop = None
         self._stop_requests = 0
 
@@ -181,12 +183,19 @@ class _Listeners:
                 await asyncio.sleep(0.01)
             if not public_task.done() and self.admin is not None:
                 admin_task = asyncio.ensure_future(self._serve(self.admin))
+                if self._marker is not None:
+                    while not self.admin.started and not admin_task.done():
+                        await asyncio.sleep(0.01)
+                    if self.admin.started:
+                        admin_key.write_marker(self._marker)
             waiting = {t for t in (public_task, admin_task) if t is not None}
             done, _ = await asyncio.wait(waiting, return_when=asyncio.FIRST_COMPLETED)
             for task in done:
                 if task.exception() is not None and failure is None:
                     failure = task.exception()
         finally:
+            if self._marker is not None:
+                admin_key.remove_marker(self._marker)
             if admin_task is not None:              # admin first, then the app underneath it
                 self.admin.should_exit = True
                 await asyncio.gather(admin_task, return_exceptions=True)
@@ -248,7 +257,8 @@ def _prepare_admin_listener(cfg, root: Path, *, mcp_only: bool):
     return status
 
 
-def _make_listeners(http_app, cfg, port: int, *, admin_wanted: Optional[bool] = None) -> "_Listeners":
+def _make_listeners(http_app, cfg, port: int, *, admin_wanted: Optional[bool] = None,
+                    marker: Optional[Path] = None) -> "_Listeners":
     """The servers for *http_app*: the public one, and the admin one when wanted (default:
     enforcement on). Both run the same app; each request is marked with its listener."""
     import uvicorn
@@ -262,7 +272,7 @@ def _make_listeners(http_app, cfg, port: int, *, admin_wanted: Optional[bool] = 
             ListenerMark(http_app, "admin"), host=cfg.server.admin_host,
             port=cfg.server.effective_admin_port, lifespan="off",   # the app starts once
             log_level="warning", log_config=None))
-    return _Listeners(public, admin)
+    return _Listeners(public, admin, marker if admin is not None else None)
 
 
 def _check_port(port: int, host: str = "127.0.0.1", *, admin: bool = False) -> None:
@@ -935,7 +945,8 @@ def serve_cmd(
         from synthadoc.integration.http_server import create_app
         http_app = create_app(wiki_root=root, enable_mcp=not http_only,
                               bind_host=cfg.server.host)
-        listeners = _make_listeners(http_app, cfg, effective_port, admin_wanted=admin_wanted)
+        listeners = _make_listeners(http_app, cfg, effective_port, admin_wanted=admin_wanted,
+                                    marker=admin_key.marker_path(root))
         http_app.state.uvicorn_server = listeners.public          # kept for callers of the old name
         http_app.state.stop_listeners = listeners.request_stop    # /shutdown stops admin, then public
         # One handler for Ctrl-C, Ctrl-Break (Windows) and `docker stop` (SIGTERM): uvicorn
