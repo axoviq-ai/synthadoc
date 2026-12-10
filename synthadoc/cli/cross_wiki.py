@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import os
+from pathlib import Path
+from typing import Optional
 
 import typer
 
@@ -50,3 +52,105 @@ def routing_edit():
         raise typer.Exit(1)
     editor = os.environ.get("EDITOR", "notepad" if os.name == "nt" else "nano")
     os.execlp(editor, editor, str(CROSS_WIKI_ROUTING_PATH))
+
+
+# ---------------------------------------------------------------- peer keys (v1.6.0 step 6)
+# Hidden until the step 13 checklist un-hides them, with the key, user and wiki groups.
+
+def _fail(message: str) -> None:
+    typer.echo(f"Error: {message}", err=True)
+    raise typer.Exit(1)
+
+
+def _same_machine_root(registry: dict, name: str) -> Path:
+    from synthadoc.auth import peers
+    entry = registry.get(name)
+    if entry is None:
+        _fail(f"{name} is not a registered wiki.")
+    if not peers.is_same_machine(entry):
+        _fail(f"{name} is not on this machine (it has a remote host); only wikis on the same "
+              "machine can be linked in this version.")
+    root = Path(entry.get("path", ""))
+    if not (root / "wiki").is_dir():
+        _fail(f"The folder registered for {name} is missing or is not a wiki.")
+    return root
+
+
+def _secret_failure(exc: Exception) -> None:
+    detail = getattr(exc, "public_message", None) or str(exc)
+    _fail(f"{detail} {getattr(exc, 'hint', '')}".strip())
+
+
+@cross_wiki_app.command("link", hidden=True)
+def link_cmd(
+    coordinator: str = typer.Argument(..., help="The wiki that asks"),
+    peer: Optional[str] = typer.Argument(None, help="The wiki it may read"),
+    all_: bool = typer.Option(False, "--all", help="Link to every other wiki on this machine"),
+):
+    """Let COORDINATOR read PEER in cross-wiki queries (a read-only key, never shown)."""
+    from synthadoc.auth import peers
+    from synthadoc.security import paths
+    from synthadoc.security.secret_store import SecretStoreError
+    if (peer is None) == (not all_):
+        _fail("Give a peer wiki, or --all.")
+    registry = read_registry_all()
+    coord_root = _same_machine_root(registry, coordinator)
+    names = [n for n in registry if n != coordinator] if all_ else [peer]
+    for name in names:
+        try:
+            if all_ and not peers.is_same_machine(registry[name]):
+                typer.echo(f"  {name}: skipped (not on this machine)")
+                continue
+            peer_root = _same_machine_root(registry, name)
+            result = peers.link(coord_root, peer_root)
+        except peers.PeerLinkError as exc:
+            if not all_:
+                _fail(str(exc))
+            typer.echo(f"  {name}: skipped ({str(exc).splitlines()[0]})")
+            continue
+        except (paths.SecretPathError, SecretStoreError) as exc:
+            _secret_failure(exc)
+        verb = "re-linked" if result.replaced else "linked"
+        typer.echo(f"  {coordinator} ({paths.ensure_wiki_id(coord_root)}) can now read "
+                   f"{name} ({result.peer_id}): {verb}.")
+
+
+@cross_wiki_app.command("unlink", hidden=True)
+def unlink_cmd(coordinator: str = typer.Argument(...), peer: str = typer.Argument(...)):
+    """Stop COORDINATOR reading PEER: revoke its key and delete the stored copy."""
+    from synthadoc.auth import peers
+    from synthadoc.security import paths
+    from synthadoc.security.secret_store import SecretStoreError
+    registry = read_registry_all()
+    coord_root = _same_machine_root(registry, coordinator)
+    peer_root = _same_machine_root(registry, peer)
+    try:
+        removed = peers.unlink(coord_root, peer_root)
+    except (paths.SecretPathError, SecretStoreError) as exc:
+        _secret_failure(exc)
+    typer.echo(f"  {coordinator} no longer reads {peer}." if removed
+               else f"  {coordinator} was not linked to {peer}: nothing to unlink.")
+
+
+@cross_wiki_app.command("peers", hidden=True)
+def peers_cmd(coordinator: str = typer.Argument(...)):
+    """List the wikis COORDINATOR holds a key for (never the keys)."""
+    from synthadoc.auth import peers
+    from synthadoc.security import paths
+    from synthadoc.security.secret_store import SecretStoreError
+    registry = read_registry_all()
+    coord_root = _same_machine_root(registry, coordinator)
+    typer.echo(f"{'peer':<20} {'wiki id':<38} {'key id':<14} status")
+    for name, entry in registry.items():
+        if name == coordinator or not peers.is_same_machine(entry):
+            continue
+        root = Path(entry.get("path", ""))
+        if not (root / "wiki").is_dir():
+            continue
+        try:
+            state = peers.linked(coord_root, root)
+        except (paths.SecretPathError, SecretStoreError) as exc:
+            _secret_failure(exc)
+        status = "linked" if state.stored and state.key_id else (
+            "key missing on the peer" if state.stored else "not linked")
+        typer.echo(f"{name:<20} {state.peer_id:<38} {(state.key_id or '-'):<14} {status}")
