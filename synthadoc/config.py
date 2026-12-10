@@ -290,6 +290,10 @@ class AuthConfig:
     # What a new password must satisfy: "length" (12+ characters, not common) or
     # "complexity" (also upper, lower, digit and symbol, for sites that require it).
     password_rules: str = "length"
+    # A sensitive wiki refuses cross-wiki reads unless the coordinator's wiki id is in
+    # cross_wiki_allow (which needs enforcement: without it the caller cannot be identified).
+    sensitive: bool = False
+    cross_wiki_allow: tuple[str, ...] = ()
 
 
 @dataclass
@@ -360,10 +364,11 @@ def _parse_auth(raw: object) -> AuthConfig:
     if not isinstance(raw, dict):
         raise ConfigError(CFG_INVALID_AUTH, "[auth] must be a table.",
                           "Write it as an [auth] section.")
-    unknown = sorted(set(raw) - {"enforce", "password_rules"})
+    unknown = sorted(set(raw) - {"enforce", "password_rules", "sensitive", "cross_wiki_allow"})
     if unknown:
         raise ConfigError(CFG_INVALID_AUTH, f"Unknown setting in [auth]: {', '.join(unknown)}",
-                          "The settings are 'enforce' and 'password_rules'.")
+                          "The settings are 'enforce', 'password_rules', 'sensitive' and "
+                          "'cross_wiki_allow'.")
     enforce = raw.get("enforce", False)
     if not isinstance(enforce, bool):
         raise ConfigError(CFG_INVALID_AUTH,
@@ -372,7 +377,19 @@ def _parse_auth(raw: object) -> AuthConfig:
     if rules not in ("length", "complexity"):
         raise ConfigError(CFG_INVALID_AUTH, "[auth] password_rules is not valid.",
                           "Use \"length\" or \"complexity\".")
-    return AuthConfig(enforce=enforce, password_rules=rules)
+    sensitive = raw.get("sensitive", False)
+    if not isinstance(sensitive, bool):
+        raise ConfigError(CFG_INVALID_AUTH,
+                          "[auth] sensitive must be true or false (a TOML boolean, not a string).")
+    allow = raw.get("cross_wiki_allow", [])
+    from synthadoc.security.paths import is_wiki_id
+    if (not isinstance(allow, list)
+            or not all(isinstance(i, str) and is_wiki_id(i.lower()) for i in allow)):
+        raise ConfigError(CFG_INVALID_AUTH, "[auth] cross_wiki_allow is not valid.",
+                          "Give a list of wiki ids, e.g. [\"0b6f3d1e-5c0a-4b7e-9d2a-1f3c5e7a9b11\"]; "
+                          "`synthadoc cross-wiki link` prints the line to add.")
+    return AuthConfig(enforce=enforce, password_rules=rules, sensitive=sensitive,
+                      cross_wiki_allow=tuple(i.lower() for i in allow))
 
 
 def _parse_agent(raw: dict) -> AgentConfig:
