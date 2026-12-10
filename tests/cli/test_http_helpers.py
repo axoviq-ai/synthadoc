@@ -423,10 +423,9 @@ def test_get_stream_sends_the_credential():
     assert captured["url"].startswith("http://127.0.0.1:17070/")
 
 
-@pytest.mark.parametrize("status", [401, 403])
 @pytest.mark.parametrize("kind,words", [("env", "SYNTHADOC_API_KEY"), ("admin", "local admin key")])
-def test_a_refusal_names_the_credential_kind_and_never_echoes_the_key(status, kind, words, capsys):
-    err = _make_status_error(status, "GET", "http://127.0.0.1:7070/status")
+def test_a_401_names_the_credential_kind_and_never_echoes_the_key(kind, words, capsys):
+    err = _make_status_error(401, "GET", "http://127.0.0.1:7070/status")
     err.response.json.return_value = {"detail": f"bad key {KEY}"}
     with patch.object(_http_module, "_call_target", return_value=_target(kind)), \
          patch.object(httpx, "get", side_effect=err):
@@ -435,6 +434,29 @@ def test_a_refusal_names_the_credential_kind_and_never_echoes_the_key(status, ki
     out = capsys.readouterr()
     text = out.out + out.err
     assert words in text and KEY not in text
+
+
+def test_a_403_that_is_not_the_middlewares_refusal_keeps_the_servers_message(capsys):
+    """A provider quota error or a protected-source refusal is not a credential problem."""
+    err = _make_status_error(403, "POST", "http://127.0.0.1:17070/ingest")
+    err.response.json.return_value = {"detail": "LLM provider quota or permission error (403)"}
+    with patch.object(_http_module, "_call_target", return_value=_target("admin")), \
+         patch.object(httpx, "post", side_effect=err):
+        with pytest.raises(typer.Exit):
+            _http_module.post("w", "/ingest", {})
+    out = capsys.readouterr()
+    assert "quota" in out.out + out.err and "admin key" not in out.out + out.err
+
+
+def test_a_not_permitted_403_for_an_env_key_says_the_key_lacks_the_scope(capsys):
+    err = _make_status_error(403, "POST", "http://127.0.0.1:7070/jobs/lint")
+    err.response.json.return_value = {"detail": "Not permitted"}
+    with patch.object(_http_module, "_call_target", return_value=_target("env")), \
+         patch.object(httpx, "post", side_effect=err):
+        with pytest.raises(typer.Exit):
+            _http_module.post("w", "/jobs/lint", {})
+    out = capsys.readouterr()
+    assert "SYNTHADOC_API_KEY" in out.out + out.err and "scope" in out.out + out.err
 
 
 def test_a_refusal_without_a_credential_keeps_the_plain_message(capsys):

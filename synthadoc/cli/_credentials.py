@@ -56,12 +56,14 @@ def _env_key() -> str | None:
     return key
 
 
-def target_for(wiki_root: Path, cfg: Config) -> Target:
-    """The URL and headers for a call to this wiki's server."""
+def target_for(wiki_root: Path, cfg: Config, *, allow_env: bool = True) -> Target:
+    """The URL and headers for a call to this wiki's server. ``allow_env=False`` is for a
+    command that visits many wikis (``status --all``): one wiki's API key must not be sent to
+    every other wiki's port."""
     public = f"http://{LOOPBACK_HOST}:{cfg.server.port}"
     if cfg.auth.enforce is not True:                 # identity, so a mocked config sends nothing
         return Target(public)
-    key = _env_key()
+    key = _env_key() if allow_env else None
     if key is not None:
         return Target(public, {"Authorization": f"Bearer {key}"}, "env")
     if str(cfg.server.admin_host).lower() not in _LOOPBACK:

@@ -55,10 +55,27 @@ def test_stop_without_a_credential_sends_nothing_and_says_why(wiki, capsys):
     assert "no key" in capsys.readouterr().out.lower()
 
 
-def test_status_all_sends_the_credential_and_shows_a_wiki_that_refuses_as_running(wiki, monkeypatch):
+def test_status_all_never_sends_the_env_key_to_every_wiki(wiki, monkeypatch):
     from typer.testing import CliRunner
     from synthadoc.cli.main import app
     monkeypatch.setenv("SYNTHADOC_API_KEY", KEY)
+    registry = {"w": {"port": 7070, "path": str(wiki)}}
+    seen = {}
+
+    def fake_get(url, **kw):
+        seen.update(url=url, headers=kw.get("headers"))
+        return httpx.Response(401, json={"detail": "Authentication required"})
+
+    with patch("synthadoc.cli.status.read_registry_all", return_value=registry),             patch("synthadoc.cli._wiki.probe_port", return_value=True),             patch("httpx.get", side_effect=fake_get):
+        result = CliRunner().invoke(app, ["status", "--all"])
+    assert result.exit_code == 0 and "running" in result.output
+    assert not seen["headers"] and seen["url"] == "http://127.0.0.1:7070/status"
+
+
+def test_status_all_sends_each_wikis_own_admin_key_to_its_admin_url(wiki):
+    from typer.testing import CliRunner
+    from synthadoc.cli.main import app
+    made = ensure_admin_key(wiki)
     registry = {"w": {"port": 7070, "path": str(wiki)}}
     seen = {}
 
@@ -71,5 +88,5 @@ def test_status_all_sends_the_credential_and_shows_a_wiki_that_refuses_as_runnin
             patch("httpx.get", side_effect=fake_get):
         result = CliRunner().invoke(app, ["status", "--all"])
     assert result.exit_code == 0 and "running" in result.output
-    assert seen["url"] == "http://127.0.0.1:7070/status"
-    assert seen["headers"] == {"Authorization": f"Bearer {KEY}"}
+    assert seen["url"] == "http://127.0.0.1:17070/status"
+    assert seen["headers"] == {"Authorization": "Bearer " + made.secret.reveal().decode()}

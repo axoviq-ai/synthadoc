@@ -46,20 +46,24 @@ def _call_target(wiki: str) -> tuple[Target, _Config]:
         E.cli_error(E.SRV_NO_CREDENTIAL, exc.message, exc.hint)
 
 
-def call_target(wiki: str) -> tuple[str, dict[str, str]]:
-    """``(url, headers)`` for commands that make their own request (export)."""
+def call_target(wiki: str) -> tuple[str, dict[str, str], str]:
+    """``(url, headers, kind)`` for commands that make their own request (export)."""
     target, _cfg = _call_target(wiki)
-    return target.url, target.headers
+    return target.url, target.headers, target.kind
 
 
-def _http_error(exc: httpx.HTTPStatusError, kind: str) -> NoReturn:
-    """One message for a refusal of our credential, which names its kind and never a value
-    (the server's own text is not echoed: it may quote what was sent)."""
+def http_error(exc: httpx.HTTPStatusError, kind: str) -> NoReturn:
+    """One message when the server refuses our credential: it names the kind and never a
+    value (the server's own text is not echoed: it may quote what was sent). A ``401`` is
+    always a credential problem. A ``403`` is one only when it is the middleware's own
+    "Not permitted" (the key lacks the scope): the admin key holds every scope, and other
+    403s (a provider quota error, a protected source) keep the server's message."""
     status = exc.response.status_code
-    if status in (401, 403) and kind != "none":
+    if kind != "none" and (status == 401 or (
+            status == 403 and kind == "env" and _detail(exc.response) == "Not permitted")):
         if kind == "env":
             what = "the key in SYNTHADOC_API_KEY"
-            hint = ("It may be revoked, expired, or lack the scope this command needs "
+            hint = ("It may be revoked or expired, or lack the scope this command needs "
                     "(synthadoc key list shows the keys).")
         else:
             what = "the local admin key"
@@ -67,6 +71,9 @@ def _http_error(exc: httpx.HTTPStatusError, kind: str) -> NoReturn:
                     "the server. Also check that [auth] enforce matches the running server.")
         E.cli_error(E.SRV_HTTP_ERROR, f"The server refused {what} ({status}).", hint)
     E.cli_error(E.SRV_HTTP_ERROR, f"Server returned {status}: {_detail(exc.response)}")
+
+
+_http_error = http_error
 
 
 def get(wiki: str, path: str, timeout: int | None = None, **params) -> dict:

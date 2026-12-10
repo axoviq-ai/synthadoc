@@ -19,7 +19,8 @@ from typing import Iterable, Optional
 
 from synthadoc.auth.store import AuthStore, cli_actor
 from synthadoc.security import paths
-from synthadoc.security.secret_store import Secret, SecretRef, SecretStore, open_store
+from synthadoc.security.secret_store import (Secret, SecretRef, SecretStore, SecretStoreError,
+                                             open_store)
 
 logger = logging.getLogger(__name__)
 
@@ -61,15 +62,17 @@ def read_policy(peer_root: Path) -> PeerPolicy:
     never set the flag); a file that is there but cannot be read or parsed means
     ``sensitive``, so a mistake hides a wiki instead of exposing it."""
     config = Path(peer_root) / ".synthadoc" / "config.toml"
-    if not config.is_file():
-        return PeerPolicy(False, frozenset())
     try:
         try:
             import tomllib
         except ImportError:                                   # pragma: no cover (Python < 3.11)
             import tomli as tomllib                           # type: ignore[no-redef]
         from synthadoc.config import _parse_auth
-        raw = tomllib.loads(config.read_text(encoding="utf-8"))
+        try:
+            text = config.read_text(encoding="utf-8")
+        except (FileNotFoundError, NotADirectoryError):
+            return PeerPolicy(False, frozenset())            # nothing there: the default
+        raw = tomllib.loads(text)                            # any other failure is not "absent"
         auth = _parse_auth(raw.get("auth", {}))
     except Exception:                                         # noqa: BLE001 - fail closed
         logger.warning("cannot read the cross-wiki policy of %s; treating it as sensitive",
@@ -184,7 +187,9 @@ def load_keys(coordinator_root: Path, peer_ids: Iterable[str], *,
               store: Optional[SecretStore] = None) -> dict[str, Secret]:
     """The stored key for each peer id that has one. Blocking: call it off the event loop.
     With no *store*, a key the deployment supplies in the environment wins over the file."""
-    coordinator_id = paths.ensure_wiki_id(coordinator_root)
+    coordinator_id = paths.read_wiki_id(coordinator_root)   # reading never makes an id
+    if coordinator_id is None:
+        return {}
     stores = [store] if store is not None else [open_store(backend="env"),
                                                  open_store(wiki_root=coordinator_root)]
     found: dict[str, Secret] = {}
@@ -233,7 +238,14 @@ def peer_headers(own_root: Path, registry: dict, own_name: str, *,
         peer_id = paths.read_wiki_id(Path(path))
         if peer_id and (allow_plain_http or is_same_machine(entry)):
             ids[name] = peer_id
-    keys_by_id = load_keys(own_root, set(ids.values())) if ids else {}
+    try:
+        keys_by_id = load_keys(own_root, set(ids.values())) if ids else {}
+    except (SecretStoreError, paths.SecretPathError) as exc:
+        # A broken secret home must not fail the whole query: peers that need a key will
+        # answer "not linked", and the reason is in the log.
+        logger.warning("cross-wiki: peer keys cannot be read (%s)",
+                       getattr(exc, "public_message", "secret storage unavailable"))
+        keys_by_id = {}
     out: dict[str, dict[str, str]] = {name: {} for name in registry}
     for name, peer_id in ids.items():
         secret = keys_by_id.get(peer_id)

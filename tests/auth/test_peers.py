@@ -141,6 +141,7 @@ def test_linked_reports_stored_and_key_id(pair):
 def test_load_keys_skips_unlinked_ids_and_honours_the_environment_backend(pair, monkeypatch):
     a, b = pair
     b_id, other = paths.ensure_wiki_id(b), "11111111-2222-3333-4444-555555555555"
+    paths.ensure_wiki_id(a)
     assert peers.load_keys(a, [b_id, other]) == {}
     monkeypatch.setenv("SYNTHADOC_SECRET_PEERS_" + b_id.replace("-", "_").upper(), "sd_x")
     loaded = peers.load_keys(a, [b_id, other], store=open_store(backend="env"))
@@ -241,3 +242,39 @@ def test_a_moved_folder_with_a_new_id_finds_no_key(pair, tmp_path):
     (b / ".synthadoc" / "wiki_id").write_text("11111111-2222-3333-4444-555555555555\n")
     reg = {"b": {"path": str(b), "port": 2}}
     assert peers.peer_headers(a, reg, "a", allow_plain_http=False)["b"] == {}
+
+
+# ------------------------------------------------------------- review fixes (final review)
+
+def test_a_config_that_cannot_be_read_is_sensitive_not_default(tmp_path, monkeypatch):
+    """On some Pythons ``is_file`` is False for a permission error; that must not mean "no file"."""
+    root = make_wiki(tmp_path, "locked", BASE + "[auth]\nsensitive = true\n")
+    real_read = type(root).read_text
+
+    def deny(self, *a, **kw):
+        if self.name == "config.toml":
+            raise PermissionError("denied")
+        return real_read(self, *a, **kw)
+
+    monkeypatch.setattr(type(root), "read_text", deny)
+    monkeypatch.setattr(type(root), "is_file", lambda self, *a, **kw: False)
+    assert peers.read_policy(root) == peers.PeerPolicy(True, frozenset(), True)
+
+
+def test_load_keys_never_creates_a_wiki_id(pair):
+    a, b = pair
+    assert peers.load_keys(a, ["11111111-2222-3333-4444-555555555555"]) == {}
+    assert not (a / ".synthadoc" / "wiki_id").exists()
+
+
+def test_peer_headers_degrades_to_no_headers_when_the_store_fails(pair, monkeypatch):
+    a, b = pair
+    peers.link(a, b)
+    from synthadoc.security.secret_store import SecretStoreError
+
+    def broken(*args, **kw):
+        raise SecretStoreError("the secret home is unusable")
+
+    monkeypatch.setattr(peers, "open_store", broken)
+    reg = {"b": {"path": str(b), "port": 2}}
+    assert peers.peer_headers(a, reg, "a", allow_plain_http=False) == {"b": {}}
