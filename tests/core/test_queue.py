@@ -861,13 +861,22 @@ async def test_enqueue_many_non_string_submitter_raises_type_error(tmp_wiki):
 
 # ---- the pending-job cap and QueueFull (4.4) --------------------------------
 
+async def _seed_pending(q, submitter: str, count: int = 200) -> list[str]:
+    """*count* pending jobs for *submitter* in one transaction. The cap tests need a full
+    queue, not 200 separate enqueue calls: each call opens its own SQLite connection (and,
+    in WAL mode, creates and deletes the -wal/-shm files), which on a slow Windows runner
+    took long enough to hit the 60 s test timeout. enqueue_many is never checked against the
+    cap, and the cap counts rows, so the queue ends up in the same state."""
+    return await q.enqueue_many(
+        "ingest", [{"source": f"f{i}"} for i in range(count)], submitter=submitter)
+
 @pytest.mark.asyncio
 async def test_cap_not_enforced_by_default(tmp_wiki):
     """With enforce=False (the default), the cap must never fire."""
     q = JobQueue(tmp_wiki / ".synthadoc" / "jobs.db")
     await q.init()
-    for i in range(205):
-        await q.enqueue("ingest", {"source": f"f{i}"}, submitter="api_key:busy")
+    await _seed_pending(q, "api_key:busy", 204)
+    await q.enqueue("ingest", {"source": "f204"}, submitter="api_key:busy")  # the checked path
     pending = await q.list_jobs(status=JobStatus.PENDING)
     assert len(pending) == 205
 
@@ -877,8 +886,7 @@ async def test_cap_refuses_the_201st_pending_job_when_enforced(tmp_wiki):
     from synthadoc.core.queue import QueueFull
     q = JobQueue(tmp_wiki / ".synthadoc" / "jobs.db", enforce=True)
     await q.init()
-    for i in range(200):
-        await q.enqueue("ingest", {"source": f"f{i}"}, submitter="api_key:busy")
+    await _seed_pending(q, "api_key:busy")
     with pytest.raises(QueueFull) as exc_info:
         await q.enqueue("ingest", {"source": "f200"}, submitter="api_key:busy")
     assert exc_info.value.submitter == "api_key:busy"
@@ -891,8 +899,7 @@ async def test_cap_is_per_submitter(tmp_wiki):
     """A different submitter must not be blocked by another submitter's full queue."""
     q = JobQueue(tmp_wiki / ".synthadoc" / "jobs.db", enforce=True)
     await q.init()
-    for i in range(200):
-        await q.enqueue("ingest", {"source": f"f{i}"}, submitter="api_key:busy")
+    await _seed_pending(q, "api_key:busy")
     job_id = await q.enqueue("ingest", {"source": "other"}, submitter="api_key:other")
     assert job_id is not None
 
@@ -903,8 +910,7 @@ async def test_cap_applies_to_local_submitter_too(tmp_wiki):
     from synthadoc.core.queue import QueueFull
     q = JobQueue(tmp_wiki / ".synthadoc" / "jobs.db", enforce=True)
     await q.init()
-    for i in range(200):
-        await q.enqueue("ingest", {"source": f"f{i}"}, submitter="local:local")
+    await _seed_pending(q, "local:local")
     with pytest.raises(QueueFull):
         await q.enqueue("ingest", {"source": "f200"}, submitter="local:local")
 
@@ -914,8 +920,7 @@ async def test_enqueue_many_never_refused_by_cap(tmp_wiki):
     """Child jobs from enqueue_many are exempt from the cap even over the limit."""
     q = JobQueue(tmp_wiki / ".synthadoc" / "jobs.db", enforce=True)
     await q.init()
-    for i in range(200):
-        await q.enqueue("ingest", {"source": f"f{i}"}, submitter="api_key:busy")
+    await _seed_pending(q, "api_key:busy")
     ids = await q.enqueue_many(
         "ingest", [{"source": "child1"}, {"source": "child2"}], submitter="api_key:busy",
     )
@@ -929,9 +934,10 @@ async def test_cap_counts_only_pending_not_completed(tmp_wiki):
     """A submitter's completed jobs must not count against their pending cap."""
     q = JobQueue(tmp_wiki / ".synthadoc" / "jobs.db", enforce=True)
     await q.init()
-    for i in range(200):
-        job_id = await q.enqueue("ingest", {"source": f"f{i}"}, submitter="api_key:busy")
-        await q.complete(job_id)
+    ids = await _seed_pending(q, "api_key:busy")
+    async with aiosqlite.connect(tmp_wiki / ".synthadoc" / "jobs.db") as db:
+        await db.executemany("UPDATE jobs SET status='completed' WHERE id=?", [(i,) for i in ids])
+        await db.commit()
     # All 200 are completed, not pending, so the submitter is nowhere near the cap.
     job_id = await q.enqueue("ingest", {"source": "f200"}, submitter="api_key:busy")
     assert job_id is not None
