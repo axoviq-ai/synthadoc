@@ -485,6 +485,24 @@ def resolve_display_name(cfg, wiki_root: Path) -> str:
     return cfg_name or wiki_root.name
 
 
+_FREE_TEXT_ERRORS = frozenset({"value_error", "assertion_error"})
+
+
+def _validation_body(errors) -> dict:
+    """The 422 body for a rejected request: where each error is and what kind it is. FastAPI's
+    default also returns the rejected value (``input``) and the error context, which would send
+    a URL with a token, or a password typed into the wrong field, back to the caller and into
+    anything that records responses. A message is kept only for the built-in error kinds; a
+    validator's own ``ValueError`` text may quote what it was given."""
+    shaped = []
+    for err in errors:
+        kind = str(err.get("type", "invalid"))
+        msg = "Invalid value" if kind in _FREE_TEXT_ERRORS else str(err.get("msg", "Invalid value"))
+        shaped.append({"type": kind, "loc": [str(p) if isinstance(p, str) else p
+                                              for p in err.get("loc", ())], "msg": msg})
+    return {"detail": shaped}
+
+
 async def retrieve_pages(orch, question: str, sub_questions: list[str], top_k: int) -> dict:
     """Retrieval for cross-wiki: BM25 (fused with embeddings when enabled), active pages only,
     no LLM. The ``/retrieve`` route and a coordinator reading its own wiki both call this."""
@@ -1177,6 +1195,16 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
             await orch.close()
 
     app = FastAPI(title="synthadoc", version=synthadoc.__version__, lifespan=lifespan)
+
+    from fastapi.exceptions import RequestValidationError
+
+    @app.exception_handler(RequestValidationError)
+    async def _rejected_request(request: Request, exc: RequestValidationError):
+        errors = exc.errors()
+        logger.info("rejected request %s %s: %s", request.method, request.url.path,
+                    ", ".join(f"{'.'.join(str(p) for p in e.get('loc', ()))}:{e.get('type')}"
+                              for e in errors[:5]))
+        return JSONResponse(status_code=422, content=_validation_body(errors), headers=_NO_STORE)
     app.add_middleware(ContentSizeLimitMiddleware, max_bytes=max_body_bytes)
     # The last add_middleware call is outermost, so this one stays between the size limit and
     # CORS: preflights need no key, 401s carry CORS headers, and an unauthenticated body is
