@@ -10,9 +10,18 @@ rotation needs the old and the new key side by side.
 """
 from __future__ import annotations
 
+import logging
 import re
 import secrets
-from typing import Optional
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Iterable, Optional
+
+from synthadoc.auth.store import AuthStore, cli_actor
+from synthadoc.security import paths
+from synthadoc.security.secret_store import Secret, SecretRef, SecretStore, open_store
+
+logger = logging.getLogger(__name__)
 
 RESERVED_PREFIX = "peer-"
 _NAME_RE = re.compile(
@@ -32,3 +41,158 @@ def coordinator_of(name: str) -> Optional[str]:
 
 def is_reserved(name: str) -> bool:
     return name.lower().startswith(RESERVED_PREFIX)
+
+
+# ------------------------------------------------------------------ the sensitive policy
+
+_LOOPBACK = frozenset({"127.0.0.1", "localhost", "::1"})
+
+
+@dataclass(frozen=True)
+class PeerPolicy:
+    """What a wiki says about being read by a coordinator (from its own ``[auth]``)."""
+    sensitive: bool
+    allow: frozenset[str]
+    unreadable: bool = False
+
+
+def read_policy(peer_root: Path) -> PeerPolicy:
+    """The policy in *peer_root*'s ``config.toml``. No file means the default (a wiki that
+    never set the flag); a file that is there but cannot be read or parsed means
+    ``sensitive``, so a mistake hides a wiki instead of exposing it."""
+    config = Path(peer_root) / ".synthadoc" / "config.toml"
+    if not config.is_file():
+        return PeerPolicy(False, frozenset())
+    try:
+        try:
+            import tomllib
+        except ImportError:                                   # pragma: no cover (Python < 3.11)
+            import tomli as tomllib                           # type: ignore[no-redef]
+        from synthadoc.config import _parse_auth
+        raw = tomllib.loads(config.read_text(encoding="utf-8"))
+        auth = _parse_auth(raw.get("auth", {}))
+    except Exception:                                         # noqa: BLE001 - fail closed
+        logger.warning("cannot read the cross-wiki policy of %s; treating it as sensitive",
+                       Path(peer_root).name)
+        return PeerPolicy(True, frozenset(), True)
+    return PeerPolicy(auth.sensitive, frozenset(auth.cross_wiki_allow))
+
+
+def admits(policy: PeerPolicy, coordinator_id: Optional[str]) -> bool:
+    """May the coordinator with this wiki id read a wiki with this policy?"""
+    if not policy.sensitive:
+        return True
+    return (not policy.unreadable) and coordinator_id is not None and coordinator_id in policy.allow
+
+
+def is_same_machine(entry: dict) -> bool:
+    """A registry entry on this machine: no ``host``, or a loopback one."""
+    return str(entry.get("host", "127.0.0.1")).lower() in _LOOPBACK
+
+
+# ----------------------------------------------------------------------- link and unlink
+
+class PeerLinkError(Exception):
+    """A link problem whose message is safe to print."""
+
+
+@dataclass(frozen=True)
+class LinkResult:
+    peer_id: str
+    key_id: str
+    key_name: str
+    replaced: bool
+
+
+@dataclass(frozen=True)
+class LinkedPeer:
+    peer_id: str
+    key_id: Optional[str]
+    stored: bool
+
+
+def _ids(coordinator_root: Path, peer_root: Path) -> tuple[str, str]:
+    return paths.ensure_wiki_id(coordinator_root), paths.ensure_wiki_id(peer_root)
+
+
+def _peer_keys(peer_store: AuthStore, coordinator_id: str):
+    return [k for k in peer_store.list_keys() if coordinator_of(k.name) == coordinator_id]
+
+
+def link(coordinator_root: Path, peer_root: Path, *,
+         store: Optional[SecretStore] = None) -> LinkResult:
+    """Let the coordinator read the peer: a ``read`` key on the peer, kept in the coordinator's
+    secret home. Linking again replaces the key. The new key is stored before the old ones are
+    revoked, so a failure part-way leaves the old link working."""
+    coordinator_id, peer_id = _ids(coordinator_root, peer_root)
+    if coordinator_id == peer_id:
+        raise PeerLinkError("A wiki cannot be linked to itself (or to a copy of itself with the "
+                            "same wiki id).")
+    if not admits(read_policy(peer_root), coordinator_id):
+        raise PeerLinkError(
+            f"{Path(peer_root).name} is a sensitive wiki and does not allow this coordinator. "
+            f'Add this line to its [auth] section, restart it, and run link again:\n'
+            f'  cross_wiki_allow = ["{coordinator_id}"]')
+    store = store or open_store(wiki_root=coordinator_root)
+    peer_store = AuthStore.open(peer_root, create=True)
+    ref = SecretRef("peers", coordinator_id, peer_id)
+    with store.lock(ref):
+        old = _peer_keys(peer_store, coordinator_id)
+        made = peer_store.create_key(peer_key_name(coordinator_id), ("read",), actor=cli_actor())
+        try:
+            store.put(ref, made.key.encode("ascii"))
+        except BaseException:
+            peer_store.revoke_key(made.record.key_id)         # no orphan key for a secret nobody holds
+            raise
+        for record in old:
+            peer_store.revoke_key(record.key_id)
+    return LinkResult(peer_id, made.record.key_id, made.record.name, bool(old))
+
+
+def unlink(coordinator_root: Path, peer_root: Path, *,
+           store: Optional[SecretStore] = None) -> bool:
+    """Revoke the peer's keys for this coordinator and delete the stored secret.
+    ``True`` when anything was removed."""
+    coordinator_id, peer_id = _ids(coordinator_root, peer_root)
+    store = store or open_store(wiki_root=coordinator_root)
+    ref = SecretRef("peers", coordinator_id, peer_id)
+    removed = False
+    with store.lock(ref):
+        peer_store = AuthStore.open(peer_root, create=False)
+        if peer_store is not None:
+            for record in _peer_keys(peer_store, coordinator_id):
+                peer_store.revoke_key(record.key_id)
+                removed = True
+        if store.get(ref) is not None:
+            store.delete(ref)
+            removed = True
+    return removed
+
+
+def linked(coordinator_root: Path, peer_root: Path, *,
+           store: Optional[SecretStore] = None) -> LinkedPeer:
+    """Whether the coordinator holds a key for the peer, and that key's id on the peer."""
+    coordinator_id, peer_id = _ids(coordinator_root, peer_root)
+    store = store or open_store(wiki_root=coordinator_root)
+    has_secret = store.get(SecretRef("peers", coordinator_id, peer_id)) is not None
+    peer_store = AuthStore.open(peer_root, create=False)
+    active = _peer_keys(peer_store, coordinator_id) if peer_store is not None else []
+    return LinkedPeer(peer_id, active[0].key_id if active else None, has_secret)
+
+
+def load_keys(coordinator_root: Path, peer_ids: Iterable[str], *,
+              store: Optional[SecretStore] = None) -> dict[str, Secret]:
+    """The stored key for each peer id that has one. Blocking: call it off the event loop.
+    With no *store*, a key the deployment supplies in the environment wins over the file."""
+    coordinator_id = paths.ensure_wiki_id(coordinator_root)
+    stores = [store] if store is not None else [open_store(backend="env"),
+                                                 open_store(wiki_root=coordinator_root)]
+    found: dict[str, Secret] = {}
+    for peer_id in peer_ids:
+        ref = SecretRef("peers", coordinator_id, peer_id)
+        for candidate in stores:
+            secret = candidate.get(ref)
+            if secret is not None:
+                found[peer_id] = secret
+                break
+    return found
