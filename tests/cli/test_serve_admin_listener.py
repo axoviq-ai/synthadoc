@@ -418,3 +418,55 @@ def test_no_marker_when_the_admin_server_fails_to_bind_or_there_is_none(tmp_path
 
     _run(only_public())
     assert not marker.exists()
+
+
+# ------------------------------- turning enforcement off takes serve's plugin settings away
+
+def _written(tmp_path, **extra):
+    data = {"serverUrl": "http://127.0.0.1:7070", "adminUrl": "http://127.0.0.1:17070",
+            "keyFile": str(tmp_path / "home" / "auth" / "id" / "admin-key"), **extra}
+    return _plugin(tmp_path, data)
+
+
+def test_enforcement_off_removes_the_admin_url_and_the_admin_key_file_and_keeps_the_rest(tmp_path):
+    from synthadoc.cli.serve import _sync_plugin
+    data_json = _written(tmp_path, someSetting=1)
+    _sync_plugin(tmp_path, _cfg(False), 7070, None)
+    assert json.loads(data_json.read_text()) == {"serverUrl": "http://127.0.0.1:7070", "someSetting": 1}
+
+
+def test_enforcement_off_keeps_a_key_file_the_user_chose_themselves(tmp_path):
+    from synthadoc.cli.serve import _sync_plugin
+    data_json = _written(tmp_path)
+    mine = json.loads(data_json.read_text())
+    mine["keyFile"] = str(tmp_path / "my-api-key.txt")
+    data_json.write_text(json.dumps(mine))
+    _sync_plugin(tmp_path, _cfg(False), 7070, None)
+    saved = json.loads(data_json.read_text())
+    assert "adminUrl" not in saved and saved["keyFile"] == str(tmp_path / "my-api-key.txt")
+
+
+def test_enforcement_on_without_an_admin_listener_leaves_the_settings_alone(tmp_path):
+    from synthadoc.cli.serve import _sync_plugin
+    data_json = _written(tmp_path)
+    before = json.loads(data_json.read_text())
+    _sync_plugin(tmp_path, _cfg(True), 7070, None)
+    assert json.loads(data_json.read_text()) == before
+
+
+def test_enforcement_on_with_an_admin_listener_writes_both(tmp_path):
+    from synthadoc.auth.admin_key import AdminKeyStatus
+    from synthadoc.cli.serve import _sync_plugin
+    data_json = _plugin(tmp_path, {"serverUrl": "http://127.0.0.1:7070"})
+    key = tmp_path / "home" / "admin-key"
+    _sync_plugin(tmp_path, _cfg(True), 7070, AdminKeyStatus(key, True))
+    saved = json.loads(data_json.read_text())
+    assert saved["adminUrl"] == "http://127.0.0.1:17070" and saved["keyFile"] == str(key)
+
+
+def test_a_missing_plugin_or_a_broken_data_file_never_blocks_startup(tmp_path):
+    from synthadoc.cli.serve import _sync_plugin
+    _sync_plugin(tmp_path, _cfg(False), 7070, None)               # no plugin installed
+    data_json = _plugin(tmp_path, {})
+    data_json.write_text("{ not json")
+    _sync_plugin(tmp_path, _cfg(False), 7070, None)
