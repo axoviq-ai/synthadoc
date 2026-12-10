@@ -25,7 +25,7 @@ def wiki(tmp_path, monkeypatch):
 
 def test_a_long_peer_name_does_not_run_into_the_grants_column(wiki):
     name = peers.peer_key_name("0b6f3d1e-5c0a-4b7e-9d2a-1f3c5e7a9b11", "abcd1234")
-    AuthStore.open(wiki).create_key(name, ("read",))
+    AuthStore.open(wiki).create_key(name, ("read",), allow_reserved=True)
     out = runner.invoke(app, ["key", "list", "-w", str(wiki)]).output
     assert re.search(re.escape(name) + r"\s+read\b", out), out
 

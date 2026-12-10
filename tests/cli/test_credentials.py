@@ -117,3 +117,10 @@ def test_the_admin_key_is_withheld_when_the_marker_names_a_dead_process(env):
 def test_the_env_key_does_not_need_a_marker(env, monkeypatch):
     monkeypatch.setenv(ENV_NAME, KEY)
     assert target_for(env, cfg_for(env)).kind == "env"
+
+
+def test_a_target_never_shows_its_key_in_its_repr(env, monkeypatch):
+    monkeypatch.setenv(ENV_NAME, KEY)
+    t = target_for(env, cfg_for(env))
+    assert KEY not in repr(t) and KEY not in str(t)
+    assert t.headers  # the header is still there for the request

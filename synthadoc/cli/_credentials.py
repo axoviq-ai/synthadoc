@@ -39,7 +39,7 @@ class NoCredential(Exception):
 @dataclass(frozen=True)
 class Target:
     url: str
-    headers: dict[str, str] = field(default_factory=dict)
+    headers: dict[str, str] = field(default_factory=dict, repr=False)   # holds the key
     kind: str = "none"          # "none", "env" or "admin"
 
 

@@ -59,6 +59,12 @@ def http_error(exc: httpx.HTTPStatusError, kind: str) -> NoReturn:
     "Not permitted" (the key lacks the scope): the admin key holds every scope, and other
     403s (a provider quota error, a protected source) keep the server's message."""
     status = exc.response.status_code
+    if kind == "none" and status == 401:
+        E.cli_error(E.SRV_HTTP_ERROR,
+                    "The server requires a key and this CLI sent none (401).",
+                    "Check that [auth] enforce in this wiki's config.toml matches the running "
+                    "server. If the server runs somewhere else (Docker) or was started by an "
+                    "older build, set SYNTHADOC_API_KEY to an API key.")
     if kind != "none" and (status == 401 or (
             status == 403 and kind == "env" and _detail(exc.response) == "Not permitted")):
         if kind == "env":

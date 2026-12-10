@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable, Optional
 
+from synthadoc.auth import keys
 from synthadoc.auth.store import AuthStore, cli_actor
 from synthadoc.security import paths
 from synthadoc.security.secret_store import (Secret, SecretRef, SecretStore, SecretStoreError,
@@ -24,7 +25,7 @@ from synthadoc.security.secret_store import (Secret, SecretRef, SecretStore, Sec
 
 logger = logging.getLogger(__name__)
 
-RESERVED_PREFIX = "peer-"
+RESERVED_PREFIX = keys.PEER_PREFIX
 _NAME_RE = re.compile(
     r"^peer-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.[0-9a-f]{8}$")
 
@@ -149,7 +150,8 @@ def link(coordinator_root: Path, peer_root: Path, *,
     ref = SecretRef("peers", coordinator_id, peer_id)
     with store.lock(ref):
         old = _peer_keys(peer_store, coordinator_id)
-        made = peer_store.create_key(peer_key_name(coordinator_id), ("read",), actor=cli_actor())
+        made = peer_store.create_key(peer_key_name(coordinator_id), ("read",), actor=cli_actor(),
+                                   allow_reserved=True)
         try:
             store.put(ref, made.key.encode("ascii"))
         except BaseException:

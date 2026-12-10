@@ -62,18 +62,25 @@ def _fail(message: str) -> None:
     raise typer.Exit(1)
 
 
-def _same_machine_root(registry: dict, name: str) -> Path:
+def _root_problem(registry: dict, name: str) -> Optional[str]:
+    """Why *name* cannot be linked (not registered, remote, or its folder is gone), or None."""
     from synthadoc.auth import peers
     entry = registry.get(name)
     if entry is None:
-        _fail(f"{name} is not a registered wiki.")
+        return f"{name} is not a registered wiki."
     if not peers.is_same_machine(entry):
-        _fail(f"{name} is not on this machine (it has a remote host); only wikis on the same "
-              "machine can be linked in this version.")
-    root = Path(entry.get("path", ""))
-    if not (root / "wiki").is_dir():
-        _fail(f"The folder registered for {name} is missing or is not a wiki.")
-    return root
+        return (f"{name} is not on this machine (it has a remote host); only wikis on the same "
+                "machine can be linked in this version.")
+    if not (Path(entry.get("path", "")) / "wiki").is_dir():
+        return f"The folder registered for {name} is missing or is not a wiki."
+    return None
+
+
+def _same_machine_root(registry: dict, name: str) -> Path:
+    problem = _root_problem(registry, name)
+    if problem:
+        _fail(problem)
+    return Path(registry[name].get("path", ""))
 
 
 def _secret_failure(exc: Exception) -> None:
@@ -98,8 +105,9 @@ def link_cmd(
     names = [n for n in registry if n != coordinator] if all_ else [peer]
     for name in names:
         try:
-            if all_ and not peers.is_same_machine(registry[name]):
-                typer.echo(f"  {name}: skipped (not on this machine)")
+            if all_ and (problem := _root_problem(registry, name)):
+                # a stale registry entry (a deleted wiki) must not stop the rest
+                typer.echo(f"  {name}: skipped ({problem})")
                 continue
             peer_root = _same_machine_root(registry, name)
             result = peers.link(coord_root, peer_root)

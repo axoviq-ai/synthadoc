@@ -18,6 +18,7 @@ from typing import Optional
 KEY_PREFIX = "sd"
 _KEY_ID_RE = re.compile(r"^[0-9a-f]{12}$")
 _SECRET_RE = re.compile(r"^[0-9a-f]{64}$")
+PEER_PREFIX = "peer-"      # names of cross-wiki peer keys, made only by `cross-wiki link`
 _NAME_RE = re.compile(r"^[A-Za-z0-9._@-]{1,64}$")
 
 SCOPES = ("read", "write", "operate", "admin")

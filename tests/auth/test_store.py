@@ -216,3 +216,14 @@ def test_no_secret_reaches_logs_or_errors_on_failure_paths(store, caplog):
         store.verify_key(made.key)
     text = " ".join(caught) + caplog.text
     assert secret not in text and made.key not in text
+
+
+def test_the_store_refuses_a_reserved_peer_name_unless_the_caller_is_link(store):
+    """The name is the identity a sensitive wiki checks, so the guard lives in the store."""
+    for name in ("peer-anything", "Peer-X"):
+        with pytest.raises(AuthStoreError, match="reserved"):
+            store.create_key(name, ("read",))
+    made = store.create_key("peer-0b6f3d1e-5c0a-4b7e-9d2a-1f3c5e7a9b11.abcd1234", ("read",),
+                            allow_reserved=True)
+    assert made.record.name.startswith("peer-")
+    assert store.create_key("alice-peer-ok", ("read",)).record.name == "alice-peer-ok"

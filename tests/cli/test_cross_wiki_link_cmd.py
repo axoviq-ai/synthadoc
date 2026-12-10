@@ -114,3 +114,16 @@ def test_peers_is_read_only_and_shows_a_dash_for_a_wiki_without_an_id(world):
     assert not (roots["b"] / ".synthadoc" / "wiki_id").exists()
     assert not (roots["c"] / ".synthadoc" / "wiki_id").exists()
     assert "not linked" in out
+
+
+def test_link_all_skips_a_stale_registry_entry_and_keeps_going(world, tmp_path):
+    roots, registry = world
+    stale = {"path": str(tmp_path / "deleted-wiki"), "port": 7099}
+    ordered = {"gone": stale, **{k: v for k, v in registry.items()}}   # the stale entry sorts first
+    registry.clear()
+    registry.update(ordered)
+    registry["zzz-gone"] = dict(stale)                                   # and once more at the end
+    res = run("link", "a", "--all")
+    assert res.exit_code == 0, res.output
+    assert len(active(roots["b"])) == 1 and len(active(roots["c"])) == 1
+    assert "gone" in res.output and "skipped" in res.output

@@ -479,3 +479,12 @@ def test_no_credential_sends_nothing():
         with pytest.raises(typer.Exit):
             _http_module.post("w", "/jobs/lint", {})
     post.assert_not_called()
+
+
+def test_a_401_with_no_credential_sent_points_at_the_enforce_mismatch(capsys):
+    err = _make_status_error(401, "GET", "http://127.0.0.1:7070/status")
+    with patch.object(_http_module, "_call_target", return_value=_target("none")),          patch.object(httpx, "get", side_effect=err):
+        with pytest.raises(typer.Exit):
+            _http_module.get("w", "/status")
+    text = "".join(capsys.readouterr())
+    assert "sent none" in text and "[auth] enforce" in text and "SYNTHADOC_API_KEY" in text
