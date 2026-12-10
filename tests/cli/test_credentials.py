@@ -70,7 +70,7 @@ def test_the_admin_key_is_never_sent_beyond_loopback(env):
     assert "loopback" in err.value.message
 
 
-@pytest.mark.parametrize("value", [KEY + "\r\n", "﻿" + KEY, "  " + KEY + "  "])
+@pytest.mark.parametrize("value", [KEY + "\r\n", chr(0xFEFF) + KEY, "  " + KEY + "  "])
 def test_a_valid_key_is_trimmed(env, monkeypatch, value):
     monkeypatch.setenv(ENV_NAME, value)
     assert target_for(env, cfg_for(env)).headers == {"Authorization": f"Bearer {KEY}"}

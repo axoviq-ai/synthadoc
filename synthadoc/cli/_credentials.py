@@ -18,6 +18,7 @@ from synthadoc.config import Config
 from synthadoc.security.secret_store import SecretStoreError, env_or_file
 
 ENV_NAME = "SYNTHADOC_API_KEY"
+_BOM = chr(0xFEFF)      # a byte-order mark, spelt out so no invisible character is in the source
 _KEY_SHAPE = re.compile(r"^sd_[0-9a-f]{12}_[0-9a-f]{64}$")
 _LOOPBACK = frozenset({"127.0.0.1", "localhost", "::1"})
 _FIX = (f"Set {ENV_NAME} (or {ENV_NAME}_FILE) to an API key, or run this on the machine "
@@ -49,7 +50,7 @@ def _env_key() -> str | None:
         raise NoCredential(f"The key file named by {ENV_NAME}_FILE cannot be read.") from None
     if secret is None:
         return None
-    key = secret.reveal().decode("utf-8", "replace").lstrip("﻿").strip()
+    key = secret.reveal().decode("utf-8", "replace").lstrip(_BOM).strip()
     if not _KEY_SHAPE.match(key):
         raise NoCredential(f"{ENV_NAME} does not hold an API key (it should look like "
                            "sd_<12 hex>_<64 hex>).")
