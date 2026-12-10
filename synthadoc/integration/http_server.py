@@ -1245,8 +1245,16 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
         return Response(content=text, media_type="text/plain; charset=utf-8")
 
     @app.get("/health")
-    async def health():
-        return {"status": "ok"}
+    async def health(request: Request, challenge: str | None = None):
+        body = {"status": "ok"}
+        # Only the admin listener, and only for a well-formed challenge: it shows the CLI
+        # that this server holds the admin key (an HMAC; the key is never sent).
+        if (challenge is not None and admin_authenticator is not None
+                and (request.scope.get("state") or {}).get("listener") == "admin"):
+            answer = admin_authenticator.prove(challenge)
+            if answer is not None:
+                body["proof"] = answer
+        return body
 
     def _peer_gate(request: Request) -> None:
         """A sensitive wiki answers cross-wiki calls only to the peer key of an allowlisted

@@ -8,7 +8,8 @@ from unittest.mock import MagicMock, patch
 import httpx
 import pytest
 
-from synthadoc.auth.admin_key import ensure_admin_key, marker_path, write_marker
+from synthadoc.auth.admin_key import ensure_admin_key
+from synthadoc.cli import _credentials
 
 KEY = "sd_" + "a" * 12 + "_" + "b" * 64
 BASE = '[agents]\ndefault = { provider = "anthropic", model = "claude-opus-4-6" }\n'
@@ -34,10 +35,10 @@ def test_stop_sends_the_env_key_to_the_public_url(wiki, monkeypatch):
     assert post.call_args.kwargs["headers"] == {"Authorization": f"Bearer {KEY}"}
 
 
-def test_stop_sends_the_admin_key_to_the_admin_url(wiki):
+def test_stop_sends_the_admin_key_to_the_admin_url(wiki, monkeypatch):
     from synthadoc.cli.stop import _stop_wiki
     made = ensure_admin_key(wiki)
-    write_marker(marker_path(wiki))
+    monkeypatch.setattr(_credentials, "server_proves_key", lambda url, key: True)
     ok = MagicMock(status_code=200)
     with patch("synthadoc.cli.stop.resolve_wiki_path", return_value=wiki), \
             patch("synthadoc.cli.stop.httpx.post", return_value=ok) as post:
@@ -73,11 +74,11 @@ def test_status_all_never_sends_the_env_key_to_every_wiki(wiki, monkeypatch):
     assert not seen["headers"] and seen["url"] == "http://127.0.0.1:7070/status"
 
 
-def test_status_all_sends_each_wikis_own_admin_key_to_its_admin_url(wiki):
+def test_status_all_sends_each_wikis_own_admin_key_to_its_admin_url(wiki, monkeypatch):
     from typer.testing import CliRunner
     from synthadoc.cli.main import app
     made = ensure_admin_key(wiki)
-    write_marker(marker_path(wiki))
+    monkeypatch.setattr(_credentials, "server_proves_key", lambda url, key: True)
     registry = {"w": {"port": 7070, "path": str(wiki)}}
     seen = {}
 
@@ -94,9 +95,10 @@ def test_status_all_sends_each_wikis_own_admin_key_to_its_admin_url(wiki):
     assert seen["headers"] == {"Authorization": "Bearer " + made.secret.reveal().decode()}
 
 
-def test_stop_does_not_send_the_admin_key_when_no_listener_is_known_to_run(wiki):
+def test_stop_does_not_send_the_admin_key_when_the_server_does_not_prove_it_holds_it(wiki, monkeypatch):
     from synthadoc.cli.stop import _stop_wiki
     ensure_admin_key(wiki)
+    monkeypatch.setattr(_credentials, "server_proves_key", lambda url, key: False)
     with patch("synthadoc.cli.stop.resolve_wiki_path", return_value=wiki),             patch("synthadoc.cli.stop.httpx.post", side_effect=httpx.ConnectError("down")) as post:
         assert _stop_wiki("w") is False
     assert not post.call_args.kwargs.get("headers")

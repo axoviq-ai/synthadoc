@@ -8,7 +8,9 @@ home, sent to the loopback admin listener. Never a command-line flag, never logg
 """
 from __future__ import annotations
 
+import hmac
 import re
+import secrets
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -57,6 +59,27 @@ def _env_key() -> str | None:
     return key
 
 
+def _http_get(url: str, params: dict, timeout: float):
+    """One unauthenticated GET that ignores proxy settings (this is a loopback check)."""
+    import httpx
+    with httpx.Client(timeout=timeout, trust_env=False, follow_redirects=False) as client:
+        return client.get(url, params=params)
+
+
+def server_proves_key(url: str, key: str, *, timeout: float = 2.0) -> bool:
+    """Does whatever answers at *url* hold the admin key? Asks ``/health`` with a fresh random
+    challenge and checks the keyed hash it returns. Any other outcome (nothing listening, a
+    timeout, an older server, a wrong or missing proof) is ``False``, so the key is not sent."""
+    challenge = secrets.token_hex(32)
+    try:
+        reply = _http_get(f"{url}/health", {"challenge": challenge}, timeout)
+        answer = reply.json().get("proof") if reply.status_code == 200 else None
+    except Exception:                                    # noqa: BLE001 - any failure means "no"
+        return False
+    return isinstance(answer, str) and hmac.compare_digest(
+        answer.encode("ascii", "replace"), admin_key.proof(key, challenge).encode("ascii"))
+
+
 def target_for(wiki_root: Path, cfg: Config, *, allow_env: bool = True) -> Target:
     """The URL and headers for a call to this wiki's server. ``allow_env=False`` is for a
     command that visits many wikis (``status --all``): one wiki's API key must not be sent to
@@ -74,9 +97,10 @@ def target_for(wiki_root: Path, cfg: Config, *, allow_env: bool = True) -> Targe
     if secret is None:
         raise NoCredential("This wiki requires a key and the CLI has none to send.")
     admin = f"http://{cfg.server.admin_host}:{cfg.server.effective_admin_port}"
-    if not admin_key.listener_running(wiki_root):
-        # The server is down (or not one we started): a free loopback port could belong to
-        # anyone, so the key is not sent. The request still goes out, and a stopped server
-        # answers "not running".
+    key = secret.reveal().decode("ascii")
+    if not server_proves_key(admin, key):
+        # Nothing is listening, or what is does not hold the key (a process that grabbed a
+        # free port, an older server): the key is not sent. The request still goes out
+        # without it, and a stopped server answers "not running".
         return Target(admin)
-    return Target(admin, {"Authorization": "Bearer " + secret.reveal().decode("ascii")}, "admin")
+    return Target(admin, {"Authorization": "Bearer " + key}, "admin")

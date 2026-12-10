@@ -9,11 +9,10 @@ to it. A request is trusted because it holds the key, never because of where it 
 """
 from __future__ import annotations
 
+import hashlib
 import hmac
-import os
 import re
 import secrets
-import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
@@ -94,67 +93,16 @@ def ensure_admin_key(wiki_root: Path, *, store: Optional[SecretStore] = None) ->
     return AdminKeyStatus(directory / ADMIN_KEY_NAME, created, existing)
 
 
-MARKER_NAME = "admin.pid"
+_CHALLENGE = re.compile(r"^[0-9a-f]{64}$")
+_PROOF_LABEL = b"synthadoc-admin-proof:"       # keeps this HMAC distinct from any other use of the key
 
 
-def marker_path(wiki_root: Path) -> Path:
-    """Where ``serve`` records that its admin listener is up (in the wiki's ``.synthadoc``,
-    which holds a process id and nothing secret)."""
-    return Path(wiki_root) / ".synthadoc" / MARKER_NAME
-
-
-def write_marker(path: Path) -> None:
-    Path(path).write_text(str(os.getpid()), encoding="ascii")
-
-
-def remove_marker(path: Path) -> None:
-    try:
-        Path(path).unlink(missing_ok=True)
-    except OSError:
-        pass
-
-
-def pid_alive(pid: int) -> bool:
-    """Is a process with this id running? It only asks: on Windows ``os.kill(pid, 0)`` would
-    terminate the process, so the query goes through ``OpenProcess``."""
-    if not isinstance(pid, int) or pid <= 0:
-        return False
-    if sys.platform == "win32":
-        import ctypes
-        from ctypes import wintypes
-        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-        kernel32.OpenProcess.restype = wintypes.HANDLE
-        kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
-        kernel32.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
-        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
-        handle = kernel32.OpenProcess(0x1000, False, pid)        # PROCESS_QUERY_LIMITED_INFORMATION
-        if not handle:
-            return False
-        try:
-            code = wintypes.DWORD()
-            return bool(kernel32.GetExitCodeProcess(handle, ctypes.byref(code)))                 and code.value == 259                            # STILL_ACTIVE
-        finally:
-            kernel32.CloseHandle(handle)
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-    except OverflowError:
-        return False
-    return True
-
-
-def listener_running(wiki_root: Path) -> bool:
-    """True when the wiki's marker names a live process. This narrows the window in which the
-    CLI could hand the admin key to whatever holds a free loopback port (a stopped server);
-    it does not prove who is listening."""
-    try:
-        text = marker_path(wiki_root).read_text(encoding="ascii").strip()
-        return text.isdigit() and pid_alive(int(text))
-    except (OSError, ValueError):
-        return False
+def proof(key: str, challenge: str) -> str:
+    """What a server holding *key* answers to *challenge*: a keyed hash, never the key itself.
+    The CLI asks before it sends the key to a port, so a process that merely grabbed a free
+    loopback port (and does not hold the key) cannot be handed the key."""
+    return hmac.new(key.encode("utf-8"), _PROOF_LABEL + challenge.encode("ascii"),
+                    hashlib.sha256).hexdigest()
 
 
 def read_admin_key(wiki_root: Path) -> Optional[Secret]:
@@ -207,6 +155,13 @@ class AdminKeyAuthenticator:
     def __init__(self, wiki_id: Optional[str], secret: Optional[Secret]) -> None:
         self._wiki_id = wiki_id
         self._expected = _clean(secret.reveal()) if secret is not None else None
+
+    def prove(self, challenge: object) -> Optional[str]:
+        """The proof for a well-formed challenge (64 lower-case hex digits), else ``None``;
+        ``None`` too when there is no key."""
+        if self._expected is None or not isinstance(challenge, str) or not _CHALLENGE.match(challenge):
+            return None
+        return proof(self._expected, challenge)
 
     async def authenticate(self, credential: str, client_ip: Optional[str]) -> Optional[Principal]:
         presented = (credential or "").encode("utf-8", "replace")

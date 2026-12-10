@@ -151,35 +151,25 @@ def test_read_admin_key_ignores_a_malformed_key(wiki, monkeypatch):
     assert read_admin_key(wiki) is None
 
 
-# ------------------------------------------------ the marker that says the admin listener is up
+# ------------------------------------- the server proves it holds the key (challenge-response)
 
-def test_marker_round_trip_and_liveness(tmp_path):
-    marker = tmp_path / "admin.pid"
-    assert admin_key.marker_path(tmp_path) == tmp_path / ".synthadoc" / "admin.pid"
-    admin_key.write_marker(marker)
-    assert marker.read_text().strip().isdigit()
-    (tmp_path / ".synthadoc").mkdir()
-    admin_key.write_marker(admin_key.marker_path(tmp_path))
-    assert admin_key.listener_running(tmp_path) is True          # this very process
-    admin_key.remove_marker(admin_key.marker_path(tmp_path))
-    admin_key.remove_marker(admin_key.marker_path(tmp_path))     # idempotent
-    assert admin_key.listener_running(tmp_path) is False
+CHALLENGE = "ab" * 32
 
 
-def test_a_finished_process_and_garbage_are_not_a_running_listener(tmp_path):
-    import subprocess
-    done = subprocess.Popen([sys.executable, "-c", "pass"])
-    done.wait()
-    (tmp_path / ".synthadoc").mkdir()
-    marker = admin_key.marker_path(tmp_path)
-    marker.write_text(str(done.pid))
-    assert admin_key.listener_running(tmp_path) is False
-    for junk in ("", "abc", "-5", "0", "99999999999999999999"):
-        marker.write_text(junk)
-        assert admin_key.listener_running(tmp_path) is False
+def test_the_proof_is_a_keyed_hash_that_depends_on_both_key_and_challenge():
+    key = generate_admin_key()
+    proof = admin_key.proof(key, CHALLENGE)
+    assert re.fullmatch(r"[0-9a-f]{64}", proof) and proof == admin_key.proof(key, CHALLENGE)
+    assert proof != admin_key.proof(generate_admin_key(), CHALLENGE)
+    assert proof != admin_key.proof(key, "cd" * 32)
+    assert key not in proof
 
 
-def test_pid_alive_never_signals_the_process():
-    """On Windows os.kill(pid, 0) would terminate it: the check must only query."""
-    import os
-    assert admin_key.pid_alive(os.getpid()) is True
+def test_the_authenticator_proves_only_with_a_key_and_a_well_formed_challenge():
+    from synthadoc.security.secret_store import Secret
+    key = generate_admin_key()
+    auth = AdminKeyAuthenticator("w", Secret(key.encode()))
+    assert auth.prove(CHALLENGE) == admin_key.proof(key, CHALLENGE)
+    for bad in ("", "xyz", "AB" * 32, "ab" * 31, "ab" * 33, None):
+        assert auth.prove(bad) is None
+    assert AdminKeyAuthenticator("w", None).prove(CHALLENGE) is None

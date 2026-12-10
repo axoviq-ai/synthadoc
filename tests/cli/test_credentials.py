@@ -5,7 +5,8 @@ from __future__ import annotations
 
 import pytest
 
-from synthadoc.auth.admin_key import ensure_admin_key, marker_path, write_marker
+from synthadoc.auth.admin_key import ensure_admin_key
+from synthadoc.cli import _credentials
 from synthadoc.cli._credentials import ENV_NAME, NoCredential, target_for
 from synthadoc.config import load_config
 
@@ -41,9 +42,9 @@ def test_env_key_goes_to_the_public_url(env, monkeypatch):
     assert t.headers == {"Authorization": f"Bearer {KEY}"}
 
 
-def test_admin_key_goes_to_the_admin_url_while_its_listener_runs(env):
+def test_admin_key_goes_to_the_admin_url_once_the_server_proves_it_holds_the_key(env, monkeypatch):
     made = ensure_admin_key(env)
-    write_marker(marker_path(env))
+    monkeypatch.setattr(_credentials, "server_proves_key", lambda url, key: True)
     t = target_for(env, cfg_for(env))
     assert t.url == "http://127.0.0.1:17070" and t.kind == "admin"
     assert t.headers == {"Authorization": "Bearer " + made.secret.reveal().decode()}
@@ -51,7 +52,7 @@ def test_admin_key_goes_to_the_admin_url_while_its_listener_runs(env):
 
 def test_the_env_key_wins_over_the_admin_key(env, monkeypatch):
     ensure_admin_key(env)
-    write_marker(marker_path(env))
+    monkeypatch.setattr(_credentials, "server_proves_key", lambda url, key: True)
     monkeypatch.setenv(ENV_NAME, KEY)
     assert target_for(env, cfg_for(env)).kind == "env"
 
@@ -64,7 +65,6 @@ def test_no_credential_is_an_error_with_a_fix(env):
 
 def test_the_admin_key_is_never_sent_beyond_loopback(env):
     ensure_admin_key(env)
-    write_marker(marker_path(env))
     with pytest.raises(NoCredential) as err:
         target_for(env, cfg_for(env, '[auth]\nenforce = true\n[server]\nadmin_host = "0.0.0.0"\n'))
     assert "loopback" in err.value.message
@@ -97,25 +97,19 @@ def test_an_unreadable_key_file_is_a_local_error(env, monkeypatch, tmp_path):
         target_for(env, cfg_for(env))
 
 
-def test_the_admin_key_is_withheld_when_no_listener_is_known_to_run(env):
-    """No marker (server down, or not ours to trust): the key is not sent to the port."""
+def test_the_admin_key_is_withheld_when_the_server_does_not_prove_it_holds_the_key(env, monkeypatch):
+    """A stopped server's free port, a squatter, an older server: nothing is sent."""
     ensure_admin_key(env)
+    seen = []
+    monkeypatch.setattr(_credentials, "server_proves_key", lambda url, key: seen.append(url) or False)
     t = target_for(env, cfg_for(env))
     assert t.kind == "none" and t.headers == {} and t.url == "http://127.0.0.1:17070"
+    assert seen == ["http://127.0.0.1:17070"]
 
 
-def test_the_admin_key_is_withheld_when_the_marker_names_a_dead_process(env):
-    import subprocess
-    import sys
-    ensure_admin_key(env)
-    done = subprocess.Popen([sys.executable, "-c", "pass"])
-    done.wait()
-    marker_path(env).write_text(str(done.pid))
-    assert target_for(env, cfg_for(env)).headers == {}
-
-
-def test_the_env_key_does_not_need_a_marker(env, monkeypatch):
+def test_the_env_key_needs_no_proof_from_the_server(env, monkeypatch):
     monkeypatch.setenv(ENV_NAME, KEY)
+    monkeypatch.setattr(_credentials, "server_proves_key", lambda url, key: 1 / 0)
     assert target_for(env, cfg_for(env)).kind == "env"
 
 
@@ -124,3 +118,63 @@ def test_a_target_never_shows_its_key_in_its_repr(env, monkeypatch):
     t = target_for(env, cfg_for(env))
     assert KEY not in repr(t) and KEY not in str(t)
     assert t.headers  # the header is still there for the request
+
+
+# ----------------------------------------------- server_proves_key against canned replies
+
+class Reply:
+    def __init__(self, status=200, body=None, boom=None):
+        self.status_code, self._body, self._boom = status, body, boom
+
+    def json(self):
+        if self._boom:
+            raise ValueError("not json")
+        return self._body
+
+
+def _answer(monkeypatch, make_reply):
+    seen = []
+
+    def fake(url, params, timeout):
+        seen.append(params["challenge"])
+        reply = make_reply(params["challenge"])
+        if isinstance(reply, Exception):
+            raise reply
+        return reply
+
+    monkeypatch.setattr(_credentials, "_http_get", fake)
+    return seen
+
+
+def test_the_right_proof_is_accepted_and_each_check_uses_a_fresh_challenge(monkeypatch):
+    from synthadoc.auth.admin_key import generate_admin_key, proof
+    key = generate_admin_key()
+    seen = _answer(monkeypatch, lambda c: Reply(200, {"status": "ok", "proof": proof(key, c)}))
+    assert _credentials.server_proves_key("http://127.0.0.1:17070", key) is True
+    assert _credentials.server_proves_key("http://127.0.0.1:17070", key) is True
+    assert len(seen) == 2 and seen[0] != seen[1] and all(len(c) == 64 for c in seen)
+
+
+@pytest.mark.parametrize("make_reply", [
+    lambda c: Reply(200, {"status": "ok"}),                              # an older server: no proof
+    lambda c: Reply(200, {"status": "ok", "proof": "0" * 64}),           # a wrong proof
+    lambda c: Reply(200, {"status": "ok", "proof": 12345}),
+    lambda c: Reply(200, ["not", "a", "dict"]),
+    lambda c: Reply(200, boom=True),                                     # not JSON at all
+    lambda c: Reply(401, {"detail": "no"}),
+    lambda c: Reply(404, {}),
+    lambda c: ConnectionError("nothing is listening"),
+    lambda c: TimeoutError("too slow"),
+])
+def test_anything_but_the_right_proof_withholds_the_key(monkeypatch, make_reply):
+    from synthadoc.auth.admin_key import generate_admin_key
+    _answer(monkeypatch, make_reply)
+    assert _credentials.server_proves_key("http://127.0.0.1:17070", generate_admin_key()) is False
+
+
+def test_a_proof_for_another_challenge_is_not_accepted_replay(monkeypatch):
+    from synthadoc.auth.admin_key import generate_admin_key, proof
+    key = generate_admin_key()
+    recorded = proof(key, "ab" * 32)                                     # an earlier exchange
+    _answer(monkeypatch, lambda c: Reply(200, {"proof": recorded}))
+    assert _credentials.server_proves_key("http://127.0.0.1:17070", key) is False
