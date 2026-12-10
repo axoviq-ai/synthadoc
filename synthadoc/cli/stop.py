@@ -12,7 +12,8 @@ import typer
 
 from synthadoc.auth.middleware import UNAUTHENTICATED_DETAIL, UNAVAILABLE_DETAIL
 from synthadoc.cli.main import app
-from synthadoc.cli._wiki import read_registry_all, resolve_wiki_path, LOOPBACK_HOST
+from synthadoc.cli._credentials import NoCredential, target_for
+from synthadoc.cli._wiki import read_registry_all, resolve_wiki_path
 
 
 def _stop_wiki(wiki_name: str) -> bool:
@@ -27,11 +28,13 @@ def _stop_wiki(wiki_name: str) -> bool:
     pid_file = path / ".synthadoc" / "server.pid"
     config_path = path / ".synthadoc" / "config.toml"
     refused = False
+    no_credential = False
     if config_path.exists():
         try:
             from synthadoc.config import load_config
             cfg = load_config(project_config=config_path)
-            resp = httpx.post(f"http://{LOOPBACK_HOST}:{cfg.server.port}/shutdown", timeout=5)
+            target = target_for(path, cfg)
+            resp = httpx.post(f"{target.url}/shutdown", headers=target.headers or None, timeout=5)
             if resp.status_code in (200, 204):
                 typer.echo(f"  {wiki_name}: stopped")
                 if pid_file.exists():
@@ -42,6 +45,8 @@ def _stop_wiki(wiki_name: str) -> bool:
             refused = (resp.status_code in (401, 503)
                        and resp.json().get("detail") in (UNAUTHENTICATED_DETAIL,
                                                          UNAVAILABLE_DETAIL))
+        except NoCredential:
+            no_credential = True
         except Exception:
             pass
 
@@ -56,7 +61,10 @@ def _stop_wiki(wiki_name: str) -> bool:
         except (ProcessLookupError, ValueError, OSError, PermissionError):
             pid_file.unlink(missing_ok=True)
 
-    if refused:
+    if no_credential:
+        typer.echo(f"  {wiki_name}: this wiki requires a key and the CLI has no key to send. "
+                   "Set SYNTHADOC_API_KEY, or press Ctrl+C in the server's terminal.")
+    elif refused:
         typer.echo(f"  {wiki_name}: running, but the server refused the stop request. "
                    "Press Ctrl+C in its terminal.")
     else:

@@ -92,6 +92,24 @@ def ensure_admin_key(wiki_root: Path, *, store: Optional[SecretStore] = None) ->
     return AdminKeyStatus(directory / ADMIN_KEY_NAME, created, existing)
 
 
+def read_admin_key(wiki_root: Path) -> Optional[Secret]:
+    """The admin key for the CLI to send: the deployment's (environment) first, then the one in
+    the secret home. **Read only**: nothing is created or written, and a missing, unreadable or
+    malformed key is ``None`` (``serve`` is what makes the key)."""
+    wiki_id = paths.read_wiki_id(wiki_root)
+    if wiki_id is None:
+        return None
+    try:
+        secret = open_store(backend="env").get(_env_ref(wiki_root))
+        if secret is None:
+            secret = open_store(wiki_root=wiki_root).get(SecretRef("auth", wiki_id, ADMIN_KEY_NAME))
+        if secret is not None:
+            _check_shape(secret)
+        return secret
+    except (SecretStoreError, paths.SecretPathError):
+        return None
+
+
 def _env_ref(wiki_root: Path) -> SecretRef:
     # The environment backend ignores the wiki id; a valid one is still needed to build a ref.
     return SecretRef("auth", paths.ensure_wiki_id(wiki_root), ADMIN_KEY_NAME)

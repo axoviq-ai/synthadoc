@@ -45,7 +45,19 @@ def render_status_all(registry: dict) -> None:
             try:
                 import httpx
                 from pathlib import Path as _Path
-                resp = httpx.get(f"http://{LOOPBACK_HOST}:{port}/status", timeout=2)
+                url, headers = f"http://{LOOPBACK_HOST}:{port}", None
+                try:
+                    from synthadoc.cli._credentials import target_for
+                    from synthadoc.config import load_config
+                    cfg_file = _Path(entry.get("path", "")) / ".synthadoc" / "config.toml"
+                    if cfg_file.exists():
+                        cfg = load_config(project_config=cfg_file)
+                        target = target_for(_Path(entry["path"]), cfg)
+                        if target.headers:
+                            url, headers = target.url, target.headers
+                except Exception:
+                    pass                      # no credential or unreadable config: ask without
+                resp = httpx.get(f"{url}/status", headers=headers, timeout=2)
                 data = resp.json()
                 # Verify the running server is actually this wiki, not a different
                 # wiki that happens to share the same port number in the registry.

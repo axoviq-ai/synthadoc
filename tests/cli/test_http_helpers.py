@@ -348,3 +348,112 @@ def test_server_info_config_error_exits(tmp_path, monkeypatch):
 
     with pytest.raises((SystemExit, typer.Exit)):
         http_mod._server_info("mywiki")
+
+
+# ── credentials (v1.6.0 step 6) ───────────────────────────────────────────────
+
+from synthadoc.cli._credentials import NoCredential, Target
+
+KEY = "sd_" + "a" * 12 + "_" + "b" * 64
+
+
+def _target(kind="env", url="http://127.0.0.1:7070"):
+    cfg = _fake_server_info()[1]
+    headers = {} if kind == "none" else {"Authorization": f"Bearer {KEY}"}
+    return Target(url, headers, kind), cfg
+
+
+def _ok(payload=None):
+    resp = MagicMock(spec=httpx.Response)
+    resp.json.return_value = payload or {}
+    resp.raise_for_status = MagicMock()
+    return resp
+
+
+@pytest.mark.parametrize("kind,sent", [("env", True), ("admin", True), ("none", False)])
+def test_every_verb_sends_the_credential_only_when_there_is_one(kind, sent):
+    seen = {}
+
+    def grab(verb):
+        def inner(url, **kw):
+            seen[verb] = kw.get("headers")
+            return _ok()
+        return inner
+
+    with patch.object(_http_module, "_call_target", return_value=_target(kind)), \
+         patch.object(httpx, "get", side_effect=grab("get")), \
+         patch.object(httpx, "post", side_effect=grab("post")), \
+         patch.object(httpx, "delete", side_effect=grab("delete")):
+        _http_module.get("w", "/status")
+        _http_module.post("w", "/jobs/lint", {})
+        _http_module.delete("w", "/jobs/1")
+    for verb in ("get", "post", "delete"):
+        assert (seen[verb] == {"Authorization": f"Bearer {KEY}"}) is sent
+        assert sent or not seen[verb]
+
+
+def test_get_stream_sends_the_credential():
+    captured = {}
+
+    class FakeStream:
+        def __enter__(self):
+            return MagicMock(raise_for_status=MagicMock(), iter_lines=lambda: iter(()))
+
+        def __exit__(self, *a):
+            return False
+
+    class FakeClient:
+        def __init__(self, **kw):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def stream(self, method, url, **kw):
+            captured.update(kw, url=url)
+            return FakeStream()
+
+    with patch.object(_http_module, "_call_target", return_value=_target("admin", "http://127.0.0.1:17070")), \
+         patch.object(httpx, "Client", FakeClient):
+        list(_http_module.get_stream("w", "/query/stream", question="q"))
+    assert captured["headers"] == {"Authorization": f"Bearer {KEY}"}
+    assert captured["url"].startswith("http://127.0.0.1:17070/")
+
+
+@pytest.mark.parametrize("status", [401, 403])
+@pytest.mark.parametrize("kind,words", [("env", "SYNTHADOC_API_KEY"), ("admin", "local admin key")])
+def test_a_refusal_names_the_credential_kind_and_never_echoes_the_key(status, kind, words, capsys):
+    err = _make_status_error(status, "GET", "http://127.0.0.1:7070/status")
+    err.response.json.return_value = {"detail": f"bad key {KEY}"}
+    with patch.object(_http_module, "_call_target", return_value=_target(kind)), \
+         patch.object(httpx, "get", side_effect=err):
+        with pytest.raises(typer.Exit):
+            _http_module.get("w", "/status")
+    out = capsys.readouterr()
+    text = out.out + out.err
+    assert words in text and KEY not in text
+
+
+def test_a_refusal_without_a_credential_keeps_the_plain_message(capsys):
+    err = _make_status_error(401, "GET", "http://127.0.0.1:7070/status")
+    with patch.object(_http_module, "_call_target", return_value=_target("none")), \
+         patch.object(httpx, "get", side_effect=err):
+        with pytest.raises(typer.Exit):
+            _http_module.get("w", "/status")
+    out = capsys.readouterr()
+    assert "401" in out.out + out.err
+
+
+def test_no_credential_sends_nothing():
+    root_cfg = _fake_server_info()[1]
+    root_cfg.auth.enforce = True
+    with patch.object(_http_module, "_server_info", return_value=("http://127.0.0.1:7070", root_cfg)), \
+         patch.object(_http_module, "resolve_wiki_path", return_value="/x"), \
+         patch.object(_http_module, "target_for", side_effect=NoCredential("none to send", "fix it")), \
+         patch.object(httpx, "post") as post:
+        with pytest.raises(typer.Exit):
+            _http_module.post("w", "/jobs/lint", {})
+    post.assert_not_called()
