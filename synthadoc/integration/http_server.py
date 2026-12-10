@@ -11,6 +11,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Query, Request, Response
+from synthadoc.auth import peers
 from synthadoc.auth.authenticator import ApiKeyAuthenticator, SessionAuthenticator
 from synthadoc.auth.jobs import job_or_404, visible_jobs
 from synthadoc.auth.middleware import AuthMiddleware
@@ -482,6 +483,36 @@ def resolve_display_name(cfg, wiki_root: Path) -> str:
         return env
     cfg_name = (getattr(getattr(cfg, "wiki", None), "display_name", "") or "").strip()
     return cfg_name or wiki_root.name
+
+
+async def retrieve_pages(orch, question: str, sub_questions: list[str], top_k: int) -> dict:
+    """Retrieval for cross-wiki: BM25 (fused with embeddings when enabled), active pages only,
+    no LLM. The ``/retrieve`` route and a coordinator reading its own wiki both call this."""
+    from synthadoc.cli._wiki import extract_purpose_summary
+    from synthadoc.storage.wiki import LifecycleState
+    from synthadoc.storage.search import merge_results
+    top_k = min(max(top_k, 1), 20)
+    search = orch._search
+    store = orch._store
+    queries = sub_questions if sub_questions else [question]
+    candidates = merge_results(
+        [await search.hybrid_search(q.split(), top_n=top_k) for q in queries], top_k)
+    pages = []
+    for r in candidates:
+        page = store.read_page(r.slug)
+        if page and page.status == LifecycleState.ACTIVE:
+            pages.append({
+                "slug": r.slug,
+                "title": page.title,
+                "score": r.score,
+                "content": page.content[:8000],
+            })
+    return {
+        "wiki_name": orch._root.name,
+        "pages": pages,
+        "purpose_summary": extract_purpose_summary(orch._root) or None,
+        "routing_warning": "",
+    }
 
 
 def _make_cross_wiki_agent(app: FastAPI) -> "CrossWikiQueryAgent":
@@ -1208,9 +1239,28 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
     async def health():
         return {"status": "ok"}
 
+    def _peer_gate(request: Request) -> None:
+        """A sensitive wiki answers cross-wiki calls only to the peer key of an allowlisted
+        coordinator. Everything else gets the generic refusal; the reason is logged, never
+        sent. With enforcement off nobody can be identified, so everything is refused."""
+        if not cfg.auth.sensitive:
+            return
+        reason = None
+        principal = principal_of(request.scope)
+        if not cfg.auth.enforce:
+            reason = "enforcement is off"
+        elif principal is None or principal.type != "api_key":
+            reason = "the caller is not a peer key"
+        elif peers.coordinator_of(principal.name) not in cfg.auth.cross_wiki_allow:
+            reason = "the coordinator is not allowed"
+        if reason is not None:
+            logger.warning("sensitive wiki: refused a cross-wiki request (%s)", reason)
+            raise HTTPException(status_code=403, detail="Not permitted")
+
     @app.get("/epoch")
-    async def epoch_endpoint():
+    async def epoch_endpoint(request: Request):
         """Return this wiki's current content epoch. Used by peer wikis to build cross-wiki cache keys."""
+        _peer_gate(request)
         return {"epoch": app.state.orch._wiki_epoch, "wiki_name": wiki_root.name}
 
     @app.post("/shutdown")
@@ -1354,48 +1404,18 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
         return JSONResponse(content=result, headers=_NO_STORE)
 
     @app.post("/retrieve")
-    async def retrieve(req: RetrieveRequest):
+    async def retrieve(req: RetrieveRequest, request: Request):
         """Retrieval only (BM25, fused with embeddings when enabled) — no LLM, no
         synthesis. Used by cross-wiki coordinators.
 
         Pages are returned best first; ``score`` is the BM25 score (0 for a page
         only the embedding search found), so coordinators merge by position.
         """
-        from synthadoc.cli._wiki import extract_purpose_summary
-        from synthadoc.storage.wiki import LifecycleState
-        from synthadoc.storage.search import HybridSearch, merge_results
-        from synthadoc.storage.wiki import WikiStorage
+        _peer_gate(request)
         if not req.question.strip():
             raise HTTPException(status_code=400, detail="question must not be empty")
-        top_k = min(max(req.top_k, 1), 20)
-        orch = app.state.orch
-        search: HybridSearch = orch._search
-        store: WikiStorage = orch._store
-        wiki_root_path = orch._root
-        wiki_name = orch._root.name
-
-        queries = req.sub_questions if req.sub_questions else [req.question]
-        candidates = merge_results(
-            [await search.hybrid_search(q.split(), top_n=top_k) for q in queries], top_k)
-        pages = []
-        for r in candidates:
-            page = store.read_page(r.slug)
-            if page and page.status == LifecycleState.ACTIVE:
-                pages.append({
-                    "slug": r.slug,
-                    "title": page.title,
-                    "score": r.score,
-                    "content": page.content[:8000],
-                })
-
-        purpose_summary = extract_purpose_summary(wiki_root_path) or None
-
-        return JSONResponse(content={
-            "wiki_name": wiki_name,
-            "pages": pages,
-            "purpose_summary": purpose_summary,
-            "routing_warning": "",
-        }, headers=_NO_STORE)
+        result = await retrieve_pages(app.state.orch, req.question, req.sub_questions, req.top_k)
+        return JSONResponse(content=result, headers=_NO_STORE)
 
     @app.post("/cross-wiki/query")
     async def cross_wiki_query(req: CrossWikiQueryRequest):
