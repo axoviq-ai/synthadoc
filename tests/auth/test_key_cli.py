@@ -212,3 +212,12 @@ def test_a_wrong_wiki_is_an_error_not_an_empty_one(env, tmp_path, command, made,
     assert code in res.output and "No keys" not in res.output
     assert not home.exists()
     assert wrong.exists() is made and not (wrong / ".synthadoc").exists()
+
+
+@pytest.mark.parametrize("name", ["peer-anything", "Peer-X"])
+def test_create_refuses_the_reserved_peer_prefix(env, name):
+    _home, wiki = env
+    res = run(wiki, "key", "create", "--name", name, "--role", "viewer")
+    assert res.exit_code != 0 and "reserved" in res.output
+    store = AuthStore.open(wiki, create=False)
+    assert store is None or store.list_keys(include_inactive=True) == []

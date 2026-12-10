@@ -19,7 +19,7 @@ from typing import Optional
 import typer
 
 from synthadoc import errors as E
-from synthadoc.auth import keys
+from synthadoc.auth import keys, peers
 from synthadoc.auth.password_policy import PolicyError, describe_rules, validate_password
 from synthadoc.auth.store import AuthStore, AuthStoreError, KeyRecord, NameInUse, UserRecord
 from synthadoc.config import load_config
@@ -103,6 +103,9 @@ def key_create(
         _fail("Give exactly one of --role or --scopes.", 2)
     try:
         keys.validate_name(name)
+        if peers.is_reserved(name):
+            raise ValueError("Names starting with 'peer-' are reserved for cross-wiki links "
+                             "(synthadoc cross-wiki link).")
         granted = keys.scopes_for_role(role) if role is not None else keys.parse_scopes(scopes)
         expires_at = keys.parse_expiry(expires) if expires else None
     except ValueError as exc:
