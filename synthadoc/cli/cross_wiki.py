@@ -153,4 +153,4 @@ def peers_cmd(coordinator: str = typer.Argument(...)):
             _secret_failure(exc)
         status = "linked" if state.stored and state.key_id else (
             "key missing on the peer" if state.stored else "not linked")
-        typer.echo(f"{name:<20} {state.peer_id:<38} {(state.key_id or '-'):<14} {status}")
+        typer.echo(f"{name:<20} {(state.peer_id or '-'):<38} {(state.key_id or '-'):<14} {status}")

@@ -133,6 +133,7 @@ def test_unlink_revokes_every_peer_key_and_deletes_the_secret(pair):
 
 def test_linked_reports_stored_and_key_id(pair):
     a, b = pair
+    paths.ensure_wiki_id(a), paths.ensure_wiki_id(b)
     assert peers.linked(a, b) == peers.LinkedPeer(paths.ensure_wiki_id(b), None, False)
     result = peers.link(a, b)
     assert peers.linked(a, b) == peers.LinkedPeer(paths.ensure_wiki_id(b), result.key_id, True)
@@ -278,3 +279,33 @@ def test_peer_headers_degrades_to_no_headers_when_the_store_fails(pair, monkeypa
     monkeypatch.setattr(peers, "open_store", broken)
     reg = {"b": {"path": str(b), "port": 2}}
     assert peers.peer_headers(a, reg, "a", allow_plain_http=False) == {"b": {}}
+
+
+# ------------------------------------------- reading and refusing write nothing (review M2)
+
+def _no_ids(*roots):
+    return all(not (r / ".synthadoc" / "wiki_id").exists() for r in roots)
+
+
+def test_linked_and_unlink_never_create_a_wiki_id(pair):
+    a, b = pair
+    assert peers.linked(a, b) == peers.LinkedPeer(None, None, False)
+    assert peers.unlink(a, b) is False
+    assert _no_ids(a, b)
+
+
+def test_a_refused_link_writes_no_id_into_the_peer(tmp_path, home):
+    a = make_wiki(tmp_path, "a")
+    sensitive = make_wiki(tmp_path, "s", BASE + "[auth]\nsensitive = true\n")
+    with pytest.raises(peers.PeerLinkError):
+        peers.link(a, sensitive)
+    assert _no_ids(sensitive)
+    with pytest.raises(peers.PeerLinkError):
+        peers.link(a, a)
+    assert not (sensitive / ".synthadoc" / "auth").exists()
+
+
+def test_a_corrupt_id_file_reads_as_no_id_instead_of_aborting(pair):
+    a, b = pair
+    (b / ".synthadoc" / "wiki_id").write_text("not-a-uuid")
+    assert peers.linked(a, b).peer_id is None

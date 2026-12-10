@@ -109,13 +109,17 @@ class LinkResult:
 
 @dataclass(frozen=True)
 class LinkedPeer:
-    peer_id: str
+    peer_id: Optional[str]          # None: the peer has no wiki id yet, so nothing can be linked
     key_id: Optional[str]
     stored: bool
 
 
-def _ids(coordinator_root: Path, peer_root: Path) -> tuple[str, str]:
-    return paths.ensure_wiki_id(coordinator_root), paths.ensure_wiki_id(peer_root)
+def _read_ids(coordinator_root: Path, peer_root: Path) -> Optional[tuple[str, str]]:
+    """Both wiki ids, or ``None`` if either wiki has none (or an unreadable one). Reading
+    never makes an id: listing and unlinking must not write into wikis."""
+    coordinator_id = paths.read_wiki_id(coordinator_root)
+    peer_id = paths.read_wiki_id(peer_root)
+    return (coordinator_id, peer_id) if coordinator_id and peer_id else None
 
 
 def _peer_keys(peer_store: AuthStore, coordinator_id: str):
@@ -127,15 +131,19 @@ def link(coordinator_root: Path, peer_root: Path, *,
     """Let the coordinator read the peer: a ``read`` key on the peer, kept in the coordinator's
     secret home. Linking again replaces the key. The new key is stored before the old ones are
     revoked, so a failure part-way leaves the old link working."""
-    coordinator_id, peer_id = _ids(coordinator_root, peer_root)
-    if coordinator_id == peer_id:
-        raise PeerLinkError("A wiki cannot be linked to itself (or to a copy of itself with the "
-                            "same wiki id).")
+    # Refuse before writing anything into the peer: only the coordinator (the wiki the
+    # operator is acting on) may get an id here; the peer gets one once the link is allowed.
+    if Path(coordinator_root).resolve() == Path(peer_root).resolve():
+        raise PeerLinkError("A wiki cannot be linked to itself.")
+    coordinator_id = paths.ensure_wiki_id(coordinator_root)
     if not admits(read_policy(peer_root), coordinator_id):
         raise PeerLinkError(
             f"{Path(peer_root).name} is a sensitive wiki and does not allow this coordinator. "
             f'Add this line to its [auth] section, restart it, and run link again:\n'
             f'  cross_wiki_allow = ["{coordinator_id}"]')
+    peer_id = paths.ensure_wiki_id(peer_root)
+    if coordinator_id == peer_id:
+        raise PeerLinkError("A wiki cannot be linked to a copy of itself (the same wiki id).")
     store = store or open_store(wiki_root=coordinator_root)
     peer_store = AuthStore.open(peer_root, create=True)
     ref = SecretRef("peers", coordinator_id, peer_id)
@@ -156,7 +164,10 @@ def unlink(coordinator_root: Path, peer_root: Path, *,
            store: Optional[SecretStore] = None) -> bool:
     """Revoke the peer's keys for this coordinator and delete the stored secret.
     ``True`` when anything was removed."""
-    coordinator_id, peer_id = _ids(coordinator_root, peer_root)
+    ids = _read_ids(coordinator_root, peer_root)
+    if ids is None:
+        return False                                          # no id, so nothing was linked
+    coordinator_id, peer_id = ids
     store = store or open_store(wiki_root=coordinator_root)
     ref = SecretRef("peers", coordinator_id, peer_id)
     removed = False
@@ -175,7 +186,10 @@ def unlink(coordinator_root: Path, peer_root: Path, *,
 def linked(coordinator_root: Path, peer_root: Path, *,
            store: Optional[SecretStore] = None) -> LinkedPeer:
     """Whether the coordinator holds a key for the peer, and that key's id on the peer."""
-    coordinator_id, peer_id = _ids(coordinator_root, peer_root)
+    ids = _read_ids(coordinator_root, peer_root)
+    if ids is None:
+        return LinkedPeer(paths.read_wiki_id(peer_root), None, False)
+    coordinator_id, peer_id = ids
     store = store or open_store(wiki_root=coordinator_root)
     has_secret = store.get(SecretRef("peers", coordinator_id, peer_id)) is not None
     peer_store = AuthStore.open(peer_root, create=False)

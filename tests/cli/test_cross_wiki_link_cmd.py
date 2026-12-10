@@ -104,3 +104,13 @@ def test_commands_are_hidden_from_help():
     assert res.exit_code == 0 and "routing" in res.output
     for word in ("link", "unlink", "peers"):
         assert not re.search(rf"{word}", res.output)
+
+
+def test_peers_is_read_only_and_shows_a_dash_for_a_wiki_without_an_id(world):
+    roots, _ = world
+    paths.ensure_wiki_id(roots["a"])
+    out = run("peers", "a").output
+    assert run("peers", "a").exit_code == 0
+    assert not (roots["b"] / ".synthadoc" / "wiki_id").exists()
+    assert not (roots["c"] / ".synthadoc" / "wiki_id").exists()
+    assert "not linked" in out
