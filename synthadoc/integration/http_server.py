@@ -615,6 +615,7 @@ async def _cw_cache_write(key: str, orch, result) -> None:
             "cross_wiki_offline": result.cross_wiki_offline,
             "cross_wiki_skipped": result.cross_wiki_skipped,
             "cross_wiki_skip_reason": result.cross_wiki_skip_reason,
+            "routing_warning": result.routing_warning,
         })
     except Exception:
         pass  # non-fatal
@@ -1509,7 +1510,7 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
                         return
                     except Exception as _ae:
                         logger.warning("cross-wiki audit save failed for session %s: %s", session_id, _ae)
-                yield f"event: done\ndata: {_json.dumps({'knowledge_gap': _cached.get('knowledge_gap', False), 'cross_wiki_offline': _cached.get('cross_wiki_offline', []), 'cross_wiki_skipped': _cached.get('cross_wiki_skipped', False), 'cross_wiki_skip_reason': _cached.get('cross_wiki_skip_reason', '')})}\n\n"
+                yield f"event: done\ndata: {_json.dumps({'knowledge_gap': _cached.get('knowledge_gap', False), 'cross_wiki_offline': _cached.get('cross_wiki_offline', []), 'cross_wiki_skipped': _cached.get('cross_wiki_skipped', False), 'cross_wiki_skip_reason': _cached.get('cross_wiki_skip_reason', ''), 'routing_warning': _cached.get('routing_warning', '')})}\n\n"
                 return
 
             # Live query — pass history for genuine multi-turn follow-ups
@@ -1592,7 +1593,7 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
             # context-dependent follow-up answers that are only valid within that conversation.
             if result.cacheable and result.answer and not _history:
                 await _cw_cache_write(_cache_key, _orch, result)
-            yield f"event: done\ndata: {_json.dumps({'knowledge_gap': result.knowledge_gap, 'cross_wiki_offline': result.cross_wiki_offline, 'cross_wiki_skipped': result.cross_wiki_skipped, 'cross_wiki_skip_reason': result.cross_wiki_skip_reason})}\n\n"
+            yield f"event: done\ndata: {_json.dumps({'knowledge_gap': result.knowledge_gap, 'cross_wiki_offline': result.cross_wiki_offline, 'cross_wiki_skipped': result.cross_wiki_skipped, 'cross_wiki_skip_reason': result.cross_wiki_skip_reason, 'routing_warning': result.routing_warning})}\n\n"
 
         return StreamingResponse(generate(), media_type="text/event-stream", headers={"Cache-Control": "no-store"})
 

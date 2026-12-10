@@ -144,9 +144,10 @@ def key_list(
         typer.echo("No keys.")
         return
     now = store._clock()
-    typer.echo(f"{'KEY ID':<13}{'NAME':<22}{'GRANTS':<26}{'STATUS':<9}{'EXPIRES':<29}LAST USED")
+    name_width = max(22, max(len(r.name) for r in records) + 2)    # a peer key name is 50 characters
+    typer.echo(f"{'KEY ID':<13}{'NAME':<{name_width}}{'GRANTS':<26}{'STATUS':<9}{'EXPIRES':<29}LAST USED")
     for r in records:
-        typer.echo(f"{r.key_id:<13}{r.name:<22}{_grant(r):<26}{r.status(now):<9}"
+        typer.echo(f"{r.key_id:<13}{r.name:<{name_width}}{_grant(r):<26}{r.status(now):<9}"
                    f"{_when(r.expires_at):<29}{_when(r.last_used_at)}")
 
 
