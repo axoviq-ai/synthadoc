@@ -13,8 +13,9 @@ def _patch_resolve_wiki(name="my-wiki"):
     return patch("synthadoc.cli.export.resolve_wiki", return_value=name)
 
 
-def _patch_server_url(url="http://127.0.0.1:7070"):
-    return patch("synthadoc.cli.export.server_url", return_value=url)
+def _patch_server_url(url="http://127.0.0.1:7070", headers=None, kind=None):
+    kind = kind or ("env" if headers else "none")
+    return patch("synthadoc.cli.export.call_target", return_value=(url, headers or {}, kind))
 
 
 def _patch_httpx_post_ok(content="wiki content"):
@@ -88,7 +89,7 @@ def test_export_cmd_context_pack_forwarded():
     """--context-pack must be included in the POST body."""
     captured_body = {}
 
-    def _fake_post(url, json, timeout):
+    def _fake_post(url, json, timeout, **_kw):
         captured_body.update(json)
         mock_resp = MagicMock()
         mock_resp.text = "content"
@@ -109,7 +110,7 @@ def test_export_cmd_status_filter_forwarded():
     """--status must be forwarded as status_filter in the POST body."""
     captured_body = {}
 
-    def _fake_post(url, json, timeout):
+    def _fake_post(url, json, timeout, **_kw):
         captured_body.update(json)
         mock_resp = MagicMock()
         mock_resp.text = "content"
@@ -183,3 +184,24 @@ def test_export_okf_creates_nested_directories(tmp_path):
     subdirs = list(out_dir.glob("my-wiki-okf-*"))
     assert len(subdirs) == 1
     assert (subdirs[0] / "wiki" / "grace-hopper.md").exists()
+
+
+def test_export_sends_the_credential():
+    """With enforcement on the CLI's key reaches /export (headers come from call_target)."""
+    key = {"Authorization": "Bearer sd_" + "a" * 12 + "_" + "b" * 64}
+    with _patch_resolve_wiki(), _patch_server_url("http://127.0.0.1:17070", key),             _patch_httpx_post_ok("ok") as post:
+        result = runner.invoke(app, ["export", "-f", "llms.txt", "-w", "my-wiki"])
+    assert result.exit_code == 0
+    assert post.call_args.kwargs["headers"] == key
+    assert post.call_args.args[0] == "http://127.0.0.1:17070/export"
+
+
+def test_export_names_the_credential_kind_when_the_key_is_refused():
+    key = {"Authorization": "Bearer sd_" + "a" * 12 + "_" + "b" * 64}
+    resp = MagicMock(status_code=401)
+    resp.json.return_value = {"detail": "Authentication required"}
+    err = httpx.HTTPStatusError("401", request=httpx.Request("POST", "http://x/export"), response=resp)
+    with _patch_resolve_wiki(), _patch_server_url("http://127.0.0.1:7070", key),             patch("synthadoc.cli.export.httpx.post", side_effect=err):
+        result = runner.invoke(app, ["export", "-f", "llms.txt", "-w", "my-wiki"])
+    assert result.exit_code != 0
+    assert "SYNTHADOC_API_KEY" in result.output and "Authentication required" not in result.output

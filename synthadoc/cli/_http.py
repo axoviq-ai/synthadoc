@@ -9,6 +9,7 @@ import typer
 from typing import NoReturn
 
 from synthadoc.config import load_config, Config as _Config
+from synthadoc.cli._credentials import NoCredential, Target, target_for
 from synthadoc.cli._wiki import (
     resolve_wiki_path, LOOPBACK_HOST, _raise_wiki_not_registered,
 )
@@ -33,11 +34,60 @@ def _server_info(wiki: str) -> tuple[str, _Config]:
     return f"http://{LOOPBACK_HOST}:{cfg.server.port}", cfg
 
 
-def get(wiki: str, path: str, timeout: int | None = None, **params) -> dict:
+def _call_target(wiki: str) -> tuple[Target, _Config]:
+    """Where to send a request for *wiki* and with which credential (none when enforcement
+    is off, which is the behaviour before authentication existed)."""
     url, cfg = _server_info(wiki)
+    if cfg.auth.enforce is not True:
+        return Target(url), cfg
+    try:
+        return target_for(resolve_wiki_path(wiki), cfg), cfg
+    except NoCredential as exc:
+        E.cli_error(E.SRV_NO_CREDENTIAL, exc.message, exc.hint)
+
+
+def call_target(wiki: str) -> tuple[str, dict[str, str], str]:
+    """``(url, headers, kind)`` for commands that make their own request (export)."""
+    target, _cfg = _call_target(wiki)
+    return target.url, target.headers, target.kind
+
+
+def http_error(exc: httpx.HTTPStatusError, kind: str) -> NoReturn:
+    """One message when the server refuses our credential: it names the kind and never a
+    value (the server's own text is not echoed: it may quote what was sent). A ``401`` is
+    always a credential problem. A ``403`` is one only when it is the middleware's own
+    "Not permitted" (the key lacks the scope): the admin key holds every scope, and other
+    403s (a provider quota error, a protected source) keep the server's message."""
+    status = exc.response.status_code
+    if kind == "none" and status == 401:
+        E.cli_error(E.SRV_HTTP_ERROR,
+                    "The server requires a key and this CLI sent none (401).",
+                    "Check that [auth] enforce in this wiki's config.toml matches the running "
+                    "server. If the server runs somewhere else (Docker) or was started by an "
+                    "older build, set SYNTHADOC_API_KEY to an API key.")
+    if kind != "none" and (status == 401 or (
+            status == 403 and kind == "env" and _detail(exc.response) == "Not permitted")):
+        if kind == "env":
+            what = "the key in SYNTHADOC_API_KEY"
+            hint = ("It may be revoked or expired, or lack the scope this command needs "
+                    "(synthadoc key list shows the keys).")
+        else:
+            what = "the local admin key"
+            hint = ("The admin key may have been replaced since the server started: restart "
+                    "the server. Also check that [auth] enforce matches the running server.")
+        E.cli_error(E.SRV_HTTP_ERROR, f"The server refused {what} ({status}).", hint)
+    E.cli_error(E.SRV_HTTP_ERROR, f"Server returned {status}: {_detail(exc.response)}")
+
+
+_http_error = http_error
+
+
+def get(wiki: str, path: str, timeout: int | None = None, **params) -> dict:
+    target, cfg = _call_target(wiki)
     t = timeout if timeout is not None else cfg.server.client_timeout_seconds
     try:
-        resp = httpx.get(f"{url}{path}", params=params, timeout=t)
+        resp = httpx.get(f"{target.url}{path}", params=params, headers=target.headers or None,
+                         timeout=t)
         resp.raise_for_status()
         return resp.json()
     except httpx.ConnectError:
@@ -45,8 +95,7 @@ def get(wiki: str, path: str, timeout: int | None = None, **params) -> dict:
     except httpx.ReadTimeout:
         _timeout_error(path, t)
     except httpx.HTTPStatusError as e:
-        E.cli_error(E.SRV_HTTP_ERROR,
-                    f"Server returned {e.response.status_code}: {_detail(e.response)}")
+        _http_error(e, target.kind)
 
 
 def post(wiki: str, path: str, body: dict, timeout: int | None = None,
@@ -58,7 +107,7 @@ def post(wiki: str, path: str, body: dict, timeout: int | None = None,
     the general ``client_timeout_seconds`` (default 60 s) — use it for endpoints
     that block on a full LLM call (e.g. ``/analyse``, ``/context/build``).
     """
-    url, cfg = _server_info(wiki)
+    target, cfg = _call_target(wiki)
     if timeout is not None:
         t = timeout
     elif llm:
@@ -66,7 +115,8 @@ def post(wiki: str, path: str, body: dict, timeout: int | None = None,
     else:
         t = cfg.server.client_timeout_seconds
     try:
-        resp = httpx.post(f"{url}{path}", json=body, timeout=t)
+        resp = httpx.post(f"{target.url}{path}", json=body, headers=target.headers or None,
+                          timeout=t)
         resp.raise_for_status()
         return resp.json()
     except httpx.ConnectError:
@@ -74,21 +124,19 @@ def post(wiki: str, path: str, body: dict, timeout: int | None = None,
     except httpx.ReadTimeout:
         _timeout_error(path, t)
     except httpx.HTTPStatusError as e:
-        E.cli_error(E.SRV_HTTP_ERROR,
-                    f"Server returned {e.response.status_code}: {_detail(e.response)}")
+        _http_error(e, target.kind)
 
 
 def delete(wiki: str, path: str) -> dict:
-    url, cfg = _server_info(wiki)
+    target, cfg = _call_target(wiki)
     try:
-        resp = httpx.delete(f"{url}{path}", timeout=10)
+        resp = httpx.delete(f"{target.url}{path}", headers=target.headers or None, timeout=10)
         resp.raise_for_status()
         return resp.json()
     except httpx.ConnectError:
         _no_server(wiki)
     except httpx.HTTPStatusError as e:
-        E.cli_error(E.SRV_HTTP_ERROR,
-                    f"Server returned {e.response.status_code}: {_detail(e.response)}")
+        _http_error(e, target.kind)
 
 
 def get_stream(wiki: str, path: str, timeout: int | None = None, **params):
@@ -98,15 +146,16 @@ def get_stream(wiki: str, path: str, timeout: int | None = None, **params):
     ``client_stream_timeout_seconds`` (default 120 s).
     """
     import json as _json
-    url, cfg = _server_info(wiki)
+    target, cfg = _call_target(wiki)
     t = timeout if timeout is not None else cfg.server.client_stream_timeout_seconds
     # Keep server-side LLM timeout in sync with the HTTP client timeout so the
     # server doesn't cancel before the client gives up (or vice-versa).
     params.setdefault("timeout_seconds", t)
-    full_url = f"{url}{path}"
+    full_url = f"{target.url}{path}"
     try:
         with httpx.Client(timeout=t) as client:
-            with client.stream("GET", full_url, params=params) as resp:
+            with client.stream("GET", full_url, params=params,
+                               headers=target.headers or None) as resp:
                 resp.raise_for_status()
                 event_name = "message"
                 for line in resp.iter_lines():
@@ -125,8 +174,7 @@ def get_stream(wiki: str, path: str, timeout: int | None = None, **params):
     except httpx.ReadTimeout:
         _timeout_error(path, t)
     except httpx.HTTPStatusError as e:
-        E.cli_error(E.SRV_HTTP_ERROR,
-                    f"Server returned {e.response.status_code}: {_detail(e.response)}")
+        _http_error(e, target.kind)
 
 
 def _timeout_error(path: str, timeout: int) -> NoReturn:

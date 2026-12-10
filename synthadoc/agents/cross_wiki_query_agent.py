@@ -7,9 +7,10 @@ import logging
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Awaitable, Callable
 
 from synthadoc.agents._base import BaseAgent
+from synthadoc.auth import peers
 from synthadoc.agents._utils import parse_json_string_array
 from synthadoc.agents.action_agent import ActionAgent
 from synthadoc.agents._query_utils import (
@@ -131,6 +132,14 @@ def _get_question_parts(question: str, sub_questions: list[str] | None = None) -
     return valid_parts if len(valid_parts) > 1 else [question]
 
 
+class PeerNotLinked(Exception):
+    """The peer answered 401 or 403 to a call that carried no key: it needs a link."""
+
+
+class PeerRefused(Exception):
+    """The peer answered 401 or 403 to a call that carried its key: the key may be revoked."""
+
+
 @dataclass
 class _RetrieveResponse:
     wiki_name: str
@@ -185,6 +194,9 @@ class CrossWikiQueryAgent(BaseAgent):
         max_tokens: int = 8192,
         orchestrator: object | None = None,
         gap_score_threshold: float = 2.0,
+        wiki_root: Path | None = None,
+        own_retrieve: Callable[[str, list[str]], Awaitable[dict]] | None = None,
+        allow_plain_http: bool = False,
     ) -> None:
         super().__init__(provider)
         self._registry = registry
@@ -197,6 +209,12 @@ class CrossWikiQueryAgent(BaseAgent):
         self._max_tokens = max_tokens
         self._orchestrator = orchestrator
         self._gap_score_threshold = gap_score_threshold
+        # Set by the server: this wiki's folder (to find its peer keys and the peers'
+        # policies) and a way to read its own pages without an HTTP call. Unset, the agent
+        # behaves as it did before authentication existed.
+        self._wiki_root = Path(wiki_root) if wiki_root is not None else None
+        self._own_retrieve = own_retrieve
+        self._allow_plain_http = allow_plain_http
 
     async def run(  # type: ignore[override]
         self,
@@ -259,9 +277,10 @@ class CrossWikiQueryAgent(BaseAgent):
         if on_wikis_selected is not None:
             on_wikis_selected([n for n, _ in target_wikis])
 
+        headers = await self._peer_headers(target_wikis)
         raw_results: list[Any] = list(await asyncio.gather(
-            *[self._fetch_retrieve(base_url, question, sub_questions)
-              for _, base_url in target_wikis],
+            *[self._retrieve_from(name, base_url, question, sub_questions, headers.get(name))
+              for name, base_url in target_wikis],
             return_exceptions=True,
         ))
 
@@ -295,6 +314,7 @@ class CrossWikiQueryAgent(BaseAgent):
                     knowledge_gap=True,
                     suggested_searches=suggested,
                     cacheable=False,
+                    routing_warning="; ".join(warnings),
                     cross_wiki_offline=offline_wikis,
                     cross_wiki_searched=[n for n, _ in target_wikis],
                 )
@@ -305,6 +325,7 @@ class CrossWikiQueryAgent(BaseAgent):
                 knowledge_gap=True,
                 suggested_searches=suggested,
                 cacheable=False,
+                routing_warning="; ".join(warnings),
                 cross_wiki_searched=[n for n, _ in target_wikis],
             )
 
@@ -437,13 +458,42 @@ class CrossWikiQueryAgent(BaseAgent):
             cross_wiki_searched=[n for n, _ in target_wikis],
         )
 
+    async def _eligible_registry(self) -> dict:
+        """The registry minus every sensitive wiki that does not allow this one."""
+        if self._wiki_root is None:
+            return self._registry
+        return await asyncio.to_thread(
+            peers.eligible_peers, self._registry, self._own_wiki_name, self._wiki_root)
+
+    async def _peer_headers(self, target_wikis: list[tuple[str, str]]) -> dict[str, dict]:
+        if self._wiki_root is None:
+            return {}
+        chosen = {n: self._registry[n] for n, _ in target_wikis if n in self._registry}
+        return await asyncio.to_thread(
+            peers.peer_headers, self._wiki_root, chosen, self._own_wiki_name,
+            allow_plain_http=self._allow_plain_http)
+
+    async def _retrieve_from(self, name: str, base_url: str, question: str,
+                             sub_questions: list[str], headers: dict | None):
+        """Own wiki in-process (no HTTP, no key); a peer over HTTP with its key if linked."""
+        if name == self._own_wiki_name and self._own_retrieve is not None:
+            data = await self._own_retrieve(question, sub_questions)
+            return _RetrieveResponse(
+                wiki_name=data["wiki_name"], pages=data.get("pages", []),
+                purpose_summary=data.get("purpose_summary"),
+                routing_warning=data.get("routing_warning", ""))
+        if headers:
+            return await self._fetch_retrieve(base_url, question, sub_questions, headers=headers)
+        return await self._fetch_retrieve(base_url, question, sub_questions)
+
     async def _wiki_pick(
         self, question: str, sub_questions: list[str]
     ) -> list[tuple[str, str]]:
         """Return [(wiki_name, base_url)] for wikis to query. Always includes own_wiki."""
+        registry = await self._eligible_registry()
         all_wikis = {
             name: peer_base_url(entry)
-            for name, entry in self._registry.items()
+            for name, entry in registry.items()
             if "port" in entry
         }
 
@@ -463,7 +513,7 @@ class CrossWikiQueryAgent(BaseAgent):
         if selected_names is None:
             wiki_list = "\n".join(
                 f"- {name}: {entry.get('purpose_summary') or name}"
-                for name, entry in self._registry.items()
+                for name, entry in registry.items()
             )
             prompt = (
                 f"You are routing a query to the most relevant knowledge wikis.\n\n"
@@ -499,12 +549,17 @@ class CrossWikiQueryAgent(BaseAgent):
         return [(name, all_wikis[name]) for name in selected if name in all_wikis]
 
     async def _fetch_retrieve(
-        self, base_url: str, question: str, sub_questions: list[str]
+        self, base_url: str, question: str, sub_questions: list[str],
+        headers: dict | None = None,
     ) -> _RetrieveResponse:
         import httpx
         payload = {"question": question, "sub_questions": sub_questions, "top_k": 10}
         async with httpx.AsyncClient(timeout=self._http_timeout) as client:
-            resp = await client.post(f"{base_url}/retrieve", json=payload)
+            resp = await client.post(f"{base_url}/retrieve", json=payload, headers=headers or None)
+            if resp.status_code in (401, 403):
+                # Not "offline": the peer is there and said no. With a key sent, the key was
+                # refused; with none, the wiki was never linked.
+                raise PeerRefused() if headers else PeerNotLinked()
             resp.raise_for_status()
             data = resp.json()
         return _RetrieveResponse(
@@ -523,6 +578,15 @@ class CrossWikiQueryAgent(BaseAgent):
         offline: list[str] = []
         warnings: list[str] = []
         for (name, _), result in zip(target_wikis, raw_results):
+            if isinstance(result, PeerNotLinked):
+                warnings.append(f"{name}: not linked; run: synthadoc cross-wiki link "
+                                f"{self._own_wiki_name} {name}")
+                continue
+            if isinstance(result, PeerRefused):
+                warnings.append(f"{name}: the peer refused the request (its key may have been "
+                                "revoked; run: synthadoc cross-wiki link "
+                                f"{self._own_wiki_name} {name})")
+                continue
             if isinstance(result, Exception):
                 logger.warning("wiki %s offline: %s", name, result)
                 offline.append(name)

@@ -66,3 +66,36 @@ def test_the_unknown_setting_hint_lists_both_settings(tmp_path):
     with pytest.raises(ConfigError) as err:
         _load(tmp_path, "[auth]\nsomething = 1\n")
     assert "enforce" in err.value.hint and "password_rules" in err.value.hint
+
+
+_ID = "0b6f3d1e-5c0a-4b7e-9d2a-1f3c5e7a9b11"
+
+
+def test_sensitive_is_off_and_allowlist_empty_by_default(tmp_path):
+    auth = _load(tmp_path).auth
+    assert auth == AuthConfig(enforce=False)
+    assert auth.sensitive is False and auth.cross_wiki_allow == ()
+
+
+def test_sensitive_and_allowlist_parse_and_ids_are_lower_cased(tmp_path):
+    auth = _load(tmp_path, f'[auth]\nsensitive = true\ncross_wiki_allow = ["{_ID.upper()}"]\n').auth
+    assert auth.sensitive is True and auth.cross_wiki_allow == (_ID,)
+
+
+@pytest.mark.parametrize("value", ['"true"', "1"])
+def test_sensitive_must_be_a_toml_boolean(tmp_path, value):
+    with pytest.raises(ConfigError, match="sensitive"):
+        _load(tmp_path, f"[auth]\nsensitive = {value}\n")
+
+
+@pytest.mark.parametrize("value", ['"abc"', '["not-a-uuid"]', "[1]"])
+def test_allowlist_must_be_a_list_of_wiki_ids(tmp_path, value):
+    with pytest.raises(ConfigError) as err:
+        _load(tmp_path, f"[auth]\ncross_wiki_allow = {value}\n")
+    assert err.value.code == CFG_INVALID_AUTH
+
+
+def test_the_unknown_setting_hint_lists_the_cross_wiki_settings(tmp_path):
+    with pytest.raises(ConfigError) as err:
+        _load(tmp_path, "[auth]\nsomething = 1\n")
+    assert "sensitive" in err.value.hint and "cross_wiki_allow" in err.value.hint

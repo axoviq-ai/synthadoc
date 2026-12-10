@@ -119,3 +119,57 @@ def test_an_unusable_home_is_an_error_not_a_silent_skip(wiki, tmp_path, monkeypa
     monkeypatch.setenv("SYNTHADOC_HOME", "relative/home")
     with pytest.raises(SecretStoreError):
         ensure_admin_key(wiki)
+
+
+# ------------------------------------------------------------- read_admin_key (the CLI's reader)
+
+def test_read_admin_key_never_creates_anything(wiki):
+    from synthadoc.auth.admin_key import read_admin_key
+    home = paths.synthadoc_home()
+    assert read_admin_key(wiki) is None
+    assert not (wiki / ".synthadoc" / "wiki_id").exists()
+    assert not home.exists() or not any(home.rglob("*"))
+
+
+def test_read_admin_key_returns_the_made_key(wiki):
+    from synthadoc.auth.admin_key import read_admin_key
+    made = ensure_admin_key(wiki)
+    assert read_admin_key(wiki).reveal() == made.secret.reveal()
+
+
+def test_read_admin_key_prefers_the_environment(wiki, monkeypatch):
+    from synthadoc.auth.admin_key import read_admin_key
+    ensure_admin_key(wiki)
+    supplied = generate_admin_key()
+    monkeypatch.setenv("SYNTHADOC_SECRET_AUTH_ADMIN_KEY", supplied)
+    assert read_admin_key(wiki).reveal().decode() == supplied
+
+
+def test_read_admin_key_ignores_a_malformed_key(wiki, monkeypatch):
+    from synthadoc.auth.admin_key import read_admin_key
+    monkeypatch.setenv("SYNTHADOC_SECRET_AUTH_ADMIN_KEY", "not-an-admin-key")
+    assert read_admin_key(wiki) is None
+
+
+# ------------------------------------- the server proves it holds the key (challenge-response)
+
+CHALLENGE = "ab" * 32
+
+
+def test_the_proof_is_a_keyed_hash_that_depends_on_both_key_and_challenge():
+    key = generate_admin_key()
+    proof = admin_key.proof(key, CHALLENGE)
+    assert re.fullmatch(r"[0-9a-f]{64}", proof) and proof == admin_key.proof(key, CHALLENGE)
+    assert proof != admin_key.proof(generate_admin_key(), CHALLENGE)
+    assert proof != admin_key.proof(key, "cd" * 32)
+    assert key not in proof
+
+
+def test_the_authenticator_proves_only_with_a_key_and_a_well_formed_challenge():
+    from synthadoc.security.secret_store import Secret
+    key = generate_admin_key()
+    auth = AdminKeyAuthenticator("w", Secret(key.encode()))
+    assert auth.prove(CHALLENGE) == admin_key.proof(key, CHALLENGE)
+    for bad in ("", "xyz", "AB" * 32, "ab" * 31, "ab" * 33, None):
+        assert auth.prove(bad) is None
+    assert AdminKeyAuthenticator("w", None).prove(CHALLENGE) is None

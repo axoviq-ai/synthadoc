@@ -923,3 +923,135 @@ class TestGetQuestionParts:
         start = time.monotonic()
         _get_question_parts(question)
         assert time.monotonic() - start < 1.0
+
+
+# ---------------------------------------------------------------- v1.6.0 step 6: peer keys
+
+import httpx
+
+from synthadoc.agents.cross_wiki_query_agent import PeerNotLinked, PeerRefused
+
+_REAL_CLIENT = httpx.AsyncClient
+
+
+def _transport(handler):
+    return patch("httpx.AsyncClient", lambda **kw: _REAL_CLIENT(transport=httpx.MockTransport(handler), **kw))
+
+
+def _agent(**kw):
+    return CrossWikiQueryAgent(provider=_make_provider(), registry=REGISTRY,
+                               own_wiki_name="coordinator", **kw)
+
+
+@pytest.mark.asyncio
+async def test_headers_are_sent_to_the_peer():
+    seen = {}
+
+    def handler(request):
+        seen.update(dict(request.headers))
+        return httpx.Response(200, json={"wiki_name": "target", "pages": []})
+
+    with _transport(handler):
+        await _agent()._fetch_retrieve("http://127.0.0.1:7071", "q", [],
+                                       headers={"Authorization": "Bearer k"})
+    assert seen["authorization"] == "Bearer k"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [401, 403])
+async def test_a_refusal_without_a_key_is_not_linked_and_with_a_key_is_refused(status):
+    handler = lambda request: httpx.Response(status, json={"detail": "x"})   # noqa: E731
+    with _transport(handler):
+        with pytest.raises(PeerNotLinked):
+            await _agent()._fetch_retrieve("http://127.0.0.1:7071", "q", [])
+        with pytest.raises(PeerRefused):
+            await _agent()._fetch_retrieve("http://127.0.0.1:7071", "q", [],
+                                           headers={"Authorization": "Bearer k"})
+
+
+def test_merge_tells_offline_not_linked_and_refused_apart():
+    agent = _agent()
+    targets = [("w1", "u1"), ("w2", "u2"), ("w3", "u3"), ("w4", "u4")]
+    raw = [httpx.ConnectError("x"), PeerNotLinked(), PeerRefused(),
+           {"pages": [{"slug": "s", "title": "t", "content": "c"}], "routing_warning": ""}]
+    pages, offline, warnings = agent._merge_results(targets, raw)
+    assert offline == ["w1"] and len(pages) == 1
+    assert any("w2" in w and "not linked" in w and "cross-wiki link" in w for w in warnings)
+    assert any("w3" in w and "refused" in w for w in warnings)
+
+
+@pytest.mark.asyncio
+async def test_a_500_from_a_peer_is_still_offline_not_refused():
+    with _transport(lambda request: httpx.Response(500, json={})):
+        with pytest.raises(httpx.HTTPStatusError):
+            await _agent()._fetch_retrieve("http://127.0.0.1:7071", "q", [])
+
+
+@pytest.mark.asyncio
+async def test_own_wiki_is_retrieved_in_process_and_not_over_http():
+    own = AsyncMock(return_value={"wiki_name": "coordinator", "pages": [
+        {"slug": "mine", "title": "Mine", "score": 3.0, "content": "own page"}],
+        "purpose_summary": "own", "routing_warning": ""})
+    peer = {"wiki_name": "target", "pages": [], "purpose_summary": None, "routing_warning": ""}
+    agent = _agent(own_retrieve=own)
+    with patch.object(agent, "_fetch_retrieve", AsyncMock(return_value=peer)) as fetch:
+        result = await agent.run("what do we have on mine?")
+    own.assert_awaited_once()
+    assert fetch.await_count == 1 and fetch.await_args.args[0].endswith(":7071")
+    assert "coordinator" in result.cross_wiki_searched
+
+
+@pytest.mark.asyncio
+async def test_headers_reach_only_the_peer_they_belong_to(tmp_path):
+    seen = {}
+
+    async def fake_fetch(base_url, question, sub_questions, headers=None):
+        seen[base_url] = headers
+        return {"wiki_name": "x", "pages": [], "purpose_summary": None, "routing_warning": ""}
+
+    agent = _agent(wiki_root=tmp_path)
+    with patch("synthadoc.agents.cross_wiki_query_agent.peers.peer_headers",
+               return_value={"target": {"Authorization": "Bearer k"}}), \
+         patch("synthadoc.agents.cross_wiki_query_agent.peers.eligible_peers",
+               return_value=REGISTRY), \
+         patch.object(agent, "_fetch_retrieve", side_effect=fake_fetch):
+        await agent.run("anything at all?")
+    assert seen["http://127.0.0.1:7071"] == {"Authorization": "Bearer k"}
+    assert not seen["http://127.0.0.1:7070"]
+
+
+@pytest.mark.asyncio
+async def test_excluded_sensitive_peer_is_absent_from_routing_prompt_and_explicit_rules(tmp_path, monkeypatch, tmp_path_factory):
+    from synthadoc.security import paths
+    monkeypatch.setenv("SYNTHADOC_HOME", str(tmp_path_factory.mktemp("home") / "home"))
+    own = tmp_path / "coordinator"
+    secret = tmp_path / "secret"
+    for r in (own, secret):
+        (r / "wiki").mkdir(parents=True)
+        (r / ".synthadoc").mkdir()
+    (secret / ".synthadoc" / "config.toml").write_text(
+        '[agents]\ndefault = { provider = "anthropic", model = "x" }\n[auth]\nsensitive = true\n')
+    paths.ensure_wiki_id(own)
+    registry = {
+        "coordinator": {"path": str(own), "port": 7070, "purpose_summary": "own things"},
+        "secret": {"path": str(secret), "port": 7071, "purpose_summary": "TOPSECRET-PURPOSE"},
+    }
+    routing = tmp_path / "CROSS_WIKI_ROUTING.md"
+    routing.write_text("## r\nwikis: secret\nkeywords: payroll\n")
+    provider = _make_provider('["secret", "coordinator"]')
+    agent = CrossWikiQueryAgent(provider=provider, registry=registry, own_wiki_name="coordinator",
+                                wiki_root=own, cross_wiki_routing_path=routing)
+    picked = await agent._wiki_pick("what about payroll?", [])
+    assert [n for n, _ in picked] == ["coordinator"]
+    picked = await agent._wiki_pick("something else entirely", [])
+    assert [n for n, _ in picked] == ["coordinator"]
+    prompts = " ".join(str(c) for c in provider.complete.await_args_list)
+    assert "TOPSECRET" not in prompts
+
+
+@pytest.mark.asyncio
+async def test_peer_warnings_survive_an_answer_with_no_pages():
+    agent = _agent()
+    with patch.object(agent, "_fetch_retrieve", AsyncMock(side_effect=PeerNotLinked())):
+        result = await agent.run("is anything linked?")
+    assert "not linked" in result.routing_warning and not result.cross_wiki_offline
