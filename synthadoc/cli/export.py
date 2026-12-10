@@ -8,7 +8,7 @@ import httpx
 import typer
 
 from synthadoc.cli.main import app
-from synthadoc.cli._http import server_url
+from synthadoc.cli._http import call_target, http_error
 from synthadoc.cli._wiki import resolve_wiki, resolve_wiki_path
 from synthadoc import errors as E
 
@@ -37,19 +37,21 @@ def export_cmd(
     timestamped folder. All other formats print to stdout when --output is omitted.
     """
     wiki_name = resolve_wiki(wiki)
-    url = server_url(wiki_name)
+    url, headers, kind = call_target(wiki_name)
     body: dict = {"format": format, "status_filter": status}
     if context_pack:
         body["context_pack"] = context_pack
 
     try:
-        resp = httpx.post(f"{url}/export", json=body, timeout=60)
+        resp = httpx.post(f"{url}/export", json=body, headers=headers or None, timeout=60)
         resp.raise_for_status()
     except httpx.ConnectError:
         E.cli_error(E.SRV_NOT_RUNNING,
                     f"No synthadoc server is running for wiki '{wiki_name}'.",
                     f"Start it with:\n  synthadoc serve -w {wiki_name}")
     except httpx.HTTPStatusError as exc:
+        if exc.response.status_code in (401, 403):
+            http_error(exc, kind)
         try:
             detail = exc.response.json().get("detail", exc.response.text)
         except Exception:

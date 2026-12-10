@@ -19,7 +19,7 @@ from typing import Optional
 import typer
 
 from synthadoc import errors as E
-from synthadoc.auth import keys
+from synthadoc.auth import keys, peers
 from synthadoc.auth.password_policy import PolicyError, describe_rules, validate_password
 from synthadoc.auth.store import AuthStore, AuthStoreError, KeyRecord, NameInUse, UserRecord
 from synthadoc.config import load_config
@@ -103,6 +103,9 @@ def key_create(
         _fail("Give exactly one of --role or --scopes.", 2)
     try:
         keys.validate_name(name)
+        if peers.is_reserved(name):
+            raise ValueError("Names starting with 'peer-' are reserved for cross-wiki links "
+                             "(synthadoc cross-wiki link).")
         granted = keys.scopes_for_role(role) if role is not None else keys.parse_scopes(scopes)
         expires_at = keys.parse_expiry(expires) if expires else None
     except ValueError as exc:
@@ -141,9 +144,10 @@ def key_list(
         typer.echo("No keys.")
         return
     now = store._clock()
-    typer.echo(f"{'KEY ID':<13}{'NAME':<22}{'GRANTS':<26}{'STATUS':<9}{'EXPIRES':<29}LAST USED")
+    name_width = max(22, max(len(r.name) for r in records) + 2)    # a peer key name is 50 characters
+    typer.echo(f"{'KEY ID':<13}{'NAME':<{name_width}}{'GRANTS':<26}{'STATUS':<9}{'EXPIRES':<29}LAST USED")
     for r in records:
-        typer.echo(f"{r.key_id:<13}{r.name:<22}{_grant(r):<26}{r.status(now):<9}"
+        typer.echo(f"{r.key_id:<13}{r.name:<{name_width}}{_grant(r):<26}{r.status(now):<9}"
                    f"{_when(r.expires_at):<29}{_when(r.last_used_at)}")
 
 

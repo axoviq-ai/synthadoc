@@ -58,7 +58,8 @@ def _plugin_url(host: str, port: int) -> str:
 
 def _sync_plugin_config(wiki_root: Path, host: str, port: int, *,
                         admin_url: Optional[str] = None,
-                        key_file: Optional[Path] = None) -> None:
+                        key_file: Optional[Path] = None,
+                        drop_admin: bool = False) -> None:
     """Update the Obsidian plugin data.json if its serverUrl differs from the served address.
 
     Called at startup so that manual config.toml edits are automatically
@@ -67,7 +68,10 @@ def _sync_plugin_config(wiki_root: Path, host: str, port: int, *,
 
     With enforcement on, ``admin_url`` and ``key_file`` (a **path**; the key itself is never
     written to the vault) tell the plugin where the admin listener and its key are. They are
-    left alone when not given.
+    left alone when not given. With ``drop_admin`` (enforcement is off) what an earlier run
+    wrote is removed: the plugin prefers ``adminUrl``, and that port no longer exists, so
+    leaving it would stop the plugin connecting. A ``keyFile`` is removed only if it is the
+    wiki's ``admin-key``; one the user chose themselves stays.
     """
     import json
     data_json = wiki_root / ".obsidian" / "plugins" / "synthadoc" / "data.json"
@@ -89,8 +93,27 @@ def _sync_plugin_config(wiki_root: Path, host: str, port: int, *,
             if any(data.get(k) != v for k, v in wanted.items()):
                 data.update(wanted)
                 data_json.write_text(json.dumps(data, indent=2), encoding="utf-8", newline="\n")
+        elif drop_admin:
+            stale = [k for k in ("adminUrl", "keyFile") if k in data and (
+                k == "adminUrl" or Path(str(data[k])).name == "admin-key")]
+            if stale:
+                for k in stale:
+                    del data[k]
+                data_json.write_text(json.dumps(data, indent=2), encoding="utf-8", newline="\n")
     except Exception:
         pass  # never block startup due to a plugin config issue
+
+
+def _sync_plugin(wiki_root: Path, cfg, port: int, admin_status) -> None:
+    """Tell the plugin where the server is: the admin listener and its key file with enforcement
+    on, and nothing of them with enforcement off."""
+    if admin_status is not None and admin_status.path is not None:
+        _sync_plugin_config(
+            wiki_root, cfg.server.host, port,
+            admin_url=_plugin_url(cfg.server.admin_host, cfg.server.effective_admin_port),
+            key_file=admin_status.path)
+    else:
+        _sync_plugin_config(wiki_root, cfg.server.host, port, drop_admin=not cfg.auth.enforce)
 
 
 def _sync_registry_port(wiki_name: str, port: int, admin_port: Optional[int] = None) -> None:
@@ -865,12 +888,7 @@ def serve_cmd(
     # Keep registry and plugin in sync if config.toml port was manually changed
     _sync_registry_port(wiki or "", effective_port,
                         admin_port=cfg.server.effective_admin_port if admin_wanted else None)
-    if admin_wanted and admin_status.path is not None:
-        _sync_plugin_config(root, cfg.server.host, effective_port,
-                            admin_url=_plugin_url(cfg.server.admin_host, cfg.server.effective_admin_port),
-                            key_file=admin_status.path)
-    else:
-        _sync_plugin_config(root, cfg.server.host, effective_port)
+    _sync_plugin(root, cfg, effective_port, admin_status)
 
     # Pre-flight checks — run before binding the port or starting workers
     _check_wiki(root, wiki_arg=wiki or "")

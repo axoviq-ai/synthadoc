@@ -80,6 +80,11 @@ def _valid_id(value: object) -> bool:
     return isinstance(value, str) and bool(_WIKI_ID_RE.fullmatch(value))
 
 
+def is_wiki_id(value: object) -> bool:
+    """True for a lower-case wiki id (a UUID); the public form of the private check."""
+    return _valid_id(value)
+
+
 def _create_exclusive(path: Path, text: str) -> None:
     """Create *path* with *text*; FileExistsError if it already exists."""
     fd = os.open(str(path), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)

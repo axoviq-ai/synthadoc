@@ -337,8 +337,14 @@ class AuthStore:
             (keys.format_utc(self._clock()), actor, event, key_id, json.dumps(detail, sort_keys=True)))
 
     def create_key(self, name: str, scopes: tuple[str, ...], *, role: Optional[str] = None,
-                   expires_at: Optional[datetime] = None, actor: Optional[str] = None) -> CreatedKey:
+                   expires_at: Optional[datetime] = None, actor: Optional[str] = None,
+                   allow_reserved: bool = False) -> CreatedKey:
         keys.validate_name(name)
+        if not allow_reserved and name.lower().startswith(keys.PEER_PREFIX):
+            # The name is the only identity a sensitive wiki checks for a cross-wiki peer, so
+            # whatever creates keys (a CLI, a later route) cannot forge one by naming a key.
+            raise AuthStoreError("Names starting with 'peer-' are reserved for cross-wiki links "
+                                 "(synthadoc cross-wiki link).")
         actor = actor or cli_actor()
         now = keys.format_utc(self._clock())
         expires = keys.format_utc(expires_at) if expires_at else None

@@ -9,6 +9,7 @@ to it. A request is trusted because it holds the key, never because of where it 
 """
 from __future__ import annotations
 
+import hashlib
 import hmac
 import re
 import secrets
@@ -92,6 +93,36 @@ def ensure_admin_key(wiki_root: Path, *, store: Optional[SecretStore] = None) ->
     return AdminKeyStatus(directory / ADMIN_KEY_NAME, created, existing)
 
 
+_CHALLENGE = re.compile(r"^[0-9a-f]{64}$")
+_PROOF_LABEL = b"synthadoc-admin-proof:"       # keeps this HMAC distinct from any other use of the key
+
+
+def proof(key: str, challenge: str) -> str:
+    """What a server holding *key* answers to *challenge*: a keyed hash, never the key itself.
+    The CLI asks before it sends the key to a port, so a process that merely grabbed a free
+    loopback port (and does not hold the key) cannot be handed the key."""
+    return hmac.new(key.encode("utf-8"), _PROOF_LABEL + challenge.encode("ascii"),
+                    hashlib.sha256).hexdigest()
+
+
+def read_admin_key(wiki_root: Path) -> Optional[Secret]:
+    """The admin key for the CLI to send: the deployment's (environment) first, then the one in
+    the secret home. **Read only**: nothing is created or written, and a missing, unreadable or
+    malformed key is ``None`` (``serve`` is what makes the key)."""
+    wiki_id = paths.read_wiki_id(wiki_root)
+    if wiki_id is None:
+        return None
+    try:
+        secret = open_store(backend="env").get(_env_ref(wiki_root))
+        if secret is None:
+            secret = open_store(wiki_root=wiki_root).get(SecretRef("auth", wiki_id, ADMIN_KEY_NAME))
+        if secret is not None:
+            _check_shape(secret)
+        return secret
+    except (SecretStoreError, paths.SecretPathError):
+        return None
+
+
 def _env_ref(wiki_root: Path) -> SecretRef:
     # The environment backend ignores the wiki id; a valid one is still needed to build a ref.
     return SecretRef("auth", paths.ensure_wiki_id(wiki_root), ADMIN_KEY_NAME)
@@ -124,6 +155,13 @@ class AdminKeyAuthenticator:
     def __init__(self, wiki_id: Optional[str], secret: Optional[Secret]) -> None:
         self._wiki_id = wiki_id
         self._expected = _clean(secret.reveal()) if secret is not None else None
+
+    def prove(self, challenge: object) -> Optional[str]:
+        """The proof for a well-formed challenge (64 lower-case hex digits), else ``None``;
+        ``None`` too when there is no key."""
+        if self._expected is None or not isinstance(challenge, str) or not _CHALLENGE.match(challenge):
+            return None
+        return proof(self._expected, challenge)
 
     async def authenticate(self, credential: str, client_ip: Optional[str]) -> Optional[Principal]:
         presented = (credential or "").encode("utf-8", "replace")

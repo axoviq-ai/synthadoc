@@ -11,6 +11,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Query, Request, Response
+from synthadoc.auth import peers
 from synthadoc.auth.authenticator import ApiKeyAuthenticator, SessionAuthenticator
 from synthadoc.auth.jobs import job_or_404, visible_jobs
 from synthadoc.auth.middleware import AuthMiddleware
@@ -484,6 +485,36 @@ def resolve_display_name(cfg, wiki_root: Path) -> str:
     return cfg_name or wiki_root.name
 
 
+async def retrieve_pages(orch, question: str, sub_questions: list[str], top_k: int) -> dict:
+    """Retrieval for cross-wiki: BM25 (fused with embeddings when enabled), active pages only,
+    no LLM. The ``/retrieve`` route and a coordinator reading its own wiki both call this."""
+    from synthadoc.cli._wiki import extract_purpose_summary
+    from synthadoc.storage.wiki import LifecycleState
+    from synthadoc.storage.search import merge_results
+    top_k = min(max(top_k, 1), 20)
+    search = orch._search
+    store = orch._store
+    queries = sub_questions if sub_questions else [question]
+    candidates = merge_results(
+        [await search.hybrid_search(q.split(), top_n=top_k) for q in queries], top_k)
+    pages = []
+    for r in candidates:
+        page = store.read_page(r.slug)
+        if page and page.status == LifecycleState.ACTIVE:
+            pages.append({
+                "slug": r.slug,
+                "title": page.title,
+                "score": r.score,
+                "content": page.content[:8000],
+            })
+    return {
+        "wiki_name": orch._root.name,
+        "pages": pages,
+        "purpose_summary": extract_purpose_summary(orch._root) or None,
+        "routing_warning": "",
+    }
+
+
 def _make_cross_wiki_agent(app: FastAPI) -> "CrossWikiQueryAgent":
     """Construct a CrossWikiQueryAgent from the app's live state."""
     from synthadoc.agents.cross_wiki_query_agent import CrossWikiQueryAgent
@@ -494,12 +525,19 @@ def _make_cross_wiki_agent(app: FastAPI) -> "CrossWikiQueryAgent":
     own_wiki_name = orch._root.name
     provider = make_provider("query", orch._cfg)
     gap_score_threshold = getattr(getattr(orch._cfg, "query", None), "gap_score_threshold", 2.0)
+
+    async def own_retrieve(question: str, sub_questions: list[str]) -> dict:
+        return await retrieve_pages(orch, question, sub_questions, 10)
+
     return CrossWikiQueryAgent(
         provider=provider,
         registry=registry,
         own_wiki_name=own_wiki_name,
         orchestrator=orch,
         gap_score_threshold=gap_score_threshold,
+        wiki_root=orch._root,
+        own_retrieve=own_retrieve,
+        allow_plain_http=bool(getattr(orch._cfg.server, "allow_plain_http", False)),
     )
 
 
@@ -508,11 +546,12 @@ async def _cw_fetch_peer_epochs(
     own_wiki_name: str,
     own_epoch: int,
     http_timeout: float = 5.0,
+    headers: dict[str, dict[str, str]] | None = None,
 ) -> dict[str, int]:
     """Return {wiki_name: epoch} for all registered wikis.
 
     The coordinator's epoch is read directly (no HTTP).  All peer epochs are
-    fetched in parallel via GET /epoch.  Any offline peer gets epoch -1, which
+    fetched in parallel via GET /epoch.  Any peer that is offline, not linked or refusing gets epoch -1, which
     produces a distinct cache key so its offline state is itself cached and a
     returning-online peer immediately gets a fresh key.
     """
@@ -525,7 +564,7 @@ async def _cw_fetch_peer_epochs(
     async def _fetch_one(name: str, base_url: str) -> tuple[str, int]:
         try:
             async with _httpx.AsyncClient(timeout=http_timeout) as client:
-                resp = await client.get(f"{base_url}/epoch")
+                resp = await client.get(f"{base_url}/epoch", headers=(headers or {}).get(name) or None)
                 resp.raise_for_status()
                 return name, int(resp.json().get("epoch", -1))
         except Exception:
@@ -576,6 +615,7 @@ async def _cw_cache_write(key: str, orch, result) -> None:
             "cross_wiki_offline": result.cross_wiki_offline,
             "cross_wiki_skipped": result.cross_wiki_skipped,
             "cross_wiki_skip_reason": result.cross_wiki_skip_reason,
+            "routing_warning": result.routing_warning,
         })
     except Exception:
         pass  # non-fatal
@@ -1205,12 +1245,39 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
         return Response(content=text, media_type="text/plain; charset=utf-8")
 
     @app.get("/health")
-    async def health():
-        return {"status": "ok"}
+    async def health(request: Request, challenge: str | None = None):
+        body = {"status": "ok"}
+        # Only the admin listener, and only for a well-formed challenge: it shows the CLI
+        # that this server holds the admin key (an HMAC; the key is never sent).
+        if (challenge is not None and admin_authenticator is not None
+                and (request.scope.get("state") or {}).get("listener") == "admin"):
+            answer = admin_authenticator.prove(challenge)
+            if answer is not None:
+                body["proof"] = answer
+        return body
+
+    def _peer_gate(request: Request) -> None:
+        """A sensitive wiki answers cross-wiki calls only to the peer key of an allowlisted
+        coordinator. Everything else gets the generic refusal; the reason is logged, never
+        sent. With enforcement off nobody can be identified, so everything is refused."""
+        if not cfg.auth.sensitive:
+            return
+        reason = None
+        principal = principal_of(request.scope)
+        if not cfg.auth.enforce:
+            reason = "enforcement is off"
+        elif principal is None or principal.type != "api_key":
+            reason = "the caller is not a peer key"
+        elif peers.coordinator_of(principal.name) not in cfg.auth.cross_wiki_allow:
+            reason = "the coordinator is not allowed"
+        if reason is not None:
+            logger.warning("sensitive wiki: refused a cross-wiki request (%s)", reason)
+            raise HTTPException(status_code=403, detail="Not permitted")
 
     @app.get("/epoch")
-    async def epoch_endpoint():
+    async def epoch_endpoint(request: Request):
         """Return this wiki's current content epoch. Used by peer wikis to build cross-wiki cache keys."""
+        _peer_gate(request)
         return {"epoch": app.state.orch._wiki_epoch, "wiki_name": wiki_root.name}
 
     @app.post("/shutdown")
@@ -1354,48 +1421,18 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
         return JSONResponse(content=result, headers=_NO_STORE)
 
     @app.post("/retrieve")
-    async def retrieve(req: RetrieveRequest):
+    async def retrieve(req: RetrieveRequest, request: Request):
         """Retrieval only (BM25, fused with embeddings when enabled) — no LLM, no
         synthesis. Used by cross-wiki coordinators.
 
         Pages are returned best first; ``score`` is the BM25 score (0 for a page
         only the embedding search found), so coordinators merge by position.
         """
-        from synthadoc.cli._wiki import extract_purpose_summary
-        from synthadoc.storage.wiki import LifecycleState
-        from synthadoc.storage.search import HybridSearch, merge_results
-        from synthadoc.storage.wiki import WikiStorage
+        _peer_gate(request)
         if not req.question.strip():
             raise HTTPException(status_code=400, detail="question must not be empty")
-        top_k = min(max(req.top_k, 1), 20)
-        orch = app.state.orch
-        search: HybridSearch = orch._search
-        store: WikiStorage = orch._store
-        wiki_root_path = orch._root
-        wiki_name = orch._root.name
-
-        queries = req.sub_questions if req.sub_questions else [req.question]
-        candidates = merge_results(
-            [await search.hybrid_search(q.split(), top_n=top_k) for q in queries], top_k)
-        pages = []
-        for r in candidates:
-            page = store.read_page(r.slug)
-            if page and page.status == LifecycleState.ACTIVE:
-                pages.append({
-                    "slug": r.slug,
-                    "title": page.title,
-                    "score": r.score,
-                    "content": page.content[:8000],
-                })
-
-        purpose_summary = extract_purpose_summary(wiki_root_path) or None
-
-        return JSONResponse(content={
-            "wiki_name": wiki_name,
-            "pages": pages,
-            "purpose_summary": purpose_summary,
-            "routing_warning": "",
-        }, headers=_NO_STORE)
+        result = await retrieve_pages(app.state.orch, req.question, req.sub_questions, req.top_k)
+        return JSONResponse(content=result, headers=_NO_STORE)
 
     @app.post("/cross-wiki/query")
     async def cross_wiki_query(req: CrossWikiQueryRequest):
@@ -1440,6 +1477,12 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
                     pass
 
             registry = read_registry_all()
+            # Only wikis that allow this one, and each peer's key (blocking: off the loop).
+            registry = await _asyncio.to_thread(
+                peers.eligible_peers, registry, _orch._root.name, _orch._root)
+            _peer_hdrs = await _asyncio.to_thread(
+                peers.peer_headers, _orch._root, registry, _orch._root.name,
+                allow_plain_http=bool(getattr(_orch._cfg.server, "allow_plain_http", False)))
             _qcfg = _orch._cfg.agents.resolve("query")
             _cw_model = f"{_qcfg.provider}/{_qcfg.model}"
 
@@ -1448,7 +1491,7 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
             # history — history only matters for genuine follow-ups, which have different
             # question text and thus a different key anyway.
             _peer_epochs = await _cw_fetch_peer_epochs(
-                registry, _orch._root.name, _orch._wiki_epoch)
+                registry, _orch._root.name, _orch._wiki_epoch, headers=_peer_hdrs)
             _cache_key = _cw_cache_key(q, _peer_epochs, _cw_model)
             _cached = None if no_cache else await _cw_cache_read(_cache_key, _orch)
             if _cached is not None:
@@ -1475,7 +1518,7 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
                         return
                     except Exception as _ae:
                         logger.warning("cross-wiki audit save failed for session %s: %s", session_id, _ae)
-                yield f"event: done\ndata: {_json.dumps({'knowledge_gap': _cached.get('knowledge_gap', False), 'cross_wiki_offline': _cached.get('cross_wiki_offline', []), 'cross_wiki_skipped': _cached.get('cross_wiki_skipped', False), 'cross_wiki_skip_reason': _cached.get('cross_wiki_skip_reason', '')})}\n\n"
+                yield f"event: done\ndata: {_json.dumps({'knowledge_gap': _cached.get('knowledge_gap', False), 'cross_wiki_offline': _cached.get('cross_wiki_offline', []), 'cross_wiki_skipped': _cached.get('cross_wiki_skipped', False), 'cross_wiki_skip_reason': _cached.get('cross_wiki_skip_reason', ''), 'routing_warning': _cached.get('routing_warning', '')})}\n\n"
                 return
 
             # Live query — pass history for genuine multi-turn follow-ups
@@ -1558,7 +1601,7 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
             # context-dependent follow-up answers that are only valid within that conversation.
             if result.cacheable and result.answer and not _history:
                 await _cw_cache_write(_cache_key, _orch, result)
-            yield f"event: done\ndata: {_json.dumps({'knowledge_gap': result.knowledge_gap, 'cross_wiki_offline': result.cross_wiki_offline, 'cross_wiki_skipped': result.cross_wiki_skipped, 'cross_wiki_skip_reason': result.cross_wiki_skip_reason})}\n\n"
+            yield f"event: done\ndata: {_json.dumps({'knowledge_gap': result.knowledge_gap, 'cross_wiki_offline': result.cross_wiki_offline, 'cross_wiki_skipped': result.cross_wiki_skipped, 'cross_wiki_skip_reason': result.cross_wiki_skip_reason, 'routing_warning': result.routing_warning})}\n\n"
 
         return StreamingResponse(generate(), media_type="text/event-stream", headers={"Cache-Control": "no-store"})
 

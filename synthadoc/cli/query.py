@@ -30,6 +30,8 @@ def print_cross_wiki_result(result: dict, wiki: str) -> None:
         offline = ", ".join(result["cross_wiki_offline"])
         typer.echo(f"\n⚠  {offline} offline — results from available wikis only.")
         typer.echo(f"   Run `synthadoc serve --all --background` to include them.")
+    if result.get("routing_warning"):
+        typer.echo(f"\n⚠  {result['routing_warning']}")
     if result.get("cross_wiki_skipped"):
         typer.echo(f"\n[Ran on {wiki} only — {result.get('cross_wiki_skip_reason', 'operation detected')}]")
     if result.get("knowledge_gap") and result.get("suggested_searches"):
@@ -117,6 +119,7 @@ def _stream_cross_wiki_query(
     cross_wiki_offline: list[str] = []
     cross_wiki_skipped = False
     cross_wiki_skip_reason = ""
+    routing_warning = ""
     knowledge_gap = False
     suggested: list[str] = []
     params: dict = {"q": question}
@@ -153,6 +156,7 @@ def _stream_cross_wiki_query(
                 cross_wiki_offline = data.get("cross_wiki_offline", []) # type: ignore
                 cross_wiki_skipped = data.get("cross_wiki_skipped", False)
                 cross_wiki_skip_reason = data.get("cross_wiki_skip_reason", "")
+                routing_warning = data.get("routing_warning", "")
             elif event_name == "error":
                 msg = data.get("message", "unknown error")
                 typer.echo(f"\nError: {msg}", err=True)
@@ -168,6 +172,8 @@ def _stream_cross_wiki_query(
         offline_str = ", ".join(cross_wiki_offline)
         typer.echo(f"\n⚠  {offline_str} offline — results from available wikis only.")
         typer.echo(f"   Run `synthadoc serve --all --background` to include them.")
+    if routing_warning:
+        typer.echo(f"\n⚠  {routing_warning}")
     if cross_wiki_skipped:
         typer.echo(f"\n[Ran on {wiki} only — {cross_wiki_skip_reason or 'operation detected'}]")
     if knowledge_gap and suggested:
