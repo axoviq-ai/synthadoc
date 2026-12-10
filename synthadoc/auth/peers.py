@@ -196,3 +196,47 @@ def load_keys(coordinator_root: Path, peer_ids: Iterable[str], *,
                 found[peer_id] = secret
                 break
     return found
+
+
+# ------------------------------------------------------------- what a coordinator may call
+
+def eligible_peers(registry: dict, own_name: str, own_root: Path) -> dict[str, dict]:
+    """The registry entries a coordinator may fan out to: itself, and every wiki whose own
+    policy admits this coordinator. A sensitive wiki that does not name us is dropped here,
+    before routing, so its purpose summary never reaches the routing model. An entry with no
+    ``path`` (or a folder that is gone) has the default policy."""
+    own_id = paths.read_wiki_id(own_root)                 # never creates an id
+    kept: dict[str, dict] = {}
+    for name, entry in registry.items():
+        if name == own_name:
+            kept[name] = entry
+            continue
+        path = entry.get("path") if isinstance(entry, dict) else None
+        policy = read_policy(Path(path)) if path else PeerPolicy(False, frozenset())
+        if admits(policy, own_id):
+            kept[name] = entry
+        else:
+            logger.info("cross-wiki: %s is excluded (sensitive)", name)
+    return kept
+
+
+def peer_headers(own_root: Path, registry: dict, own_name: str, *,
+                 allow_plain_http: bool) -> dict[str, dict[str, str]]:
+    """``{wiki name: headers}``: a bearer header for each peer this coordinator holds a key
+    for, ``{}`` for the others. A key is sent only to a loopback address, unless the operator
+    allowed plain HTTP. Blocking: call it off the event loop."""
+    ids: dict[str, str] = {}
+    for name, entry in registry.items():
+        path = entry.get("path") if isinstance(entry, dict) else None
+        if name == own_name or not path:
+            continue
+        peer_id = paths.read_wiki_id(Path(path))
+        if peer_id and (allow_plain_http or is_same_machine(entry)):
+            ids[name] = peer_id
+    keys_by_id = load_keys(own_root, set(ids.values())) if ids else {}
+    out: dict[str, dict[str, str]] = {name: {} for name in registry}
+    for name, peer_id in ids.items():
+        secret = keys_by_id.get(peer_id)
+        if secret is not None:
+            out[name] = {"Authorization": "Bearer " + secret.reveal().decode("ascii", "replace")}
+    return out

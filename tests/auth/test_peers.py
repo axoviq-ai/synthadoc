@@ -176,3 +176,68 @@ def test_admits_truth_table():
 ])
 def test_is_same_machine(entry, expected):
     assert peers.is_same_machine(entry) is expected
+
+
+# ------------------------------------------------------- eligible_peers and peer_headers
+
+def _registry(tmp_path, a):
+    roots = {
+        "plain": make_wiki(tmp_path, "plain"),
+        "secret": make_wiki(tmp_path, "secret", BASE + "[auth]\nsensitive = true\n"),
+        "bad": make_wiki(tmp_path, "bad", "this is = not [valid toml"),
+        "noconfig": make_wiki(tmp_path, "noconfig"),
+    }
+    a_id = paths.ensure_wiki_id(a)
+    roots["friend"] = make_wiki(
+        tmp_path, "friend", BASE + f'[auth]\nsensitive = true\ncross_wiki_allow = ["{a_id}"]\n')
+    reg = {"a": {"path": str(a), "port": 7070}}
+    reg.update({n: {"path": str(r), "port": 7071 + i} for i, (n, r) in enumerate(roots.items())})
+    reg["nopath"] = {"port": 7090}
+    reg["gone"] = {"path": str(tmp_path / "gone"), "port": 7091}
+    return reg, roots
+
+
+def test_eligible_peers_drops_sensitive_and_broken_peers_and_keeps_the_rest(pair, tmp_path):
+    a, _b = pair
+    reg, _ = _registry(tmp_path, a)
+    eligible = peers.eligible_peers(reg, "a", a)
+    assert set(eligible) == {"a", "plain", "friend", "noconfig", "nopath", "gone"}
+    assert "secret" not in eligible and "bad" not in eligible       # Review Focus 1
+
+
+def test_eligible_peers_without_an_own_id_admits_only_non_sensitive_peers(pair, tmp_path):
+    a, _b = pair
+    reg, _ = _registry(tmp_path, a)
+    nameless = make_wiki(tmp_path, "nameless")                      # never had an id made
+    reg["nameless"] = {"path": str(nameless), "port": 7099}
+    eligible = peers.eligible_peers(reg, "nameless", nameless)
+    assert "friend" not in eligible and "plain" in eligible and "nameless" in eligible
+    assert not (nameless / ".synthadoc" / "wiki_id").exists()      # reading never makes an id
+
+
+def test_peer_headers_only_for_linked_loopback_peers(pair, tmp_path):
+    a, b = pair
+    c = make_wiki(tmp_path, "c")
+    peers.link(a, b)
+    reg = {"a": {"path": str(a), "port": 1}, "b": {"path": str(b), "port": 2},
+           "c": {"path": str(c), "port": 3}, "nopath": {"port": 4}}
+    out = peers.peer_headers(a, reg, "a", allow_plain_http=False)
+    key = peers.load_keys(a, [paths.ensure_wiki_id(b)])[paths.ensure_wiki_id(b)].reveal().decode()
+    assert out["b"] == {"Authorization": f"Bearer {key}"}
+    assert out["c"] == {} and out["nopath"] == {} and out["a"] == {}
+
+
+def test_peer_headers_withholds_a_key_from_a_remote_host_unless_allow_plain_http(pair):
+    a, b = pair
+    peers.link(a, b)
+    reg = {"b": {"path": str(b), "port": 2, "host": "192.0.2.1"}}
+    assert peers.peer_headers(a, reg, "a", allow_plain_http=False)["b"] == {}
+    assert "Authorization" in peers.peer_headers(a, reg, "a", allow_plain_http=True)["b"]
+
+
+def test_a_moved_folder_with_a_new_id_finds_no_key(pair, tmp_path):
+    a, b = pair
+    peers.link(a, b)
+    (b / ".synthadoc" / "wiki_id").write_text("11111111-2222-3333-4444-555555555555\n")
+    reg = {"b": {"path": str(b), "port": 2}}
+    assert peers.peer_headers(a, reg, "a", allow_plain_http=False)["b"] == {}

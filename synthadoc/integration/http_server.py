@@ -525,12 +525,19 @@ def _make_cross_wiki_agent(app: FastAPI) -> "CrossWikiQueryAgent":
     own_wiki_name = orch._root.name
     provider = make_provider("query", orch._cfg)
     gap_score_threshold = getattr(getattr(orch._cfg, "query", None), "gap_score_threshold", 2.0)
+
+    async def own_retrieve(question: str, sub_questions: list[str]) -> dict:
+        return await retrieve_pages(orch, question, sub_questions, 10)
+
     return CrossWikiQueryAgent(
         provider=provider,
         registry=registry,
         own_wiki_name=own_wiki_name,
         orchestrator=orch,
         gap_score_threshold=gap_score_threshold,
+        wiki_root=orch._root,
+        own_retrieve=own_retrieve,
+        allow_plain_http=bool(getattr(orch._cfg.server, "allow_plain_http", False)),
     )
 
 
@@ -539,11 +546,12 @@ async def _cw_fetch_peer_epochs(
     own_wiki_name: str,
     own_epoch: int,
     http_timeout: float = 5.0,
+    headers: dict[str, dict[str, str]] | None = None,
 ) -> dict[str, int]:
     """Return {wiki_name: epoch} for all registered wikis.
 
     The coordinator's epoch is read directly (no HTTP).  All peer epochs are
-    fetched in parallel via GET /epoch.  Any offline peer gets epoch -1, which
+    fetched in parallel via GET /epoch.  Any peer that is offline, not linked or refusing gets epoch -1, which
     produces a distinct cache key so its offline state is itself cached and a
     returning-online peer immediately gets a fresh key.
     """
@@ -556,7 +564,7 @@ async def _cw_fetch_peer_epochs(
     async def _fetch_one(name: str, base_url: str) -> tuple[str, int]:
         try:
             async with _httpx.AsyncClient(timeout=http_timeout) as client:
-                resp = await client.get(f"{base_url}/epoch")
+                resp = await client.get(f"{base_url}/epoch", headers=(headers or {}).get(name) or None)
                 resp.raise_for_status()
                 return name, int(resp.json().get("epoch", -1))
         except Exception:
@@ -1460,6 +1468,12 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
                     pass
 
             registry = read_registry_all()
+            # Only wikis that allow this one, and each peer's key (blocking: off the loop).
+            registry = await _asyncio.to_thread(
+                peers.eligible_peers, registry, _orch._root.name, _orch._root)
+            _peer_hdrs = await _asyncio.to_thread(
+                peers.peer_headers, _orch._root, registry, _orch._root.name,
+                allow_plain_http=bool(getattr(_orch._cfg.server, "allow_plain_http", False)))
             _qcfg = _orch._cfg.agents.resolve("query")
             _cw_model = f"{_qcfg.provider}/{_qcfg.model}"
 
@@ -1468,7 +1482,7 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
             # history — history only matters for genuine follow-ups, which have different
             # question text and thus a different key anyway.
             _peer_epochs = await _cw_fetch_peer_epochs(
-                registry, _orch._root.name, _orch._wiki_epoch)
+                registry, _orch._root.name, _orch._wiki_epoch, headers=_peer_hdrs)
             _cache_key = _cw_cache_key(q, _peer_epochs, _cw_model)
             _cached = None if no_cache else await _cw_cache_read(_cache_key, _orch)
             if _cached is not None:
