@@ -22,6 +22,8 @@ ALLOWED = {
     "integration/http_server.py":
         "peer /epoch calls to registry wikis (loopback by design)",
     "cli/_http.py": "CLI talking to its own server on loopback",
+    "cli/_credentials.py":
+        "CLI asking its own admin listener on loopback to prove it holds the admin key, ignoring proxy settings",
     "cli/_wiki.py": "CLI health probe of its own server on loopback",
     "cli/export.py": "CLI talking to its own server on loopback",
     "cli/status.py": "CLI talking to its own server on loopback",
