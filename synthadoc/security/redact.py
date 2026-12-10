@@ -36,11 +36,16 @@ _PARAM_RE = re.compile(r"""([?&;#])([A-Za-z0-9_.\-]{1,40})=([^&#\s"'<>]*)""")
 # A quoted value is masked whole, spaces and punctuation included: a passphrase such as
 # {"password": "correct horse battery"} must not leave its later words behind. A quote that
 # is never closed masks to the end of the line. An unquoted value stops at a delimiter.
+# The name may carry up to three leading words (new_password, session_token, x-csrf-token):
+# "_" is a word character, so a plain word boundary before "password" never matched inside
+# them. Both the prefix and the quote are bounded, so matching stays linear. The quote may be
+# backslash-escaped (a JSON document inside a JSON string: {"body": "{\"password\": ...}"}).
+# input_value is what pydantic's validation errors call the rejected input.
 _KV_RE = re.compile(
-    r"""(?i)\b(password|passwd|pwd|secret|client_secret|api[_-]?key|apikey|access_token|"""
-    r"""refresh_token|auth_token|token)(["']?\s*[=:]\s*)("""
-    r"""(?P<q>["'])""" + _NOT_MASKED + r"""(?:(?!(?P=q))[^\\\r\n]|\\.)*(?P=q)?"""
-    r"""|""" + _NOT_MASKED + r"""[^\s,;&"'}\]]+)""")
+    r"""(?i)(?<![A-Za-z0-9])((?:[A-Za-z0-9]{1,20}[_-]){0,3}(?:password|passwd|pwd|secret|"""
+    r"""api[_-]?key|apikey|token|input_value))(\\?["']?\s*[=:]\s*)("""
+    r"""(?P<q>\\?["'])""" + _NOT_MASKED + r"""(?:(?!(?P=q))(?:[^\\\r\n]|\\.))*(?P=q)?"""
+    r"""|""" + _NOT_MASKED + r"""[^\s,;&"'}\]\\][^\s,;&"'}\]]*)""")   # not a backslash first: that is an escaped quote
 
 # Display/log masking: broad on purpose, over-redacting a log line is harmless.
 _BROAD_PARAMS = frozenset({
@@ -111,7 +116,7 @@ def _mask_kv(match: "re.Match[str]") -> str:
     quote, value = match.group("q"), match.group(3)
     if quote is None:
         return head + _MASK
-    closed = len(value) > 1 and value.endswith(quote)
+    closed = len(value) > len(quote) and value.endswith(quote)
     return head + quote + _MASK + (quote if closed else "")
 
 
@@ -122,10 +127,12 @@ def redact_text(text: Any) -> Any:
     out = _USERINFO_RE.sub(lambda m: m.group(1) + _MASK + "@", text)
     out = _HEADER_RE.sub(lambda m: m.group(1) + m.group(2) + _MASK, out)
     out = _BEARER_RE.sub(lambda m: m.group(1) + _MASK, out)
+    out = _PARAM_RE.sub(_mask_param, out)
+    # Before the token shapes: a quoted password that begins with a key-shaped string must be
+    # masked whole, not have its first word replaced and the rest left behind.
+    out = _KV_RE.sub(_mask_kv, out)
     for pattern in _TOKEN_PATTERNS:
         out = pattern.sub(_MASK, out)
-    out = _PARAM_RE.sub(_mask_param, out)
-    out = _KV_RE.sub(_mask_kv, out)
     for secret in _snapshot:
         if secret in out:
             out = out.replace(secret, _MASK)
