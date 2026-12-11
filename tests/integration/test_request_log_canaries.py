@@ -6,6 +6,9 @@ Canaries go in every place a credential travels (Authorization, Cookie, the CSRF
 API-key header, a body, a body that fails validation), and every record of every logger is
 searched whole: message, arguments, traceback and extra fields. No redacting filter is
 installed here, so this proves the values are never logged, not that they are masked.
+
+The session and CSRF tokens the server issues are searched for too: they do not exist until
+sign-in, so they are not canaries, and each is used again before the search.
 """
 from __future__ import annotations
 
@@ -15,6 +18,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from synthadoc.auth.admin_key import ensure_admin_key
+from synthadoc.auth.session_token import parse_session_token
 from synthadoc.auth.store import AuthStore
 from synthadoc.integration.http_server import create_app
 from synthadoc.integration.listeners import ListenerMark
@@ -107,14 +111,41 @@ def _send_everything(client, real_key) -> list:
     return responses
 
 
+def _sign_in_and_use_the_session(public, client) -> dict:
+    """Sign in (only the public listener offers it), then send the issued session and CSRF
+    token to *client*. Returns the issued values, which no log record may hold."""
+    signed_in = public.post("/auth/login", json={"username": "alice", "password": PASSWORD})
+    public.cookies.clear()
+    assert signed_in.status_code == 200, signed_in.text
+    cookie = signed_in.headers["set-cookie"].split(";", 1)[0]
+    token = cookie.split("=", 1)[1]
+    csrf = signed_in.json()["csrf_token"]
+    session = {"Cookie": cookie, "Sec-Fetch-Site": "same-origin"}
+
+    me = client.get("/auth/me", headers=session)
+    client.cookies.clear()
+    if client is public:
+        assert me.status_code == 200, "the session was not accepted, so its use proves nothing"
+    unsafe = {**session, "Origin": str(client.base_url).rstrip("/"), "X-CSRF-Token": csrf}
+    client.post("/query", headers=unsafe, json={"question": [token]})   # fails validation
+    client.post("/auth/logout", headers=unsafe)
+    client.cookies.clear()
+    return {"issued session token": token, "issued session secret": parse_session_token(token)[1],
+            "issued CSRF token": csrf}
+
+
 @pytest.mark.parametrize("listener", ["public", "admin"])
 def test_no_credential_reaches_any_log_record(served, everything, listener):
     client, real_key = served[listener]
+    issued = _sign_in_and_use_the_session(served["public"][0], client)
     responses = _send_everything(client, real_key)
 
     assert everything.records, "nothing was captured, so the test would prove nothing"
     logged = "\n".join(everything.records)
     secret = real_key.rsplit("_", 1)[-1]             # the secret part, without the key id
+    # Issued values come back from sign-in by design, so only the log is searched for them.
+    for name, value in issued.items():
+        assert value not in logged, f"the {name} is in a log record"
     for name, value in {"password": PASSWORD, "bearer": BEARER, "cookie": COOKIE, "csrf": CSRF,
                         "api-key header": APIKEY, "real key": real_key, "real secret": secret}.items():
         assert value not in logged, f"the {name} is in a log record"
