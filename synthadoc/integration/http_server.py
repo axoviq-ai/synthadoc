@@ -1179,15 +1179,25 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
             )
         )
 
+        # Warns at start and then daily about keys with 14 days or less left.
+        key_watch = None
+        if cfg.auth.enforce:
+            from synthadoc.auth import key_age
+            key_watch = asyncio.create_task(key_age.watch_expiring_keys(wiki_root))
+
         try:
             yield
         finally:
             worker.cancel()
             scheduler.cancel()
             scan_loop.cancel()
+            if key_watch is not None:
+                key_watch.cancel()
             try:
                 await asyncio.wait_for(
-                    asyncio.gather(worker, scheduler, scan_loop, return_exceptions=True),
+                    asyncio.gather(worker, scheduler, scan_loop,
+                                   *([key_watch] if key_watch is not None else []),
+                                   return_exceptions=True),
                     timeout=5.0,
                 )
             except asyncio.TimeoutError:  # pragma: no cover
