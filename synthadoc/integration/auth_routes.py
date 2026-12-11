@@ -27,7 +27,8 @@ from synthadoc.auth.password_policy import PolicyError
 from synthadoc.auth.principal import principal_of
 from synthadoc.auth.session_token import cookie_name, csrf_token, parse_session_token
 from synthadoc.auth.throttle import SignInThrottle
-from synthadoc.auth.transport import request_is_https, sign_in_transport_ok
+from synthadoc.auth.transport import (bounded_text, client_address, request_is_https,
+                                      sign_in_transport_ok)
 
 logger = logging.getLogger(__name__)
 
@@ -112,7 +113,7 @@ def register_auth_routes(app: FastAPI, *, enforce: bool, session_auth: Optional[
         return not enforce or session_auth is None
 
     def address_of(request: Request) -> Optional[str]:
-        return request.client.host if request.client else None
+        return client_address(request.scope, proxy_names=proxy_names)
 
     def session_response(request: Request, user, token: str, wiki_id: str) -> JSONResponse:
         parsed = parse_session_token(token)
@@ -140,7 +141,8 @@ def register_auth_routes(app: FastAPI, *, enforce: bool, session_auth: Optional[
                                     allow_plain_http=allow_plain_http):
             return _json(403, NEEDS_HTTPS)
         if public_post_refusal(request.scope, proxy_names=proxy_names) is not None:
-            failed("sign-in refused: request from another origin (%s)", address_of(request))
+            failed("sign-in refused: request from another origin (%s)",
+                   bounded_text(address_of(request)))
             return _json(403, FORBIDDEN)
         if not request.headers.get("content-type", "").split(";")[0].strip().lower() == "application/json":
             return _json(415, {"detail": "Content-Type must be application/json"})
@@ -182,7 +184,7 @@ def register_auth_routes(app: FastAPI, *, enforce: bool, session_auth: Optional[
             return _json(503, UNAVAILABLE)
         if outcome != "ok":
             failed("sign-in failed for %s from %s (%d failures for this name)", _shown(username),
-                   address, throttle.account_failures(username))
+                   bounded_text(address), throttle.account_failures(username))
             return _json(401, INVALID_LOGIN)
         throttle.release(username, address)
         return session_response(request, user, token, wiki_id)
