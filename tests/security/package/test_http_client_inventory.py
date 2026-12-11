@@ -28,6 +28,7 @@ ALLOWED = {
     "cli/export.py": "CLI talking to its own server on loopback",
     "cli/status.py": "CLI talking to its own server on loopback",
     "cli/stop.py": "CLI talking to its own server on loopback",
+    "cli/retract.py": "CLI talking to its own server on loopback (with a local fallback when none is running)",
     "cli/web.py": "CLI probing its own web UI on loopback",
     "cli/plugin.py": "CLI downloading release assets from a fixed GitHub URL on the operator's machine",
     "providers/ollama.py": "operator-configured provider URL, not user input",
