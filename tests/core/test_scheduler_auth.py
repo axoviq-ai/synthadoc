@@ -414,7 +414,7 @@ async def test_passing_entry_with_enforcement_on_dispatches_in_process_not_subpr
     """Once enforcement is on, a passing entry is never a subprocess attempt — even one
     that would have succeeded there too (step 7 design doc rev. 3/4: 'nothing runs as a
     subprocess once enforcement is on')."""
-    from unittest.mock import AsyncMock, patch
+    from unittest.mock import AsyncMock, MagicMock, patch
     from synthadoc.core.scheduler import _run_scheduled_job
 
     sched = Scheduler(wiki="w", wiki_root=str(tmp_path), enforce=True)
@@ -423,7 +423,7 @@ async def test_passing_entry_with_enforcement_on_dispatches_in_process_not_subpr
 
     audit_db = AsyncMock()
     orch = _mock_orch()
-    with patch("asyncio.create_subprocess_exec", AsyncMock()) as mock_exec:
+    with patch("synthadoc.core.scheduler._start_process", MagicMock()) as mock_exec:
         await _run_scheduled_job(entry, "w", tmp_path, audit_db, job_timeout_seconds=30,
                                  enforce=True, orch=orch)
     mock_exec.assert_not_called()
@@ -433,7 +433,7 @@ async def test_passing_entry_with_enforcement_on_dispatches_in_process_not_subpr
 async def test_enforcement_on_without_orch_skips_rather_than_subprocessing(tmp_path):
     """orch=None with enforcement on and a passing entry is a wiring bug, not a reason to
     fall back to the subprocess path (which would 401 anyway)."""
-    from unittest.mock import AsyncMock, patch
+    from unittest.mock import AsyncMock, MagicMock, patch
     from synthadoc.core.scheduler import _run_scheduled_job
 
     sched = Scheduler(wiki="w", wiki_root=str(tmp_path), enforce=True)
@@ -441,7 +441,7 @@ async def test_enforcement_on_without_orch_skips_rather_than_subprocessing(tmp_p
     entry = _raw(tmp_path)[0]
 
     audit_db = AsyncMock()
-    with patch("asyncio.create_subprocess_exec", AsyncMock()) as mock_exec:
+    with patch("synthadoc.core.scheduler._start_process", MagicMock()) as mock_exec:
         await _run_scheduled_job(entry, "w", tmp_path, audit_db, job_timeout_seconds=30,
                                  enforce=True, orch=None)
     mock_exec.assert_not_called()
@@ -453,11 +453,11 @@ async def test_enforcement_on_without_orch_skips_rather_than_subprocessing(tmp_p
 # ------------------------------------------------------------------
 
 async def test_non_allowlisted_op_skipped_not_subprocessed_under_enforcement(tmp_path):
-    from unittest.mock import AsyncMock, patch
+    from unittest.mock import AsyncMock, MagicMock, patch
     from synthadoc.core.scheduler import _run_scheduled_job
     audit_db = AsyncMock()
     entry = {"id": "sched-x", "op": "backup the database", "cron": "0 2 * * *", "wiki": "w"}
-    with patch("asyncio.create_subprocess_exec", AsyncMock()) as mock_exec:
+    with patch("synthadoc.core.scheduler._start_process", MagicMock()) as mock_exec:
         await _run_scheduled_job(entry, "w", tmp_path, audit_db, job_timeout_seconds=30,
                                  enforce=True)
     mock_exec.assert_not_called()
@@ -465,12 +465,12 @@ async def test_non_allowlisted_op_skipped_not_subprocessed_under_enforcement(tmp
 
 
 async def test_untagged_entry_skipped_under_enforcement(tmp_path):
-    from unittest.mock import AsyncMock, patch
+    from unittest.mock import AsyncMock, MagicMock, patch
     from synthadoc.core.scheduler import _run_scheduled_job
     audit_db = AsyncMock()
     entry = {"id": "sched-x", "op": "lint run", "cron": "0 2 * * *", "wiki": "w",
              "creator": "local:local", "scopes": "admin,operate,read,write", "tag": ""}
-    with patch("asyncio.create_subprocess_exec", AsyncMock()) as mock_exec:
+    with patch("synthadoc.core.scheduler._start_process", MagicMock()) as mock_exec:
         await _run_scheduled_job(entry, "w", tmp_path, audit_db, job_timeout_seconds=30,
                                  enforce=True)
     mock_exec.assert_not_called()
@@ -484,9 +484,9 @@ async def test_entry_fires_as_subprocess_without_enforcement_regardless_of_tag(t
     audit_db = AsyncMock()
     mock_proc = MagicMock()
     mock_proc.returncode = 0
-    mock_proc.communicate = AsyncMock(return_value=(b"", b""))
+    mock_proc.communicate = MagicMock(return_value=(b"", b""))
     entry = {"id": "sched-x", "op": "backup the database", "cron": "0 2 * * *", "wiki": "w"}
-    with patch("asyncio.create_subprocess_exec", AsyncMock(return_value=mock_proc)) as mock_exec:
+    with patch("synthadoc.core.scheduler._start_process", MagicMock(return_value=mock_proc)) as mock_exec:
         await _run_scheduled_job(entry, "w", tmp_path, audit_db, job_timeout_seconds=30,
                                  enforce=False)
     mock_exec.assert_called_once()

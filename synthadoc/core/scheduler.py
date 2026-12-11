@@ -7,6 +7,7 @@ import json
 import logging
 import os
 import shlex
+import subprocess
 import sys
 import time
 import uuid
@@ -390,14 +391,6 @@ def _kill_proc(proc: object) -> None:
             pass
 
 
-async def _kill_and_drain_proc(proc: object) -> None:
-    """Kill a subprocess then wait for it to exit so pipe handles are released."""
-    _kill_proc(proc)
-    try:
-        await asyncio.wait_for(proc.wait(), timeout=5.0)  # type: ignore[union-attr]
-    except (asyncio.TimeoutError, ProcessLookupError):
-        pass
-
 
 def _int_option(value: Optional[str]) -> Optional[int]:
     """parse_schedulable already validated this is a positive integer at add/confirm
@@ -538,7 +531,7 @@ async def _run_scheduled_job(
                 parsed, orch, wiki_root, submitter, job_timeout_seconds)
         except Exception as exc:
             duration = time.monotonic() - t0
-            detail = redact_text(str(exc))
+            detail = redact_text(str(exc)) or type(exc).__name__
             await audit_db.record_scheduled_run_finish(run_id, "failed", duration, detail)
             logger.error("[schedule] %s  %s  failed: %s", run_id, op, detail)
             return
@@ -556,18 +549,18 @@ async def _run_scheduled_job(
         return
 
     proc = None
+    loop = asyncio.get_running_loop()
     try:
-        proc = await asyncio.create_subprocess_exec(
-            sys.executable, "-m", "synthadoc", "-w", wiki,
-            *shlex.split(op),
-            cwd=str(wiki_root),
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-            env={**os.environ, "PYTHONIOENCODING": "utf-8"},
-        )
-        stdout, stderr = await asyncio.wait_for(
-            proc.communicate(), timeout=job_timeout_seconds
-        )
+        # Not asyncio.create_subprocess_exec: the CLI runs the server on SelectorEventLoop on
+        # Windows (an IOCP deadlock fix), and that loop cannot start subprocesses; it raises a
+        # NotImplementedError with no message, which is how every scheduled job failed with an
+        # empty reason. A thread runs the process on any loop.
+        proc = await loop.run_in_executor(
+            None, _start_process,
+            [sys.executable, "-m", "synthadoc", "-w", wiki, *shlex.split(op)],
+            str(wiki_root), {**os.environ, "PYTHONIOENCODING": "utf-8"})
+        stdout, stderr = await loop.run_in_executor(
+            None, _wait_for_process, proc, job_timeout_seconds)
         duration = time.monotonic() - t0
         # Redact before truncating: a secret cut at the boundary would no longer match a pattern.
         out = _truncate_output(redact_text(stdout.decode(errors="replace").strip()) if stdout else "")
@@ -581,14 +574,13 @@ async def _run_scheduled_job(
                 err += f": {redact_text(stderr.decode(errors='replace').strip())[:300]}"
             await audit_db.record_scheduled_run_finish(run_id, "failed", duration, err, out)
             logger.warning("[schedule] %s  %s  %.1fs  failed (%s)", run_id, op, duration, err)
-    except asyncio.TimeoutError:
+    except subprocess.TimeoutExpired:     # _wait_for_process has already killed and drained it
         duration = time.monotonic() - t0
-        await _kill_and_drain_proc(proc)
         err = f"timed out after {job_timeout_seconds}s"
         await audit_db.record_scheduled_run_finish(run_id, "failed", duration, err)
         logger.warning("[schedule] %s  %s  %.1fs  %s", run_id, op, duration, err)
     except asyncio.CancelledError:
-        await _kill_and_drain_proc(proc)
+        _kill_proc(proc)                  # the thread waiting on it returns once it is gone
         duration = time.monotonic() - t0
         try:
             await audit_db.record_scheduled_run_finish(run_id, "cancelled", duration)
@@ -597,9 +589,26 @@ async def _run_scheduled_job(
         raise
     except Exception as exc:
         duration = time.monotonic() - t0
-        detail = redact_text(str(exc))
+        # Some exceptions have no message; the type is what says what went wrong.
+        detail = redact_text(str(exc)) or type(exc).__name__
         await audit_db.record_scheduled_run_finish(run_id, "failed", duration, detail)
         logger.error("[schedule] %s  %s  failed: %s", run_id, op, detail)
+
+
+def _start_process(argv: list, cwd: str, env: dict) -> "subprocess.Popen":
+    return subprocess.Popen(argv, cwd=cwd, env=env,
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+
+
+def _wait_for_process(proc: "subprocess.Popen", timeout: float) -> tuple:
+    """Output of *proc*; past *timeout* it is killed and its pipes drained, then
+    ``subprocess.TimeoutExpired`` is raised. Runs in a thread."""
+    try:
+        return proc.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.communicate()
+        raise
 
 
 # ------------------------------------------------------------------
