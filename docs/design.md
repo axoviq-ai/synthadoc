@@ -4653,12 +4653,20 @@ checked.
 
 #### What retract does not remove
 
-Retract masks values in place and never deletes. The original file in
-`raw_sources/`, git history, backups, and any copy already sent to an LLM
-provider are deliberately left untouched. A one-time backfill runs at the next
-server startup after upgrading, covering historical snapshots, citations, and
-sidecars for previously retracted pages; `synthadoc retract backfill` re-runs
-or checks it on demand. Neither backfill touches the items above.
+Retract masks values in place (the page's raw text, frontmatter included) and
+never deletes. Places deliberately left untouched include the original file in
+`raw_sources/`, git history, backups, any copy already sent to an LLM provider
+(no removal path exists for that), chat/query history (`chat_messages`), the
+citation-faithfulness cache, and the LLM response caches. A `claim_excerpt` is
+truncated, so a secret cut off at the excerpt boundary can leave a fragment
+shorter than the scanner's minimum pattern length, which stays visible.
+
+A one-time backfill runs at the next server startup after upgrading, covering
+historical snapshots, citations, and sidecars for previously retracted pages.
+Per-page failures are logged and skipped, and the one-time marker is still
+recorded, so a persistently failing page never blocks startup backfill forever;
+`synthadoc retract backfill` (equally per-page resilient) retries it and
+re-runs or checks the pass on demand. Neither backfill touches the items above.
 
 ---
 

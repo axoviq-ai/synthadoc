@@ -3563,9 +3563,15 @@ Matched lines are redacted the same way as built-in patterns.
 
 **What retract does not remove**
 
-Retract masks sensitive values in your wiki pages; it does not delete anything. The original file in `raw_sources/`, git history, backups, and any copy already sent to an LLM provider are not touched. This is by design, not a gap — if any of those also contain the value, remove it there directly.
+Retract masks sensitive values in your wiki pages (frontmatter and body), their lifecycle snapshots, their claim citations, and their sidecars (the extracted text copies kept in `.synthadoc/extracted/`); it does not delete anything. Places it does not touch include:
 
-Upgrading Synthadoc automatically backfills the historical snapshots, citations, and sidecar files for every page ever retracted, once, at the next server startup. You can also re-run or check that pass on demand with `synthadoc retract backfill`. Neither backfill touches the items listed above.
+- the original file in `raw_sources/`, git history, and backups — if any of those also contain the value, remove it there directly;
+- any copy already sent to an LLM provider — there is no removal path for this from Synthadoc;
+- chat and query history (the `chat_messages` table in `.synthadoc/audit.db`), the citation-faithfulness cache (`.synthadoc/faithfulness-cache.json`, whose verdict reasons can quote a claim), and the LLM response caches.
+
+A citation excerpt is a short, truncated copy of the claim. If the cut falls inside a secret, the remaining fragment may be too short for the scanner's patterns to recognise (for example, an API key value must be at least 20 characters), so part of the value can stay visible in that excerpt.
+
+Upgrading Synthadoc automatically backfills the historical snapshots, citations, and sidecar files for every page ever retracted, once, at the next server startup. If that pass cannot process a particular page it skips it, logs a warning, and continues; run `synthadoc retract backfill` to retry it. You can also re-run or check that pass on demand with the same command. Neither backfill touches the places listed above.
 
 ## Citation quality
 
