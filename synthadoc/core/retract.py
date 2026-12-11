@@ -274,15 +274,32 @@ async def _mask_sidecars_for_sources(
 async def _mask_historical_artifacts(
     store: "WikiStorage", audit_db: "AuditDB", wiki_root: Path,
     scanner: "SensitiveScanner", slug: str,
+    sources: "list[SourceRef] | None" = None,
 ) -> tuple[int, int, int]:
     """Mask slug's snapshots, citations, and sidecar(s) regardless of whether its
-    current page body still matches. Sidecar step is skipped if the page is gone."""
+    current page body still matches. Sidecar step is skipped if there's no page
+    and no sources were passed in.
+
+    *sources* lets a caller that already holds the page's PRE-mask sources (because
+    it is about to rewrite — or just rewrote — the page's raw text itself) pass
+    them in directly, instead of this function re-reading the page via
+    store.read_page(). That matters because a caller who writes the masked page
+    before calling this would otherwise have this function re-read the
+    ALREADY-masked page, which could see a corrupted sources[].file path if the
+    masking pass happened to touch that frontmatter field itself (e.g. a source
+    filename whose digits coincidentally match a sensitive-data pattern). When
+    *sources* is omitted, it's derived fresh via store.read_page(slug), which is
+    correct for callers (the backfill paths) that never rewrite the page
+    themselves, so there's no corruption risk for them to guard against.
+    """
     snapshots_masked = await audit_db.mask_content_snapshots(slug, scanner)
     citations_masked = await audit_db.mask_claim_citations(slug, scanner)
-    page = store.read_page(slug)
+    if sources is None:
+        page = store.read_page(slug)
+        sources = page.sources if page is not None else None
     sidecars_masked = 0
-    if page is not None:
-        sidecars_masked = await _mask_sidecars_for_sources(wiki_root, page.sources, scanner)
+    if sources is not None:
+        sidecars_masked = await _mask_sidecars_for_sources(wiki_root, sources, scanner)
     return snapshots_masked, citations_masked, sidecars_masked
 
 
@@ -415,6 +432,9 @@ async def apply_retract(
         masked, lines_changed = scanner.mask_page(slug, raw, matches)
         if lines_changed == 0:
             continue
+        # Capture sources before write_raw_text can corrupt sources[].file
+        # (the mask may rewrite that frontmatter value; see _mask_historical_artifacts).
+        page_before_mask = store.read_page(slug)
         store.write_raw_text(slug, masked)
         result.pages_masked += 1
         result.lines_changed += lines_changed
@@ -434,6 +454,7 @@ async def apply_retract(
         try:
             snaps, cites, sidecars = await _mask_historical_artifacts(
                 store, audit_db, wiki_root, scanner, slug,
+                sources=page_before_mask.sources if page_before_mask is not None else None,
             )
             result.snapshots_masked += snaps
             result.citations_masked += cites

@@ -457,6 +457,87 @@ async def test_apply_retract_preserves_unmodeled_frontmatter_keys(tmp_path):
     assert raw == original.replace(_SECRET, "[REDACTED]")
 
 
+# A source filename whose 9-digit run coincidentally matches the SSN pattern
+# (area 123, group 45, serial 6789 — none of the regex's excluded values).
+_SSN_LIKE_SOURCE = "raw_sources/invoice-123456789.pdf"
+
+
+@pytest.mark.asyncio
+async def test_apply_retract_masks_sidecar_when_mask_corrupts_sources_file(tmp_path):
+    """When the raw-text mask rewrites a ``sources[].file`` frontmatter value
+    (here an SSN-like digit run in the filename), the sidecar step must still
+    resolve the sidecar from the PRE-mask source path. Otherwise it would look
+    for ``invoice-[REDACTED].txt``, find nothing, and leave the real secret in
+    the real sidecar forever."""
+    from synthadoc.core.retract import apply_retract
+    from synthadoc.storage.log import AuditDB
+    from synthadoc.storage.wiki import LifecycleState, SourceRef, WikiPage, WikiStorage
+
+    wiki_root = tmp_path
+    store = WikiStorage(wiki_root / "wiki")
+    audit_db = AuditDB(wiki_root / ".synthadoc" / "audit.db")
+    await audit_db.init()
+    store.write_page("invoice", WikiPage(
+        title="Invoice", tags=[], content=f"api_key: {_SECRET}\nMore text.",
+        status=LifecycleState.ACTIVE, confidence="high",
+        sources=[SourceRef(file=_SSN_LIKE_SOURCE, hash="h", size=1, ingested="2026-01-01")],
+    ))
+    assert _SSN_LIKE_SOURCE in store.read_raw_text("invoice")
+    extracted_dir = wiki_root / ".synthadoc" / "extracted"
+    extracted_dir.mkdir(parents=True)
+    sidecar = extracted_dir / "invoice-123456789.txt"
+    sidecar.write_text(f"Full text with api_key: {_SECRET} inside.", encoding="utf-8")
+
+    result = await apply_retract(store, audit_db, wiki_root, _scanner(), ["invoice"])
+
+    assert result.pages_masked == 1
+    # The frontmatter sources[].file value was itself scanned and masked.
+    page = store.read_page("invoice")
+    assert page.sources[0].file == "raw_sources/invoice-[REDACTED].pdf"
+    # Regression: the sidecar was resolved from the pre-mask path and masked.
+    assert result.sidecars_masked == 1
+    assert _SECRET not in sidecar.read_text(encoding="utf-8")
+
+
+@pytest.mark.asyncio
+async def test_backfill_slugs_derives_sources_from_current_page(tmp_path):
+    """Backfill callers never rewrite the page, so _mask_historical_artifacts()
+    called without ``sources`` must still derive them via read_page() and mask
+    the sidecar — and must leave the page file itself untouched."""
+    from synthadoc.core.retract import _backfill_slugs, _mask_historical_artifacts
+    from synthadoc.storage.log import AuditDB
+    from synthadoc.storage.wiki import LifecycleState, SourceRef, WikiPage, WikiStorage
+
+    wiki_root = tmp_path
+    store = WikiStorage(wiki_root / "wiki")
+    audit_db = AuditDB(wiki_root / ".synthadoc" / "audit.db")
+    await audit_db.init()
+    store.write_page("invoice", WikiPage(
+        title="Invoice", tags=[], content="api_key: [REDACTED]",
+        status=LifecycleState.ACTIVE, confidence="high",
+        sources=[SourceRef(file=_SSN_LIKE_SOURCE, hash="h", size=1, ingested="2026-01-01")],
+    ))
+    raw_before = store.read_raw_text("invoice")
+    extracted_dir = wiki_root / ".synthadoc" / "extracted"
+    extracted_dir.mkdir(parents=True)
+    sidecar = extracted_dir / "invoice-123456789.txt"
+    sidecar.write_text(f"Full text with api_key: {_SECRET} inside.", encoding="utf-8")
+
+    snaps, cites, sidecars, failed = await _backfill_slugs(
+        store, audit_db, wiki_root, _scanner(), ["invoice"],
+    )
+
+    assert (snaps, cites, sidecars, failed) == (0, 0, 1, 0)
+    assert _SECRET not in sidecar.read_text(encoding="utf-8")
+    assert store.read_raw_text("invoice") == raw_before
+
+    # Direct call without ``sources`` on a now-clean sidecar: same derivation path,
+    # nothing left to mask.
+    assert await _mask_historical_artifacts(
+        store, audit_db, wiki_root, _scanner(), "invoice",
+    ) == (0, 0, 0)
+
+
 # ---------------------------------------------------------------------------
 # _mask_historical_artifacts
 # ---------------------------------------------------------------------------
