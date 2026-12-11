@@ -44,6 +44,8 @@ _BY_SCOPE: dict[str, tuple[str, ...]] = {
         "GET /audit/citations/faithfulness/cache",
         "POST /lifecycle/transition", "POST /pages/{slug}/rollback",
         "POST /pages/{slug}/snapshot", "POST /audit/citations/faithfulness", "POST /export",
+        # Masks a page and everywhere its value was cached — same trust level as rollback.
+        "POST /retract/apply",
     ),
     "admin": (
         "POST /shutdown", "GET /registry",

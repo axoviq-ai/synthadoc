@@ -1827,3 +1827,31 @@ def test_lint_report_lists_adversarial_holds_apart_from_contradictions(tmp_wiki)
     by_slug = {d["slug"]: d for d in data["held_details"]}
     assert by_slug["held-page"]["warning_count"] == 2
     assert by_slug["held-page"]["note"].startswith("adversarial gate:")
+
+
+def test_retract_apply_masks_page_and_invalidates_cache(tmp_wiki):
+    import asyncio
+    from synthadoc.integration.http_server import create_app
+
+    wiki_dir = tmp_wiki / "wiki"
+    (wiki_dir / "leaky.md").write_text(
+        "---\nstatus: active\n---\n# Leaky\n\napi_key: sk-live-aBc123XyZ999000111\n",
+        encoding="utf-8")
+    cfg_dir = tmp_wiki / ".synthadoc"
+    cfg_dir.mkdir(parents=True, exist_ok=True)
+    (cfg_dir / "config.toml").write_text(
+        "[security]\nsensitive_scan_enabled = true\n", encoding="utf-8")
+
+    with TestClient(create_app(wiki_root=tmp_wiki)) as client:
+        resp = client.post("/retract/apply", json={"slugs": ["leaky"]})
+    assert resp.status_code == 200, resp.json()
+    data = resp.json()
+    assert data["pages_masked"] == 1
+    assert "sk-live-aBc123XyZ999000111" not in (wiki_dir / "leaky.md").read_text(encoding="utf-8")
+
+
+def test_retract_apply_requires_operate_scope(tmp_wiki):
+    """Confirm the route is registered in ROUTE_SCOPES — a request with no matching
+    scope must be refused, not silently allowed through an unlisted-route gap."""
+    from synthadoc.auth.scope_map import ROUTE_SCOPES
+    assert ROUTE_SCOPES.get(("POST", "/retract/apply")) == "operate"

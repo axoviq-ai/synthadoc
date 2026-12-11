@@ -425,6 +425,10 @@ class SnapshotRequest(BaseModel):
     reason: str = "manual edit detected by Obsidian plugin"
 
 
+class RetractApplyRequest(BaseModel):
+    slugs: list[str]
+
+
 class PurgeEventsRequest(BaseModel):
     keep_latest: Optional[int] = None
     before_date: Optional[str] = None
@@ -3055,6 +3059,25 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
             slug, req.content, TriggerSource.MANUAL_EDIT, req.reason
         )
         return {"slug": slug, "recorded": recorded}
+
+    @app.post("/retract/apply")
+    async def retract_apply(req: RetractApplyRequest):
+        """Mask leaked values in *slugs* everywhere they hide, then invalidate once.
+
+        Covers the page body, lifecycle snapshots, claim citations and ingest sidecars
+        via ``apply_retract()``. The cache is invalidated only when a page was masked.
+        """
+        from synthadoc.core.retract import SensitiveScanner, apply_retract
+        orch = app.state.orch
+        scanner = SensitiveScanner(orch._cfg.security)
+        result = await apply_retract(orch._store, orch._audit, orch._root, scanner, req.slugs)
+        if result.pages_masked > 0:
+            await orch.wiki_changed()
+        return {
+            "pages_masked": result.pages_masked, "lines_changed": result.lines_changed,
+            "snapshots_masked": result.snapshots_masked, "citations_masked": result.citations_masked,
+            "sidecars_masked": result.sidecars_masked,
+        }
 
     # ── Export ────────────────────────────────────────────────────────────────
     @app.post("/export")
