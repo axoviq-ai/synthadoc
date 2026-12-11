@@ -113,3 +113,27 @@ def test_an_admin_reading_someone_elses_session_is_recorded(served):
                       headers={"Authorization": "Bearer " + admin.key}).status_code == 200
     [(event, actor, meta)] = rows(wiki, "session_admin_read")
     assert actor == f"api_key:{admin.record.key_id}" and meta["session_id"] == sid
+
+
+def test_the_hour_summary_row_carries_the_real_count(tmp_wiki, tmp_path_factory, monkeypatch):
+    from synthadoc.auth.audit_mirror import SignInAuditGate
+    monkeypatch.setenv("SYNTHADOC_HOME", str(tmp_path_factory.mktemp("home") / "home"))
+    config = tmp_wiki / ".synthadoc" / "config.toml"
+    config.write_text((config.read_text() if config.exists() else "") + "\n[auth]\nenforce = true\n")
+    AuthStore.open(tmp_wiki).create_user("alice", "operator", GOOD, rules="length")
+    now = [1000.0]
+    monkeypatch.setattr("synthadoc.integration.auth_routes.SignInAuditGate",
+                        lambda: SignInAuditGate(clock=lambda: now[0]))
+
+    def fail_from(address, name):
+        with TestClient(app, base_url="https://localhost:7070", client=(address, 50000)) as other:
+            other.post("/auth/login", json={"username": name, "password": "x"})
+
+    app = create_app(wiki_root=tmp_wiki)
+    with patch("synthadoc.core.orchestrator._make_query_provider", return_value=MagicMock()):
+        for n in range(1, 100):
+            fail_from(f"198.51.100.{n}", "ghost")           # 60 rows, then 39 left out
+        now[0] += 3601
+        fail_from("203.0.113.77", "ghost2")
+    finals = [m for _, _, m in rows(tmp_wiki, "signin_failed_suppressed") if m.get("final")]
+    assert [f["count"] for f in finals] == [39]

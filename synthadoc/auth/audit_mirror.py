@@ -76,12 +76,20 @@ class SignInAuditGate:
         self._hour_start = clock()
         self._rows = 0
         self._said = False
-        self.suppressed = 0                            # left out this hour (for the summary row)
+        self.suppressed = 0                            # left out this hour
+        self.carried = 0                               # left out in an hour that has ended
+
+    def take_carried(self) -> int:
+        """How many failures the hour that just ended left out, once; 0 if none or taken."""
+        with self._lock:
+            count, self.carried = self.carried, 0
+        return count
 
     def allow(self, address: str, name: str) -> Optional[str]:
         now = self._clock()
         with self._lock:
             if now - self._hour_start >= HOUR:
+                self.carried += self.suppressed
                 self._hour_start, self._rows, self._said, self.suppressed = now, 0, False, 0
             key = (address, name.lower())
             last = self._pairs.get(key)

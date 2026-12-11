@@ -66,7 +66,9 @@ def client_address(scope, *, proxy_names: Iterable[str]) -> Optional[str]:
     peer = str(client[0]) if client and client[0] else None
     if peer is None:
         return None
-    forwarded = header(scope, b"x-forwarded-for")
+    # Every line, in order: a proxy may add its own line instead of appending to the client's.
+    forwarded = ",".join(v.decode("latin-1") for k, v in scope.get("headers", [])
+                         if k.lower() == b"x-forwarded-for")
     listed = {name.lower() for name in proxy_names}
     if forwarded and is_loopback_address(peer) and host_name(scope) in listed:
         last = forwarded.split(",")[-1].strip()

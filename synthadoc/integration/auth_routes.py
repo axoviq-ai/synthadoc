@@ -200,12 +200,16 @@ def register_auth_routes(app: FastAPI, *, enforce: bool, session_auth: Optional[
             failed("sign-in failed for %s from %s (%d failures for this name)", _shown(username),
                    bounded_text(address), throttle.account_failures(username))
             verdict = failure_gate.allow(bounded_text(address), _shown(username))
+            carried = failure_gate.take_carried()
+            if carried:                                # the real total of the hour that ended
+                await record("signin_failed_suppressed", {"count": carried, "final": True}, None)
             if verdict == "row":
                 await record("signin_failed",
                              {"name": _shown(username), "address": bounded_text(address)}, None)
             elif verdict == "suppressed":
                 await record("signin_failed_suppressed",
-                             {"count": failure_gate.suppressed}, None)
+                             {"note": "further failed sign-ins this hour are counted, not recorded"},
+                             None)
             return _json(401, INVALID_LOGIN)
         throttle.release(username, address)
         await record("signin_ok", {"address": bounded_text(address)}, f"user:{user.user_id}")

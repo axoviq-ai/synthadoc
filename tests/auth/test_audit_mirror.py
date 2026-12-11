@@ -132,5 +132,8 @@ def test_the_gate_caps_rows_per_hour_then_says_so_once_per_hour():
     verdicts = [gate.allow(f"10.0.0.{n % 250}", f"user{n}") for n in range(200)]
     assert verdicts.count("row") == 60
     assert verdicts.count("suppressed") == 1 and verdicts[60] == "suppressed"
+    assert gate.take_carried() == 0                   # the hour is not over yet
     clock.now += 3601
     assert gate.allow("9.9.9.9", "late") == "row"
+    assert gate.take_carried() == 140                 # the real count of the hour just ended
+    assert gate.take_carried() == 0

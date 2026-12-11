@@ -62,3 +62,10 @@ def test_bounded_text_cuts_and_cleans():
     assert len(out) == 100
     assert all(ord(c) >= 32 and ord(c) != 127 for c in out)
     assert bounded_text(None) == "None"
+
+
+def test_separate_forwarded_for_lines_count_as_one_list():
+    """HAProxy-style proxies add their own header line; the client's line comes first."""
+    s = scope(peer="127.0.0.1")
+    s["headers"] += [(b"x-forwarded-for", b"1.1.1.1"), (b"x-forwarded-for", b"9.9.9.9")]
+    assert client_address(s, proxy_names=PROXY) == "9.9.9.9"
