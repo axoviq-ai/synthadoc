@@ -195,6 +195,10 @@ class ServerConfig:
     # Names a reverse proxy serves this wiki under, e.g. ["wiki.example.com"]. Requests from
     # the web console behind the proxy are accepted for these names.
     allowed_hosts: list[str] = field(default_factory=list)
+    # Web pages (full origins, e.g. "http://localhost:5173") that may call the API from a
+    # browser, in addition to the Obsidian plugin and this server's own names. With
+    # authentication on, the built-in dev-server origins are no longer allowed.
+    cors_origins: list[str] = field(default_factory=list)
 
     # Permit URL ingest and lint URL checks to reach private and loopback addresses
     # (intranet wikis, http://localhost docs). Cloud-metadata addresses and every local
@@ -491,6 +495,31 @@ def _parse_allowed_hosts(value: object) -> list[str]:
     return [v.lower() for v in value]
 
 
+def _parse_cors_origins(value: object) -> list[str]:
+    """``[server] cors_origins``: full origins (scheme, host, optional port), no wildcard."""
+    from urllib.parse import urlsplit
+    message = ('[server] cors_origins must be a list of full origins, for example '
+               '["https://wiki.example.com"], without a path or wildcard.')
+    if not isinstance(value, list):
+        raise ValueError(message)
+    found = []
+    for item in value:
+        if not isinstance(item, str) or not item or any(c in item for c in "*?#@ "):
+            raise ValueError(message)
+        try:
+            parts = urlsplit(item)
+            port = parts.port
+        except ValueError:
+            raise ValueError(message) from None
+        if (parts.scheme not in ("http", "https") or not parts.hostname
+                or parts.path not in ("", "/") or parts.query or parts.fragment):
+            raise ValueError(message)
+        host = parts.hostname.lower()
+        host = f"[{host}]" if ":" in host else host
+        found.append(f"{parts.scheme}://{host}" + (f":{port}" if port else ""))
+    return found
+
+
 def _parse_admin_host(value: object) -> str:
     if not isinstance(value, str) or not value.strip() or any(c in value for c in "/ @"):
         raise ValueError('[server] admin_host must be an address, for example "127.0.0.1".')
@@ -665,6 +694,7 @@ def _raw_to_config(raw: dict, source_has_agents: bool) -> Config:
         allow_external_paths=_parse_server_flag(
             sv, "allow_external_paths", "SYNTHADOC_ALLOW_EXTERNAL_PATHS"),
         allowed_hosts=_parse_allowed_hosts(sv.get("allowed_hosts", [])),
+        cors_origins=_parse_cors_origins(sv.get("cors_origins", [])),
         allow_private_urls=_parse_server_flag(
             sv, "allow_private_urls", "SYNTHADOC_ALLOW_PRIVATE_URLS"),
         trust_proxy_env=_parse_server_flag(

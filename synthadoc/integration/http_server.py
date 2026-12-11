@@ -1225,11 +1225,17 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
 
     from fastapi.middleware.cors import CORSMiddleware
     _port = cfg.server.port  # use the configured port, not a hardcoded default
+    # With authentication on, only the Obsidian plugin, this server's own names and what the
+    # operator listed; the usual dev-server ports stay open only while it is off.
     _origins = [
         "app://obsidian.md",
-        "http://localhost", "http://localhost:3000", "http://localhost:5173", f"http://localhost:{_port}",
-        "http://127.0.0.1", "http://127.0.0.1:3000", "http://127.0.0.1:5173", f"http://127.0.0.1:{_port}",
+        "http://localhost", f"http://localhost:{_port}",
+        "http://127.0.0.1", f"http://127.0.0.1:{_port}",
     ]
+    if not cfg.auth.enforce:
+        _origins += ["http://localhost:3000", "http://localhost:5173",
+                     "http://127.0.0.1:3000", "http://127.0.0.1:5173"]
+    _origins += [o for o in cfg.server.cors_origins if o not in _origins]
     # Outside authentication, inside CORS: applies with enforcement off too, and a refused
     # request never reaches a key check or a route.
     app.add_middleware(RequestGuard, allowed_origins=_origins,
