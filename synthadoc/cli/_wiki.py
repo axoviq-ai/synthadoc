@@ -52,6 +52,12 @@ def extract_purpose_summary(wiki_root: Path) -> str:
     return text[:500]
 
 
+def url_host(host: str) -> str:
+    """*host* as it is written in a URL: an IPv6 address goes in square brackets."""
+    host = str(host)
+    return f"[{host}]" if ":" in host and not host.startswith("[") else host
+
+
 def peer_base_url(entry: dict) -> str:
     """Return the base URL for a registry entry, e.g. 'http://192.0.2.1:7071'.
 
@@ -60,14 +66,14 @@ def peer_base_url(entry: dict) -> str:
     """
     host = entry.get("host", LOOPBACK_HOST)
     port = entry["port"]
-    return f"http://{host}:{port}"
+    return f"http://{url_host(host)}:{port}"
 
 
 def probe_port(port: int, timeout: float = 1.0) -> bool:
     """Return True if the synthadoc server at the given port responds to /health."""
     try:
         import httpx
-        httpx.get(f"http://{LOOPBACK_HOST}:{port}/health", timeout=timeout)
+        httpx.get(f"http://{LOOPBACK_HOST}:{port}/health", timeout=timeout, trust_env=False)
         return True
     except Exception:
         return False

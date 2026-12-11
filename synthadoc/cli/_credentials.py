@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from synthadoc.auth import admin_key
-from synthadoc.cli._wiki import LOOPBACK_HOST
+from synthadoc.cli._wiki import LOOPBACK_HOST, url_host
 from synthadoc.config import Config
 from synthadoc.security.secret_store import SecretStoreError, env_or_file
 
@@ -96,8 +96,8 @@ def target_for(wiki_root: Path, cfg: Config, *, allow_env: bool = True) -> Targe
     secret = admin_key.read_admin_key(wiki_root)
     if secret is None:
         raise NoCredential("This wiki requires a key and the CLI has none to send.")
-    admin = f"http://{cfg.server.admin_host}:{cfg.server.effective_admin_port}"
-    key = secret.reveal().decode("ascii")
+    admin = f"http://{url_host(cfg.server.admin_host)}:{cfg.server.effective_admin_port}"
+    key = admin_key.clean_key(secret.reveal())
     if not server_proves_key(admin, key):
         # Nothing is listening, or what is does not hold the key (a process that grabbed a
         # free port, an older server): the key is not sent. The request still goes out

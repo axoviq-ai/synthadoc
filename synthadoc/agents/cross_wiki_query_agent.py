@@ -357,7 +357,7 @@ class CrossWikiQueryAgent(BaseAgent):
                 knowledge_gap=True,
                 suggested_searches=[],
                 cacheable=False,
-                routing_warning=str(exc),
+                routing_warning="; ".join(warnings),   # never the provider's text
                 cross_wiki_offline=offline_wikis,
                 cross_wiki_searched=[n for n, _ in target_wikis],
             )
@@ -554,7 +554,8 @@ class CrossWikiQueryAgent(BaseAgent):
     ) -> _RetrieveResponse:
         import httpx
         payload = {"question": question, "sub_questions": sub_questions, "top_k": 10}
-        async with httpx.AsyncClient(timeout=self._http_timeout) as client:
+        async with httpx.AsyncClient(timeout=self._http_timeout,
+                                     trust_env=not peers.is_loopback_url(base_url)) as client:
             resp = await client.post(f"{base_url}/retrieve", json=payload, headers=headers or None)
             if resp.status_code in (401, 403):
                 # Not "offline": the peer is there and said no. With a key sent, the key was

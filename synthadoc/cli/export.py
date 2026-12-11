@@ -43,7 +43,8 @@ def export_cmd(
         body["context_pack"] = context_pack
 
     try:
-        resp = httpx.post(f"{url}/export", json=body, headers=headers or None, timeout=60)
+        resp = httpx.post(f"{url}/export", json=body, headers=headers or None, timeout=60,
+                          trust_env=False)
         resp.raise_for_status()
     except httpx.ConnectError:
         E.cli_error(E.SRV_NOT_RUNNING,

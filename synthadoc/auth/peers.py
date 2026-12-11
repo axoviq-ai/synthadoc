@@ -16,8 +16,10 @@ import secrets
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable, Optional
+from urllib.parse import urlsplit
 
 from synthadoc.auth import keys
+from synthadoc.auth.admin_key import clean_key
 from synthadoc.auth.store import AuthStore, cli_actor
 from synthadoc.security import paths
 from synthadoc.security.secret_store import (Secret, SecretRef, SecretStore, SecretStoreError,
@@ -87,6 +89,11 @@ def admits(policy: PeerPolicy, coordinator_id: Optional[str]) -> bool:
     if not policy.sensitive:
         return True
     return (not policy.unreadable) and coordinator_id is not None and coordinator_id in policy.allow
+
+
+def is_loopback_url(url: str) -> bool:
+    """Does *url* point at this machine? Such a call must not go through a proxy."""
+    return (urlsplit(url).hostname or "").lower() in _LOOPBACK
 
 
 def is_same_machine(entry: dict) -> bool:
@@ -266,5 +273,5 @@ def peer_headers(own_root: Path, registry: dict, own_name: str, *,
     for name, peer_id in ids.items():
         secret = keys_by_id.get(peer_id)
         if secret is not None:
-            out[name] = {"Authorization": "Bearer " + secret.reveal().decode("ascii", "replace")}
+            out[name] = {"Authorization": "Bearer " + clean_key(secret.reveal())}
     return out

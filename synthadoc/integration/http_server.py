@@ -557,13 +557,15 @@ async def _cw_fetch_peer_epochs(
     """
     import asyncio as _asyncio
     import httpx as _httpx
+    from synthadoc.auth.peers import is_loopback_url
     from synthadoc.cli._wiki import peer_base_url as _peer_base_url
 
     epochs: dict[str, int] = {own_wiki_name: own_epoch}
 
     async def _fetch_one(name: str, base_url: str) -> tuple[str, int]:
         try:
-            async with _httpx.AsyncClient(timeout=http_timeout) as client:
+            async with _httpx.AsyncClient(timeout=http_timeout,
+                                          trust_env=not is_loopback_url(base_url)) as client:
                 resp = await client.get(f"{base_url}/epoch", headers=(headers or {}).get(name) or None)
                 resp.raise_for_status()
                 return name, int(resp.json().get("epoch", -1))

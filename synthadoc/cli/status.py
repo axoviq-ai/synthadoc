@@ -57,7 +57,8 @@ def render_status_all(registry: dict) -> None:
                             url, headers = target.url, target.headers
                 except Exception:
                     pass                      # no credential or unreadable config: ask without
-                resp = httpx.get(f"{url}/status", headers=headers, timeout=2)
+                resp = httpx.get(f"{url}/status", headers=headers, timeout=2,
+                                 trust_env=False)
                 data = resp.json()
                 # Verify the running server is actually this wiki, not a different
                 # wiki that happens to share the same port number in the registry.

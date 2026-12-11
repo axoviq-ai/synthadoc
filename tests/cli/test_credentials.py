@@ -178,3 +178,24 @@ def test_a_proof_for_another_challenge_is_not_accepted_replay(monkeypatch):
     recorded = proof(key, "ab" * 32)                                     # an earlier exchange
     _answer(monkeypatch, lambda c: Reply(200, {"proof": recorded}))
     assert _credentials.server_proves_key("http://127.0.0.1:17070", key) is False
+
+
+@pytest.mark.parametrize("wrap", [lambda k: k + "\n", lambda k: "  " + k + "  ",
+                                  lambda k: chr(0xFEFF) + k], ids=["newline", "spaces", "bom"])
+def test_a_supplied_admin_key_is_cleaned_the_way_the_server_cleans_it(env, monkeypatch, wrap):
+    from synthadoc.auth.admin_key import generate_admin_key
+    key = generate_admin_key()
+    ensure_admin_key(env)                                     # makes the wiki id
+    monkeypatch.setenv("SYNTHADOC_SECRET_AUTH_ADMIN_KEY", wrap(key))
+    proved = []
+    monkeypatch.setattr(_credentials, "server_proves_key", lambda url, k: proved.append(k) or True)
+    t = target_for(env, cfg_for(env))
+    assert proved == [key] and t.headers == {"Authorization": "Bearer " + key}
+
+
+def test_an_ipv6_admin_host_is_bracketed_in_the_url(env, monkeypatch):
+    import httpx
+    ensure_admin_key(env)
+    monkeypatch.setattr(_credentials, "server_proves_key", lambda url, key: True)
+    t = target_for(env, cfg_for(env, '[auth]\nenforce = true\n[server]\nadmin_host = "::1"\n'))
+    assert t.url == "http://[::1]:17070" and httpx.URL(t.url).host == "::1"

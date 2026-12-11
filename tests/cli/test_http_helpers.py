@@ -214,8 +214,8 @@ def test_get_stream_default_timeout_uses_stream_timeout():
 
     captured = {}
 
-    def fake_client(timeout):
-        captured["timeout"] = timeout
+    def fake_client(timeout, trust_env):
+        captured.update(timeout=timeout, trust_env=trust_env)
         return mock_client
 
     with patch.object(_http_module, "_server_info",
@@ -223,7 +223,7 @@ def test_get_stream_default_timeout_uses_stream_timeout():
          patch.object(_http_module.httpx, "Client", side_effect=fake_client):
         list(_http_module.get_stream("my-wiki", "/query/stream"))
 
-    assert captured["timeout"] == 99
+    assert captured == {"timeout": 99, "trust_env": False}
 
 
 def test_get_stream_connect_error_exits():

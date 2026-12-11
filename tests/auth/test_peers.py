@@ -309,3 +309,14 @@ def test_a_corrupt_id_file_reads_as_no_id_instead_of_aborting(pair):
     a, b = pair
     (b / ".synthadoc" / "wiki_id").write_text("not-a-uuid")
     assert peers.linked(a, b).peer_id is None
+
+
+def test_a_peer_key_supplied_with_a_bom_or_newline_is_sent_clean(pair, monkeypatch):
+    a, b = pair
+    peers.link(a, b)
+    key = "sd_" + "a" * 12 + "_" + "b" * 64
+    from synthadoc.security import paths
+    name = "SYNTHADOC_SECRET_PEERS_" + paths.read_wiki_id(b).upper().replace("-", "_")
+    monkeypatch.setenv(name, chr(0xFEFF) + key + "\n")
+    out = peers.peer_headers(a, {"b": {"path": str(b), "port": 2}}, "a", allow_plain_http=False)
+    assert out["b"] == {"Authorization": "Bearer " + key}
