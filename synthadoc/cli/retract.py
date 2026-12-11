@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
@@ -25,6 +26,7 @@ retract_app = typer.Typer(
     help="Detect and redact sensitive data in wiki pages.",
 )
 console = Console()
+logger = logging.getLogger(__name__)
 
 
 # ---------------------------------------------------------------------------
@@ -273,18 +275,34 @@ def backfill_cmd(
                 raise typer.Exit(0)
         store = _get_store(wiki_root)
         total_snaps = total_cites = total_sidecars = 0
+        failed_count = 0
         for slug in slugs:
-            snaps, cites, sidecars = await _mask_historical_artifacts(
-                store, db, wiki_root, scanner, slug,
-            )
+            try:
+                snaps, cites, sidecars = await _mask_historical_artifacts(
+                    store, db, wiki_root, scanner, slug,
+                )
+            except Exception as exc:
+                logger.warning(
+                    "[retract] backfill: failed to mask historical artifacts "
+                    "for %s: %s — skipping", slug, exc,
+                )
+                failed_count += 1
+                continue
             total_snaps += snaps
             total_cites += cites
             total_sidecars += sidecars
-        console.print(
+        summary = (
             f"\n[bold green]Done.[/bold green] {total_snaps} snapshot(s), "
             f"{total_cites} citation(s), {total_sidecars} sidecar(s) redacted "
-            f"across {len(slugs)} previously-retracted page(s)."
         )
+        if failed_count:
+            summary += (
+                f"across {len(slugs) - failed_count} page(s) "
+                f"({failed_count} failed, see logs)."
+            )
+        else:
+            summary += f"across {len(slugs)} previously-retracted page(s)."
+        console.print(summary)
 
     asyncio.run(_run())
 

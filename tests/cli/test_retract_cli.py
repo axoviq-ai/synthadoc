@@ -584,3 +584,50 @@ def test_retract_backfill_abort_on_no(tmp_path):
         result = runner.invoke(retract_app, ["backfill", "-w", "wiki"], input="n\n")
     assert result.exit_code == 0
     assert "Aborted" in result.output
+
+
+def test_retract_backfill_continues_after_one_slug_fails(tmp_path):
+    """One slug's masking raising must not abort the whole backfill batch —
+    the other slug's counts still show up in the final summary, and the
+    output flags that something failed (mirrors apply_retract()'s own
+    per-slug failure isolation)."""
+    import asyncio
+    from synthadoc.storage.log import AuditDB
+
+    wiki_root = _make_wiki(tmp_path, {
+        "bad": "# Bad\n\napi_key: [REDACTED]\n",
+        "good": "# Good\n\napi_key: [REDACTED]\n",
+    })
+    db = AuditDB(wiki_root / ".synthadoc" / "audit.db")
+
+    async def _seed():
+        await db.init()
+        for slug in ("bad", "good"):
+            await db.record_retract_event(
+                slug=slug, matches_count=1, pattern_names=["api_key"], applied=True,
+            )
+
+    asyncio.run(_seed())
+
+    async def _fake_mask(store, audit_db, wiki_root_arg, scanner, slug):
+        if slug == "bad":
+            raise RuntimeError("boom")
+        return (1, 2, 3)
+
+    with patch("synthadoc.cli.retract._resolve_wiki_root", return_value=wiki_root), \
+         patch("synthadoc.cli.retract._load_wiki_config") as mock_cfg, \
+         patch(
+             "synthadoc.core.retract._mask_historical_artifacts",
+             new=AsyncMock(side_effect=_fake_mask),
+         ):
+        from synthadoc.config import SecurityConfig
+        mock_cfg.return_value = MagicMock(security=SecurityConfig(sensitive_scan_enabled=True))
+        result = runner.invoke(retract_app, ["backfill", "-w", "wiki", "--yes"])
+
+    assert result.exit_code == 0, result.output
+    # "good" slug's counts still reflected in the final summary.
+    assert "1 snapshot(s)" in result.output
+    assert "2 citation(s)" in result.output
+    assert "3 sidecar(s)" in result.output
+    # Output flags that one slug failed.
+    assert "fail" in result.output.lower()

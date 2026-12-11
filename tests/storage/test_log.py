@@ -357,6 +357,7 @@ async def test_list_sessions_multi_turn_collects_all_user_turns(tmp_path):
     assert len(result) == 1
     assert result[0]["questions"] == ["Q1", "Q2"]
     assert result[0]["turn_count"] == 2
+    assert result[0]["first_q"] == "Q1"
 
 
 @pytest.mark.asyncio
