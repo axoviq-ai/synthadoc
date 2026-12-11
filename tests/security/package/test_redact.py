@@ -230,6 +230,135 @@ def test_repeated_prefixes_run_in_linear_time():
     assert time.perf_counter() - start < 3.0
 
 
+# ---- names that end in a sensitive word, nested JSON, token-shaped passwords -----------
+
+@pytest.mark.parametrize("text, hidden", [
+    ('{"new_password": "hunter2 hunter3"}', "hunter2"),
+    ('{"current_password": "old pass phrase"}', "old pass"),
+    ("confirm_password=abc123xyz", "abc123xyz"),
+    ("session_token=sds_leakedvalue12345", "leakedvalue"),
+    ("csrf_token: abcdef123456", "abcdef123456"),
+    ("id_token=aaaa.bbbb.cccc", "aaaa"),
+    ("x-csrf-token: abcdef123456", "abcdef123456"),
+    ("input_value='my secret pass'", "my secret"),
+    ('input_value="my secret pass"', "my secret"),
+])
+def test_names_that_end_in_a_sensitive_word_are_masked(text, hidden):
+    out = redact_text(text)
+    assert hidden not in out and MASK in out
+
+
+def test_a_password_inside_a_json_string_is_masked_whole():
+    inner = '{"password": "a b c d"}'
+    import json
+    outer = json.dumps({"body": inner})            # the inner quotes are now backslash-escaped
+    out = redact_text(outer)
+    assert "a b c d" not in out and MASK in out
+    assert out.startswith('{"body": "{') and out.endswith('}"}')   # structure kept
+
+
+def test_a_quoted_password_that_begins_with_a_token_shape_is_masked_whole():
+    token = "sd_0123456789ab_" + "a" * 64
+    out = redact_text(f'password: "{token} tail words"')
+    assert "tail words" not in out and token not in out
+    assert out == f'password: "{MASK}"'
+
+
+@pytest.mark.parametrize("text", [
+    '{"new_password": "hunter2 hunter3"}',
+    "session_token=sds_leakedvalue12345 csrf_token: abcdef123456",
+    '{"body": "{\\"password\\": \\"a b c d\\"}"}',
+    'password: "sd_0123456789ab_' + "a" * 64 + ' tail words"',
+    "input_value='my secret pass'",
+])
+def test_the_new_patterns_are_idempotent(text):
+    once = redact_text(text)
+    assert redact_text(once) == once
+
+
+@pytest.mark.parametrize("text", [
+    "the password policy requires 12 characters",
+    "a token bucket limiter and a secret santa",
+    "new_password_policy: strict",
+    "tokenizer: wordpiece",
+])
+def test_ordinary_text_with_the_words_is_left_alone(text):
+    assert redact_text(text) == text
+
+
+@pytest.mark.parametrize("unit", ["new_password=", 'a_b_c_token: "', 'x-y-z-secret="\\"', "a-" * 5 + "password="])
+def test_prefixed_names_run_in_linear_time(unit):
+    start = time.perf_counter()
+    redact_text(unit * 30_000)
+    redact_text("a_" * 100_000 + "token")
+    redact_text("a-" * 100_000)
+    assert time.perf_counter() - start < 3.0, unit
+
+
+# ---- review follow-ups: backslashes, reprs, nested quotes, dict keys ------------
+
+@pytest.mark.parametrize("text", [
+    r"password=\Zebra9Leak",
+    r"password: \\Zebra9Leak",
+    r"token=\nZebra9Leak",
+])
+def test_an_unquoted_value_that_starts_with_a_backslash_is_masked(text):
+    out = redact_text(text)
+    assert "Zebra9Leak" not in out and MASK in out
+    assert redact_text(out) == out
+
+
+@pytest.mark.parametrize("shown", [
+    "{'pw': 'LEAK me'}",
+    "['a', 'LEAK me']",
+    "('LEAK me',)",
+    "b'LEAK me'",
+    "SecretStr('LEAK me')",
+    "Login(user='x', pw='LEAK me')",
+])
+def test_input_value_is_masked_whatever_its_repr(shown):
+    line = f"1 validation error [type=missing, input_value={shown}, input_type=dict]"
+    out = redact_text(line)
+    assert "LEAK" not in out
+    assert out.endswith(", input_type=dict]")            # the useful tail is kept
+    assert redact_text(out) == out
+
+
+def test_input_value_without_a_type_is_masked_to_the_end_of_the_line():
+    out = redact_text("input_value={'pw': 'LEAK me'}\nnext line stays")
+    assert "LEAK" not in out and out.endswith("\nnext line stays")
+
+
+@pytest.mark.parametrize("password", ['ab"LEAK me', 'ends in backslash\\', 'a\\"LEAK me', "tab\tLEAK me"])
+def test_a_password_with_quotes_inside_nested_json_is_masked_whole(password):
+    import json
+    outer = json.dumps({"body": json.dumps({"password": password, "user": "kept"})})
+    out = redact_text(outer)
+    assert "LEAK" not in out and "backslash" not in out
+    assert "kept" in out                                 # only the password went
+    assert json.loads(json.loads(out)["body"])["password"] == MASK
+    assert redact_text(out) == out
+
+
+@pytest.mark.parametrize("key", ["csrf_token", "reset_token", "x-csrf-token", "bot_token",
+                                 "current_pwd", "old_passwd", "openai_apikey"])
+def test_redact_obj_masks_every_key_the_text_path_masks(key):
+    assert redact_obj({key: "LEAK value"}) == {key: MASK}
+
+
+def test_redact_obj_keeps_token_counts():
+    counts = {"max_tokens": 5, "total_tokens": 7, "input_tokens": 3, "tokens_used": 2}
+    assert redact_obj(counts) == counts
+
+
+@pytest.mark.parametrize("unit", ['\\"password\\": \\"\\\\\\\\', "input_value={", "password=\\\\"])
+def test_the_follow_up_patterns_run_in_linear_time(unit):
+    start = time.perf_counter()
+    redact_text(unit * 30_000)
+    redact_text('{\\"password\\": \\"' + "\\" * 200_000)
+    assert time.perf_counter() - start < 3.0, unit
+
+
 # ---- URLs -------------------------------------------------------------------
 
 def test_redact_url_drops_userinfo_and_masks_broad_params():
