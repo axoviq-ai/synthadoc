@@ -719,3 +719,37 @@ async def test_record_retract_event_no_matches(tmp_path):
     meta = json.loads(events[0]["metadata"])
     assert meta["matches_count"] == 0
     assert meta["applied"] is False
+
+
+@pytest.mark.asyncio
+async def test_mask_content_snapshots_redacts_matching_rows(tmp_path):
+    from synthadoc.core.retract import SensitiveScanner
+    from synthadoc.config import SecurityConfig
+    db = AuditDB(tmp_path / "audit.db")
+    await db.init()
+    await db.record_lifecycle_event(
+        "my-page", "draft", "active", "reviewed", "user",
+        content_snapshot="api_key: sk-live-aBc123XyZ999000111\nNormal text.",
+        force=True,
+    )
+    scanner = SensitiveScanner(SecurityConfig())
+    masked_count = await db.mask_content_snapshots("my-page", scanner)
+    assert masked_count == 1
+    snap = await db.get_snapshot_by_index("my-page", 1)
+    assert "sk-live-aBc123XyZ999000111" not in snap["content_snapshot"]
+    assert "[REDACTED]" in snap["content_snapshot"]
+
+
+@pytest.mark.asyncio
+async def test_mask_claim_citations_redacts_matching_excerpts(tmp_path):
+    from synthadoc.core.retract import SensitiveScanner
+    from synthadoc.config import SecurityConfig
+    db = AuditDB(tmp_path / "audit.db")
+    await db.init()
+    await db.record_claim_citations("my-page", [
+        {"source_file": "src.txt", "line_start": 1, "line_end": 1,
+         "claim_excerpt": "api_key: sk-live-aBc123XyZ999000111"},
+    ])
+    scanner = SensitiveScanner(SecurityConfig())
+    masked_count = await db.mask_claim_citations("my-page", scanner)
+    assert masked_count == 1

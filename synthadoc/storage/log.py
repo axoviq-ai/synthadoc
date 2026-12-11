@@ -431,6 +431,56 @@ class AuditDB:
             )
             await db.commit()
 
+    async def mask_content_snapshots(self, slug: str, scanner) -> int:
+        """Re-scan and mask every content_snapshot for *slug*. Returns rows changed."""
+        async with aiosqlite.connect(self._path) as db:
+            db.row_factory = aiosqlite.Row
+            async with db.execute(
+                "SELECT id, content_snapshot FROM lifecycle_events"
+                " WHERE slug = ? AND content_snapshot IS NOT NULL",
+                (slug,),
+            ) as cur:
+                rows = await cur.fetchall()
+            changed = 0
+            for row in rows:
+                matches = scanner.scan_page(slug, row["content_snapshot"])
+                if not matches:
+                    continue
+                masked, lines_changed = scanner.mask_page(slug, row["content_snapshot"], matches)
+                if lines_changed > 0:
+                    await db.execute(
+                        "UPDATE lifecycle_events SET content_snapshot = ? WHERE id = ?",
+                        (masked, row["id"]),
+                    )
+                    changed += 1
+            await db.commit()
+        return changed
+
+    async def mask_claim_citations(self, slug: str, scanner) -> int:
+        """Re-scan and mask every claim_excerpt for *slug*. Returns rows changed."""
+        async with aiosqlite.connect(self._path) as db:
+            db.row_factory = aiosqlite.Row
+            async with db.execute(
+                "SELECT id, claim_excerpt FROM claim_citations"
+                " WHERE page_slug = ? AND claim_excerpt IS NOT NULL",
+                (slug,),
+            ) as cur:
+                rows = await cur.fetchall()
+            changed = 0
+            for row in rows:
+                matches = scanner.scan_page(slug, row["claim_excerpt"])
+                if not matches:
+                    continue
+                masked, lines_changed = scanner.mask_page(slug, row["claim_excerpt"], matches)
+                if lines_changed > 0:
+                    await db.execute(
+                        "UPDATE claim_citations SET claim_excerpt = ? WHERE id = ?",
+                        (masked, row["id"]),
+                    )
+                    changed += 1
+            await db.commit()
+        return changed
+
     async def record_retract_cycle(
         self,
         pages_scanned: int,

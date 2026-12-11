@@ -13,10 +13,13 @@ from __future__ import annotations
 import enum
 import re
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from synthadoc.config import SecurityConfig
+    from synthadoc.storage.log import AuditDB
+    from synthadoc.storage.wiki import SourceRef, WikiStorage
 
 
 class SensitiveDataType(str, enum.Enum):
@@ -225,3 +228,82 @@ class SensitiveScanner:
                 changed += 1
 
         return "".join(lines), changed
+
+
+@dataclass
+class RetractResult:
+    """Tally of everything masked by one ``apply_retract()`` call."""
+    pages_masked: int = 0
+    lines_changed: int = 0
+    snapshots_masked: int = 0
+    citations_masked: int = 0
+    sidecars_masked: int = 0
+
+
+async def _mask_sidecars_for_sources(
+    wiki_root: Path,
+    sources: list["SourceRef"],
+    scanner: SensitiveScanner,
+) -> int:
+    """Mask every ``.synthadoc/extracted/<stem>.txt`` matching one of *sources*' files.
+
+    Returns the number of sidecar files that had redactions applied. Sources
+    with no corresponding sidecar (never ingested, or already cleaned up) are
+    silently skipped.
+    """
+    extracted_dir = wiki_root / ".synthadoc" / "extracted"
+    masked = 0
+    for src in sources:
+        sidecar = extracted_dir / f"{Path(src.file).stem}.txt"
+        if not sidecar.exists():
+            continue
+        text = sidecar.read_text(encoding="utf-8")
+        matches = scanner.scan_page(sidecar.stem, text)
+        if not matches:
+            continue
+        new_text, lines_changed = scanner.mask_page(sidecar.stem, text, matches)
+        if lines_changed > 0:
+            sidecar.write_text(new_text, encoding="utf-8")
+            masked += 1
+    return masked
+
+
+async def apply_retract(
+    store: "WikiStorage",
+    audit_db: "AuditDB",
+    wiki_root: Path,
+    scanner: SensitiveScanner,
+    slugs: list[str],
+) -> RetractResult:
+    """Mask every leak path for each slug in *slugs* whose current page body still
+    matches a sensitive-data pattern: the page itself, its lifecycle snapshots,
+    its claim citations, and the ingest sidecar(s) named by its sources.
+
+    A slug with no match (including a missing page, or a page already fully
+    redacted) contributes nothing to the result — this makes repeated calls
+    idempotent. Never calls wiki_changed() — callers decide whether to
+    invalidate any caches based on the returned counts.
+    """
+    result = RetractResult()
+    for slug in slugs:
+        page = store.read_page(slug)
+        if page is None:
+            continue
+        matches = scanner.scan_page(slug, page.content)
+        if not matches:
+            continue
+        masked, lines_changed = scanner.mask_page(slug, page.content, matches)
+        if lines_changed == 0:
+            continue
+        page.content = masked
+        store.write_page(slug, page)
+        result.pages_masked += 1
+        result.lines_changed += lines_changed
+        result.snapshots_masked += await audit_db.mask_content_snapshots(slug, scanner)
+        result.citations_masked += await audit_db.mask_claim_citations(slug, scanner)
+        result.sidecars_masked += await _mask_sidecars_for_sources(wiki_root, page.sources, scanner)
+        pattern_names = list({m.pattern_name for m in matches})
+        await audit_db.record_retract_event(
+            slug=slug, matches_count=len(matches), pattern_names=pattern_names, applied=True,
+        )
+    return result

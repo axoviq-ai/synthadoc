@@ -218,3 +218,86 @@ def test_mask_returns_correct_changed_count():
     matches = s.scan_page("p", content)
     _, changed = s.mask_page("p", content, matches)
     assert changed == 2
+
+
+# ---------------------------------------------------------------------------
+# apply_retract
+# ---------------------------------------------------------------------------
+
+_SECRET = "sk-live-aBc123XyZ999000111"
+
+
+@pytest.mark.asyncio
+async def test_apply_retract_masks_page_snapshot_and_sidecar(tmp_path):
+    from synthadoc.core.retract import apply_retract
+    from synthadoc.storage.wiki import WikiStorage, WikiPage, SourceRef, LifecycleState
+    from synthadoc.storage.log import AuditDB
+
+    wiki_root = tmp_path
+    store = WikiStorage(wiki_root / "wiki")
+    audit_db = AuditDB(wiki_root / ".synthadoc" / "audit.db")
+    await audit_db.init()
+    store.write_page("leaky", WikiPage(
+        title="Leaky", tags=[], content=f"api_key: {_SECRET}\nMore text.",
+        status=LifecycleState.ACTIVE, confidence="high",
+        sources=[SourceRef(file="report.pdf", hash="h", size=1, ingested="2026-01-01")],
+    ))
+    await audit_db.record_lifecycle_event(
+        "leaky", "draft", "active", "reviewed", "user",
+        content_snapshot=f"api_key: {_SECRET}\nMore text.", force=True,
+    )
+    await audit_db.record_claim_citations("leaky", [
+        {"source_file": "report.pdf", "line_start": 1, "line_end": 1,
+         "claim_excerpt": f"api_key: {_SECRET}"},
+    ])
+    extracted_dir = wiki_root / ".synthadoc" / "extracted"
+    extracted_dir.mkdir(parents=True)
+    (extracted_dir / "report.txt").write_text(f"Full text with api_key: {_SECRET} inside.", encoding="utf-8")
+
+    scanner = _scanner()
+    result = await apply_retract(store, audit_db, wiki_root, scanner, ["leaky"])
+
+    assert result.pages_masked == 1
+    assert result.snapshots_masked == 1
+    assert result.citations_masked == 1
+    assert result.sidecars_masked == 1
+    assert _SECRET not in store.read_page("leaky").content
+    snap = await audit_db.get_snapshot_by_index("leaky", 1)
+    assert _SECRET not in snap["content_snapshot"]
+    assert _SECRET not in (extracted_dir / "report.txt").read_text(encoding="utf-8")
+
+
+@pytest.mark.asyncio
+async def test_apply_retract_skips_missing_page(tmp_path):
+    from synthadoc.core.retract import apply_retract
+    from synthadoc.storage.wiki import WikiStorage
+    from synthadoc.storage.log import AuditDB
+
+    wiki_root = tmp_path
+    store = WikiStorage(wiki_root / "wiki")
+    audit_db = AuditDB(wiki_root / ".synthadoc" / "audit.db")
+    await audit_db.init()
+    scanner = _scanner()
+    result = await apply_retract(store, audit_db, wiki_root, scanner, ["does-not-exist"])
+    assert result.pages_masked == 0
+
+
+@pytest.mark.asyncio
+async def test_apply_retract_is_idempotent(tmp_path):
+    from synthadoc.core.retract import apply_retract
+    from synthadoc.storage.wiki import WikiStorage, WikiPage, LifecycleState
+    from synthadoc.storage.log import AuditDB
+
+    wiki_root = tmp_path
+    store = WikiStorage(wiki_root / "wiki")
+    audit_db = AuditDB(wiki_root / ".synthadoc" / "audit.db")
+    await audit_db.init()
+    store.write_page("leaky", WikiPage(
+        title="Leaky", tags=[], content=f"api_key: {_SECRET}",
+        status=LifecycleState.ACTIVE, confidence="high", sources=[],
+    ))
+    scanner = _scanner()
+    first = await apply_retract(store, audit_db, wiki_root, scanner, ["leaky"])
+    second = await apply_retract(store, audit_db, wiki_root, scanner, ["leaky"])
+    assert first.pages_masked == 1
+    assert second.pages_masked == 0  # already [REDACTED] — no match on re-scan
