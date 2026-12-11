@@ -102,3 +102,36 @@ def test_stop_does_not_send_the_admin_key_when_the_server_does_not_prove_it_hold
     with patch("synthadoc.cli.stop.resolve_wiki_path", return_value=wiki),             patch("synthadoc.cli.stop.httpx.post", side_effect=httpx.ConnectError("down")) as post:
         assert _stop_wiki("w") is False
     assert not post.call_args.kwargs.get("headers")
+
+
+def test_stop_ignores_the_proxy_settings(wiki, monkeypatch):
+    from synthadoc.cli.stop import _stop_wiki
+    monkeypatch.setenv("SYNTHADOC_API_KEY", KEY)
+    with patch("synthadoc.cli.stop.resolve_wiki_path", return_value=wiki), \
+            patch("synthadoc.cli.stop.httpx.post", return_value=MagicMock(status_code=200)) as post:
+        _stop_wiki("w")
+    assert post.call_args.kwargs["trust_env"] is False
+
+
+def test_stop_all_never_sends_the_env_key_to_every_wiki(wiki, monkeypatch, capsys):
+    from synthadoc.cli.stop import stop_cmd
+    monkeypatch.setenv("SYNTHADOC_API_KEY", KEY)
+    with patch("synthadoc.cli.stop.read_registry_all", return_value={"w": {}}), \
+            patch("synthadoc.cli.stop.resolve_wiki_path", return_value=wiki), \
+            patch("synthadoc.cli.stop.httpx.post") as post:
+        stop_cmd(wiki=None, all_wikis=True)
+    post.assert_not_called()                     # no admin key here, and the env key stays home
+    assert "synthadoc stop -w w" in capsys.readouterr().out
+
+
+def test_stop_all_still_uses_each_wikis_own_admin_key(wiki, monkeypatch):
+    from synthadoc.cli.stop import stop_cmd
+    made = ensure_admin_key(wiki)
+    monkeypatch.setenv("SYNTHADOC_API_KEY", KEY)
+    monkeypatch.setattr(_credentials, "server_proves_key", lambda url, key: True)
+    with patch("synthadoc.cli.stop.read_registry_all", return_value={"w": {}}), \
+            patch("synthadoc.cli.stop.resolve_wiki_path", return_value=wiki), \
+            patch("synthadoc.cli.stop.httpx.post", return_value=MagicMock(status_code=200)) as post:
+        stop_cmd(wiki=None, all_wikis=True)
+    assert post.call_args.kwargs["headers"] == {
+        "Authorization": "Bearer " + made.secret.reveal().decode()}

@@ -56,6 +56,12 @@ def _plugin_url(host: str, port: int) -> str:
     return f"http://{host}:{port}"
 
 
+def _admin_plugin_url(host: str, port: int) -> str:
+    """The plugin's admin URL. The admin listener is bound to exactly ``admin_host``, so an
+    IPv6 loopback is not rewritten to 127.0.0.1, where nothing would be listening."""
+    return f"http://[::1]:{port}" if host == "::1" else _plugin_url(host, port)
+
+
 def _sync_plugin_config(wiki_root: Path, host: str, port: int, *,
                         admin_url: Optional[str] = None,
                         key_file: Optional[Path] = None,
@@ -110,7 +116,7 @@ def _sync_plugin(wiki_root: Path, cfg, port: int, admin_status) -> None:
     if admin_status is not None and admin_status.path is not None:
         _sync_plugin_config(
             wiki_root, cfg.server.host, port,
-            admin_url=_plugin_url(cfg.server.admin_host, cfg.server.effective_admin_port),
+            admin_url=_admin_plugin_url(cfg.server.admin_host, cfg.server.effective_admin_port),
             key_file=admin_status.path)
     else:
         _sync_plugin_config(wiki_root, cfg.server.host, port, drop_admin=not cfg.auth.enforce)

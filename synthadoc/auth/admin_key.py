@@ -35,7 +35,8 @@ def generate_admin_key() -> str:
     return PREFIX + secrets.token_urlsafe(32)
 
 
-def _clean(value: bytes) -> str:
+def clean_key(value: bytes) -> str:
+    """A stored or supplied key as it is used: no byte-order mark, no surrounding space."""
     return value.decode("utf-8", "replace").lstrip(_BOM).strip()
 
 
@@ -52,7 +53,7 @@ class AdminKeyStatus:
 
 
 def _check_shape(secret: Secret) -> None:
-    if not _SHAPE.match(_clean(secret.reveal())):
+    if not _SHAPE.match(clean_key(secret.reveal())):
         raise SecretStoreError("the local admin key has the wrong shape",
                                "It must be 'sda_' followed by 43 URL-safe characters. Remove "
                                "the secret (or the file) and restart to have one made.")
@@ -154,7 +155,7 @@ class AdminKeyAuthenticator:
 
     def __init__(self, wiki_id: Optional[str], secret: Optional[Secret]) -> None:
         self._wiki_id = wiki_id
-        self._expected = _clean(secret.reveal()) if secret is not None else None
+        self._expected = clean_key(secret.reveal()) if secret is not None else None
 
     def prove(self, challenge: object) -> Optional[str]:
         """The proof for a well-formed challenge (64 lower-case hex digits), else ``None``;

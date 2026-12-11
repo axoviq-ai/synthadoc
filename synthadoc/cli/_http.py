@@ -2,7 +2,10 @@
 # Copyright (C) 2026 Paul Chen / axoviq.com
 from __future__ import annotations
 
-"""Shared HTTP client helpers for CLI thin-client commands."""
+"""Shared HTTP client helpers for CLI thin-client commands.
+
+Every call goes to this machine and may carry a key, so none of them reads proxy settings
+(``trust_env=False``): httpx would otherwise send even a 127.0.0.1 request to ``HTTP_PROXY``."""
 
 import httpx
 import typer
@@ -87,7 +90,7 @@ def get(wiki: str, path: str, timeout: int | None = None, **params) -> dict:
     t = timeout if timeout is not None else cfg.server.client_timeout_seconds
     try:
         resp = httpx.get(f"{target.url}{path}", params=params, headers=target.headers or None,
-                         timeout=t)
+                         timeout=t, trust_env=False)
         resp.raise_for_status()
         return resp.json()
     except httpx.ConnectError:
@@ -116,7 +119,7 @@ def post(wiki: str, path: str, body: dict, timeout: int | None = None,
         t = cfg.server.client_timeout_seconds
     try:
         resp = httpx.post(f"{target.url}{path}", json=body, headers=target.headers or None,
-                          timeout=t)
+                          timeout=t, trust_env=False)
         resp.raise_for_status()
         return resp.json()
     except httpx.ConnectError:
@@ -130,7 +133,8 @@ def post(wiki: str, path: str, body: dict, timeout: int | None = None,
 def delete(wiki: str, path: str) -> dict:
     target, cfg = _call_target(wiki)
     try:
-        resp = httpx.delete(f"{target.url}{path}", headers=target.headers or None, timeout=10)
+        resp = httpx.delete(f"{target.url}{path}", headers=target.headers or None, timeout=10,
+                            trust_env=False)
         resp.raise_for_status()
         return resp.json()
     except httpx.ConnectError:
@@ -153,7 +157,7 @@ def get_stream(wiki: str, path: str, timeout: int | None = None, **params):
     params.setdefault("timeout_seconds", t)
     full_url = f"{target.url}{path}"
     try:
-        with httpx.Client(timeout=t) as client:
+        with httpx.Client(timeout=t, trust_env=False) as client:
             with client.stream("GET", full_url, params=params,
                                headers=target.headers or None) as resp:
                 resp.raise_for_status()

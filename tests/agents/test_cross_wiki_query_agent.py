@@ -1055,3 +1055,16 @@ async def test_peer_warnings_survive_an_answer_with_no_pages():
     with patch.object(agent, "_fetch_retrieve", AsyncMock(side_effect=PeerNotLinked())):
         result = await agent.run("is anything linked?")
     assert "not linked" in result.routing_warning and not result.cross_wiki_offline
+
+
+@pytest.mark.asyncio
+async def test_a_provider_error_is_not_passed_to_the_client_and_peer_warnings_stay():
+    provider = _make_provider()
+    provider.complete = AsyncMock(side_effect=RuntimeError("500 from http://internal-llm:9/acct-42"))
+    agent = CrossWikiQueryAgent(provider=provider, registry=REGISTRY, own_wiki_name="coordinator")
+    ok = {"wiki_name": "coordinator", "purpose_summary": "Finance", "routing_warning": "partial index",
+          "pages": [{"slug": "v", "title": "V", "score": 4.0, "content": "c"}]}
+    with patch.object(agent, "_fetch_retrieve", AsyncMock(return_value=ok)):
+        result = await agent.run("q?")
+    assert "internal-llm" not in result.routing_warning + result.answer
+    assert "partial index" in result.routing_warning

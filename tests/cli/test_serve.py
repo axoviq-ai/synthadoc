@@ -351,3 +351,12 @@ def test_check_api_key_missing_cli_binary_exits_cleanly(monkeypatch, capsys):
     captured = capsys.readouterr()
     assert "ERR-PROV-003" in captured.err
     assert "not found in PATH" in captured.err
+
+
+def test_peer_and_plugin_admin_urls_bracket_ipv6(tmp_path):
+    from synthadoc.cli.serve import _admin_plugin_url
+    from synthadoc.cli._wiki import peer_base_url
+    assert peer_base_url({"host": "::1", "port": 7071}) == "http://[::1]:7071"
+    assert peer_base_url({"host": "[::1]", "port": 7071}) == "http://[::1]:7071"
+    assert _admin_plugin_url("::1", 17070) == "http://[::1]:17070"
+    assert _admin_plugin_url("127.0.0.1", 17070) == "http://127.0.0.1:17070"
