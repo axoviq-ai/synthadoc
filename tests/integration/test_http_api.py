@@ -1830,7 +1830,6 @@ def test_lint_report_lists_adversarial_holds_apart_from_contradictions(tmp_wiki)
 
 
 def test_retract_apply_masks_page_and_invalidates_cache(tmp_wiki):
-    import asyncio
     from synthadoc.integration.http_server import create_app
 
     wiki_dir = tmp_wiki / "wiki"
@@ -1843,11 +1842,64 @@ def test_retract_apply_masks_page_and_invalidates_cache(tmp_wiki):
         "[security]\nsensitive_scan_enabled = true\n", encoding="utf-8")
 
     with TestClient(create_app(wiki_root=tmp_wiki)) as client:
+        epoch_before = client.app.state.orch._wiki_epoch  # type: ignore
         resp = client.post("/retract/apply", json={"slugs": ["leaky"]})
+        epoch_after = client.app.state.orch._wiki_epoch  # type: ignore
     assert resp.status_code == 200, resp.json()
     data = resp.json()
     assert data["pages_masked"] == 1
     assert "sk-live-aBc123XyZ999000111" not in (wiki_dir / "leaky.md").read_text(encoding="utf-8")
+    assert epoch_after > epoch_before
+
+
+def test_retract_apply_no_pages_masked_does_not_invalidate(tmp_wiki):
+    """When nothing is masked (unknown slug, or a page with no sensitive data),
+    the cache must not be invalidated."""
+    from synthadoc.integration.http_server import create_app
+
+    wiki_dir = tmp_wiki / "wiki"
+    (wiki_dir / "clean.md").write_text(
+        "---\nstatus: active\n---\n# Clean\n\nNothing sensitive here.\n",
+        encoding="utf-8")
+    cfg_dir = tmp_wiki / ".synthadoc"
+    cfg_dir.mkdir(parents=True, exist_ok=True)
+    (cfg_dir / "config.toml").write_text(
+        "[security]\nsensitive_scan_enabled = true\n", encoding="utf-8")
+
+    with TestClient(create_app(wiki_root=tmp_wiki)) as client:
+        epoch_before = client.app.state.orch._wiki_epoch  # type: ignore
+        resp = client.post("/retract/apply", json={"slugs": ["clean", "does-not-exist"]})
+        epoch_after = client.app.state.orch._wiki_epoch  # type: ignore
+    assert resp.status_code == 200, resp.json()
+    data = resp.json()
+    assert data["pages_masked"] == 0
+    assert epoch_after == epoch_before
+
+
+def test_retract_apply_rejects_malformed_slug_before_masking_anything(tmp_wiki):
+    """A malformed slug anywhere in the batch must reject the whole request atomically,
+    before apply_retract() touches disk for any slug — including earlier, well-formed
+    slugs in the same batch. Otherwise a sequential per-slug loop can mask slug 1 to
+    disk, then raise on slug 2, aborting before the cache-invalidation check ever runs:
+    the live cache would keep serving the stale, pre-mask content for slug 1 even
+    though the secret was already stripped from disk.
+    """
+    from synthadoc.integration.http_server import create_app
+
+    wiki_dir = tmp_wiki / "wiki"
+    secret = "sk-live-aBc123XyZ999000111"
+    (wiki_dir / "leaky.md").write_text(
+        f"---\nstatus: active\n---\n# Leaky\n\napi_key: {secret}\n",
+        encoding="utf-8")
+    cfg_dir = tmp_wiki / ".synthadoc"
+    cfg_dir.mkdir(parents=True, exist_ok=True)
+    (cfg_dir / "config.toml").write_text(
+        "[security]\nsensitive_scan_enabled = true\n", encoding="utf-8")
+
+    with TestClient(create_app(wiki_root=tmp_wiki)) as client:
+        resp = client.post("/retract/apply", json={"slugs": ["leaky", "a/b"]})
+    assert resp.status_code == 404, resp.json()
+    assert secret in (wiki_dir / "leaky.md").read_text(encoding="utf-8")
 
 
 def test_retract_apply_requires_operate_scope(tmp_wiki):

@@ -3069,6 +3069,9 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
         """
         from synthadoc.core.retract import SensitiveScanner, apply_retract
         orch = app.state.orch
+        wd = _wiki_dir()
+        for slug in req.slugs:
+            _page_file(wd, slug)  # refuse names that are not a page — before any masking
         scanner = SensitiveScanner(orch._cfg.security)
         result = await apply_retract(orch._store, orch._audit, orch._root, scanner, req.slugs)
         if result.pages_masked > 0:
