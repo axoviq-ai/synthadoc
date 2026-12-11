@@ -4,6 +4,7 @@ import { App, FileSystemAdapter, MarkdownRenderer, MarkdownView, Modal, Notice, 
 import { api, setBase, getBase } from "./api";
 import { authHeaders, configureConnection } from "./credentials";
 import { GraphModal } from "./graph-modal";
+import { renderParts, type Part } from "./safeDom";
 
 const SUPPORTED_EXTENSIONS = new Set([
     "md", "txt", "pdf", "docx", "xlsx", "csv",
@@ -751,7 +752,7 @@ class IngestModal extends Modal {
         const ingestBtn = btnRow.createEl("button", { text: "Ingest all" }) as HTMLButtonElement;
         ingestBtn.style.cssText = "font-weight:bold";
 
-        const setStatus = (html: string) => { statusEl.innerHTML = html; };
+        const setStatus = (parts: string | Part[]) => renderParts(statusEl, parts);
 
         ingestBtn.onclick = async () => {
             const folder = this._rawSourcesFolder;
@@ -762,7 +763,10 @@ class IngestModal extends Modal {
             });
 
             if (!files.length) {
-                setStatus(`<span style="color:var(--text-muted)">No supported files found in <em>${folder}</em>.</span>`);
+                const muted = "var(--text-muted)";
+                setStatus([{ text: "No supported files found in ", color: muted },
+                           { text: folder, italic: true, color: muted },
+                           { text: ".", color: muted }]);
                 return;
             }
 
@@ -780,7 +784,7 @@ class IngestModal extends Modal {
             }
 
             if (!jobIds.length) {
-                setStatus(`<span style="color:var(--text-error)">❌ All ${files.length} file(s) failed to queue — is synthadoc serve running?</span>`);
+                setStatus([{ text: `❌ All ${files.length} file(s) failed to queue — is synthadoc serve running?`, color: "var(--text-error)" }]);
                 ingestBtn.disabled = false;
                 return;
             }
@@ -941,9 +945,10 @@ class IngestModal extends Modal {
             if (wikiExcluded > 0) parts.push(`${wikiExcluded} wiki page${wikiExcluded !== 1 ? "s" : ""}`);
             if (systemExcluded > 0) parts.push(`${systemExcluded} system file${systemExcluded !== 1 ? "s" : ""}`);
             if (parts.length > 0) {
-                statusEl.innerHTML = `<span style="color:var(--text-muted);font-size:12px">ℹ Excluded ${parts.join(" and ")} — not source files</span>`;
+                renderParts(statusEl, [{ text: `ℹ Excluded ${parts.join(" and ")} — not source files`,
+                                         color: "var(--text-muted)", size: "12px" }]);
             } else {
-                statusEl.innerHTML = "";
+                statusEl.empty();
             }
         };
 
@@ -951,7 +956,7 @@ class IngestModal extends Modal {
         selAllBtn.onclick = () => { checkboxRefs.forEach(c => { c.checked = true; }); updateCount(); };
         deselAllBtn.onclick = () => { checkboxRefs.forEach(c => { c.checked = false; }); updateCount(); };
 
-        const setStatus = (html: string) => { statusEl.innerHTML = html; };
+        const setStatus = (parts: string | Part[]) => renderParts(statusEl, parts);
 
         ingestBtn.onclick = async () => {
             const selectedFiles = scannedFiles.filter((_, i) => checkboxRefs[i]?.checked);
@@ -973,7 +978,7 @@ class IngestModal extends Modal {
             }
 
             if (!jobIds.length) {
-                setStatus(`<span style="color:var(--text-error)">❌ All ${selectedFiles.length} file(s) failed to queue — is synthadoc serve running?</span>`);
+                setStatus([{ text: `❌ All ${selectedFiles.length} file(s) failed to queue — is synthadoc serve running?`, color: "var(--text-error)" }]);
                 ingestBtn.disabled = false;
                 scanBtn.disabled = false;
                 browseBtn.disabled = false;
@@ -2886,7 +2891,7 @@ class AuditModal extends Modal {
 
                 const tdVerdict = tr.createEl("td");
                 tdVerdict.style.cssText = tdStyle;
-                tdVerdict.innerHTML = `<span style="color:${chip.color}">${chip.icon} ${row.verdict}</span>`;
+                renderParts(tdVerdict, [{ text: `${chip.icon} ${row.verdict}`, color: chip.color }]);
 
                 const tdReason = tr.createEl("td");
                 tdReason.style.cssText = tdStyle;
@@ -3384,16 +3389,26 @@ class RoutingModal extends Modal {
 
         const descEl = contentEl.createEl("div");
         descEl.style.cssText = "font-size:12px;color:var(--text-muted);margin-bottom:12px;";
-        descEl.innerHTML =
-            `<div style="display:grid;grid-template-columns:68px 1fr;gap:3px 10px;">` +
-            `<strong>Init</strong><span>Bootstrap ROUTING.md from current index.md branch structure (run once)</span>` +
-            `<strong>Validate</strong><span>Report dangling slugs (pages listed in ROUTING.md that no longer exist)</span>` +
-            `<strong>Clean</strong><span>Auto-remove dangling slugs from ROUTING.md</span>` +
-            `</div>`;
+        const grid = descEl.createEl("div");
+        grid.style.cssText = "display:grid;grid-template-columns:68px 1fr;gap:3px 10px;";
+        for (const [term, text] of [
+            ["Init", "Bootstrap ROUTING.md from current index.md branch structure (run once)"],
+            ["Validate", "Report dangling slugs (pages listed in ROUTING.md that no longer exist)"],
+            ["Clean", "Auto-remove dangling slugs from ROUTING.md"],
+        ]) {
+            grid.createEl("strong", { text: term });
+            grid.createEl("span", { text });
+        }
 
         const resultEl = contentEl.createEl("div");
         resultEl.style.cssText = "font-size:13px;min-height:24px;";
-        const setResult = (html: string) => { resultEl.innerHTML = html; };
+        const setResult = (parts: string | Part[]) => renderParts(resultEl, parts);
+        // One "  [branch]  [[slug]]" line per entry, as code. The text came from the server.
+        // Non-breaking spaces: ordinary ones would collapse and lose the indent.
+        const gap = "  ";
+        const danglingLines = (rows: any[]): Part[] =>
+            rows.flatMap((d: any): Part[] =>
+                [{ br: true }, { text: `${gap}[${d.branch}]${gap}[[${d.slug}]]`, code: true, size: "12px" }]);
 
         const applyInitialized = (content: string) => {
             contentBox.style.display = "block";
@@ -3446,11 +3461,7 @@ class RoutingModal extends Modal {
                     setResult("✅ ROUTING.md is clean — no dangling slugs.");
                 } else {
                     const n = r.dangling.length;
-                    const rows = r.dangling
-                        .map((d: any) => `&nbsp;&nbsp;[${d.branch}]&nbsp;&nbsp;[[${d.slug}]]`)
-                        .join("<br>");
-                    setResult(`⚠️ ${n} dangling slug${n === 1 ? "" : "s"} found:<br>`
-                        + `<code style="font-size:12px;">${rows}</code>`);
+                    setResult([`⚠️ ${n} dangling slug${n === 1 ? "" : "s"} found:`, ...danglingLines(r.dangling)]);
                 }
             } catch (e: any) {
                 const msg = /404/.test(e.message) ? "ROUTING.md not found — run Init first."
@@ -3467,12 +3478,9 @@ class RoutingModal extends Modal {
                     setResult("✅ ROUTING.md is clean — nothing to remove.");
                 } else {
                     const n = r.removed.length;
-                    const rows = r.removed
-                        .map((d: any) => `&nbsp;&nbsp;[${d.branch}]&nbsp;&nbsp;[[${d.slug}]]`)
-                        .join("<br>");
                     contentBox.textContent = r.content;
-                    setResult(`✅ Removed ${n} dangling entr${n === 1 ? "y" : "ies"} from ROUTING.md:<br>`
-                        + `<code style="font-size:12px;">${rows}</code><br>ROUTING.md updated.`);
+                    setResult([`✅ Removed ${n} dangling entr${n === 1 ? "y" : "ies"} from ROUTING.md:`,
+                               ...danglingLines(r.removed), { br: true }, "ROUTING.md updated."]);
                 }
             } catch (e: any) {
                 const msg = /404/.test(e.message) ? "ROUTING.md not found — run Init first."
@@ -3584,10 +3592,14 @@ class StagingModal extends Modal {
         const descEl = contentEl.createEl("div");
         descEl.style.cssText = "font-size:12px;color:var(--text-muted);margin-bottom:14px;"
             + "display:grid;grid-template-columns:80px 1fr;gap:3px 10px;";
-        descEl.innerHTML =
-            `<strong>Off</strong><span>All new pages go directly to the wiki (default).</span>` +
-            `<strong>All</strong><span>Every new page goes to staging — you review and promote manually.</span>` +
-            `<strong>Threshold</strong><span>Pages whose confidence is below the minimum are staged for review.</span>`;
+        for (const [term, text] of [
+            ["Off", "All new pages go directly to the wiki (default)."],
+            ["All", "Every new page goes to staging — you review and promote manually."],
+            ["Threshold", "Pages whose confidence is below the minimum are staged for review."],
+        ]) {
+            descEl.createEl("strong", { text: term });
+            descEl.createEl("span", { text });
+        }
 
         // Action row
         const actionRow = contentEl.createEl("div");
@@ -3597,7 +3609,7 @@ class StagingModal extends Modal {
 
         const resultEl = contentEl.createEl("div");
         resultEl.style.cssText = "font-size:13px;min-height:22px;margin-bottom:12px;";
-        const setResult = (html: string) => { resultEl.innerHTML = html; };
+        const setResult = (parts: string | Part[]) => renderParts(resultEl, parts);
 
         // Footer link
         const footer = contentEl.createEl("div");
@@ -3614,12 +3626,13 @@ class StagingModal extends Modal {
             policySeg.setValue(policy);
             confidenceSeg.setValue(confMin || "high");
             confidenceRow.style.display = policy === "threshold" ? "flex" : "none";
-            const labels: Record<string, string> = {
-                off: "Staging is <strong>disabled</strong>. All new pages publish directly.",
-                all: "Staging is <strong>enabled (all)</strong>. Every new page goes to staging.",
-                threshold: `Staging is <strong>enabled (threshold)</strong>. Pages below <em>${confMin || "high"}</em> confidence are staged.`,
+            const labels: Record<string, Part[]> = {
+                off: ["Staging is ", { text: "disabled", bold: true }, ". All new pages publish directly."],
+                all: ["Staging is ", { text: "enabled (all)", bold: true }, ". Every new page goes to staging."],
+                threshold: ["Staging is ", { text: "enabled (threshold)", bold: true }, ". Pages below ",
+                            { text: confMin || "high", italic: true }, " confidence are staged."],
             };
-            stateEl.innerHTML = labels[policy] ?? policy;
+            renderParts(stateEl, labels[policy] ?? policy);
         };
 
         api.stagingPolicy().then((r: any) => {
@@ -3637,7 +3650,8 @@ class StagingModal extends Modal {
             try {
                 const r = await api.stagingSetPolicy(policy, confMin) as any;
                 applyState(r.policy, r.confidence_min);
-                setResult(`✅ Policy updated to <strong>${r.policy}</strong>${r.policy === "threshold" ? ` (min confidence: ${r.confidence_min})` : ""}.`);
+                setResult(["✅ Policy updated to ", { text: String(r.policy), bold: true },
+                           `${r.policy === "threshold" ? ` (min confidence: ${r.confidence_min})` : ""}.`]);
             } catch (e: any) {
                 setResult(`❌ ${e.message ?? "Failed to save."}`);
             } finally {
@@ -3702,7 +3716,7 @@ class CandidatesModal extends Modal {
 
         const resultEl = contentEl.createEl("div");
         resultEl.style.cssText = "font-size:13px;min-height:22px;margin-bottom:8px;";
-        const setResult = (html: string) => { resultEl.innerHTML = html; };
+        const setResult = (parts: string | Part[]) => renderParts(resultEl, parts);
 
         // Top action bar
         const actionBar = contentEl.createEl("div");
@@ -5529,16 +5543,20 @@ class ExportModal extends Modal {
         // Description
         const infoEl = contentEl.createEl("div");
         infoEl.style.cssText = "margin:0 0 14px;padding:8px 10px;background:var(--background-secondary);border-radius:6px;font-size:12px;color:var(--text-muted);line-height:1.7;";
-        infoEl.innerHTML = [
-            "<b>Exports the wiki in machine-readable formats. No additional LLM calls.</b>",
-            "<ul style='margin:6px 0 0 0;padding-left:18px;list-style:disc'>",
-            "<li><b>json</b> — full structured dump with claims, lifecycle history, and routing</li>",
-            "<li><b>llms.txt</b> — active pages in the <a href='https://llmstxt.org'>llmstxt.org</a> format (for AI tools)</li>",
-            "<li><b>llms-full.txt</b> — full page content with provenance footnotes inline</li>",
-            "<li><b>graphml</b> — wikilink graph — open in <b>yEd</b>, <b>Gephi</b>, or <b>Cytoscape</b></li>",
-            "<li><b>okf</b> — OKF v0.3 bundle (active + contradicted pages) written <em>outside</em> the vault — readable by any OKF-aware agent without code changes</li>",
-            "</ul>",
-        ].join("");
+        infoEl.createEl("b", { text: "Exports the wiki in machine-readable formats. No additional LLM calls." });
+        const formatList = infoEl.createEl("ul");
+        formatList.style.cssText = "margin:6px 0 0 0;padding-left:18px;list-style:disc";
+        const formatItems: Part[][] = [
+            [{ text: "json", bold: true }, " — full structured dump with claims, lifecycle history, and routing"],
+            [{ text: "llms.txt", bold: true }, " — active pages in the ", { text: "llmstxt.org", href: "https://llmstxt.org" },
+             " format (for AI tools)"],
+            [{ text: "llms-full.txt", bold: true }, " — full page content with provenance footnotes inline"],
+            [{ text: "graphml", bold: true }, " — wikilink graph — open in ", { text: "yEd", bold: true }, ", ",
+             { text: "Gephi", bold: true }, ", or ", { text: "Cytoscape", bold: true }],
+            [{ text: "okf", bold: true }, " — OKF v0.3 bundle (active + contradicted pages) written ",
+             { text: "outside", italic: true }, " the vault — readable by any OKF-aware agent without code changes"],
+        ];
+        for (const item of formatItems) renderParts(formatList.createEl("li"), item);
 
         // Format selector
         const fmtRow = contentEl.createEl("div", { cls: "setting-item" });
@@ -6004,13 +6022,15 @@ export class SnapshotContentModal extends Modal {
             "border-bottom:1px solid var(--background-modifier-border);" +
             "margin-bottom:8px;font-size:11px;user-select:none";
         const gSpan = legend.createEl("span");
-        gSpan.innerHTML =
-            `<span style="color:var(--color-green,#6abf69);font-weight:700">+ green</span>` +
-            ` — exists in <strong>current file</strong>, not in snapshot → <em>removed</em> on rollback`;
+        renderParts(gSpan, [
+            { text: "+ green", bold: true, color: "var(--color-green,#6abf69)" },
+            " — exists in ", { text: "current file", bold: true }, ", not in snapshot → ",
+            { text: "removed", italic: true }, " on rollback"]);
         const rSpan = legend.createEl("span");
-        rSpan.innerHTML =
-            `<span style="color:var(--color-red,#e06c75);font-weight:700">− red</span>` +
-            ` — exists in <strong>this snapshot</strong>, not in current → <em>restored</em> on rollback`;
+        renderParts(rSpan, [
+            { text: "− red", bold: true, color: "var(--color-red,#e06c75)" },
+            " — exists in ", { text: "this snapshot", bold: true }, ", not in current → ",
+            { text: "restored", italic: true }, " on rollback"]);
         const wikiRelPath = `wiki/${this.snap.slug}.md`;
         let currentRaw: string;
         try {

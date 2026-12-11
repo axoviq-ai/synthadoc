@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Paul Chen / axoviq.com
 import asyncio
+import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from synthadoc.core.scheduler import Scheduler, ScheduleEntry, _run_scheduled_job
@@ -43,24 +44,22 @@ def test_scheduler_apply_from_config(tmp_path):
 # ------------------------------------------------------------------
 
 async def test_run_scheduled_job_timeout_kills_proc(tmp_path):
-    """Hanging subprocess: TimeoutError kills the process, drains pipes, and records 'failed'."""
+    """Hanging subprocess: the timeout kills the process, drains pipes, and records 'failed'."""
+    import subprocess
     audit_db = AsyncMock()
 
-    async def _hang():
-        await asyncio.sleep(9999)
-
     mock_proc = MagicMock()
-    mock_proc.kill = MagicMock()
-    mock_proc.communicate = _hang
-    mock_proc.wait = AsyncMock(return_value=None)
+    # First wait times out; the second (after the kill) drains the pipes.
+    mock_proc.communicate = MagicMock(
+        side_effect=[subprocess.TimeoutExpired("synthadoc", 0.05), (b"", b"")])
 
     entry = {"id": "sched-test-timeout", "op": "lint"}
 
-    with patch("asyncio.create_subprocess_exec", AsyncMock(return_value=mock_proc)):
+    with patch("synthadoc.core.scheduler._start_process", MagicMock(return_value=mock_proc)):
         await _run_scheduled_job(entry, "test-wiki", tmp_path, audit_db, job_timeout_seconds=0.05) # type: ignore
 
     mock_proc.kill.assert_called_once()
-    mock_proc.wait.assert_awaited_once()
+    assert mock_proc.communicate.call_count == 2           # waited, then drained after the kill
     call = audit_db.record_scheduled_run_finish.call_args
     assert call.args[1] == "failed"
     assert "timed out" in call.args[3]
@@ -72,11 +71,11 @@ async def test_run_scheduled_job_success(tmp_path):
 
     mock_proc = MagicMock()
     mock_proc.returncode = 0
-    mock_proc.communicate = AsyncMock(return_value=(b"all good", b""))
+    mock_proc.communicate = MagicMock(return_value=(b"all good", b""))
 
     entry = {"id": "sched-test-ok", "op": "lint"}
 
-    with patch("asyncio.create_subprocess_exec", AsyncMock(return_value=mock_proc)):
+    with patch("synthadoc.core.scheduler._start_process", MagicMock(return_value=mock_proc)):
         await _run_scheduled_job(entry, "test-wiki", tmp_path, audit_db, job_timeout_seconds=30)
 
     call = audit_db.record_scheduled_run_finish.call_args
@@ -89,11 +88,11 @@ async def test_run_scheduled_job_nonzero_exit(tmp_path):
 
     mock_proc = MagicMock()
     mock_proc.returncode = 2
-    mock_proc.communicate = AsyncMock(return_value=(b"", b"something failed"))
+    mock_proc.communicate = MagicMock(return_value=(b"", b"something failed"))
 
     entry = {"id": "sched-test-fail", "op": "ingest"}
 
-    with patch("asyncio.create_subprocess_exec", AsyncMock(return_value=mock_proc)):
+    with patch("synthadoc.core.scheduler._start_process", MagicMock(return_value=mock_proc)):
         await _run_scheduled_job(entry, "test-wiki", tmp_path, audit_db, job_timeout_seconds=30)
 
     call = audit_db.record_scheduled_run_finish.call_args
@@ -104,23 +103,25 @@ async def test_run_scheduled_job_nonzero_exit(tmp_path):
 async def test_run_scheduled_job_cancelled_records_finish_and_reraises(tmp_path):
     """CancelledError: kills proc, drains pipes, records 'cancelled', then re-raises so the
     task is properly cancelled rather than swallowed."""
+    import threading
     audit_db = AsyncMock()
+    killed = threading.Event()
 
-    async def _hang():
-        await asyncio.sleep(9999)
+    def _block_until_killed(timeout=None):
+        killed.wait(5)                      # the waiting thread returns once the process is gone
+        return b"", b""
 
     mock_proc = MagicMock()
-    mock_proc.kill = MagicMock()
-    mock_proc.communicate = _hang
-    mock_proc.wait = AsyncMock(return_value=None)
+    mock_proc.kill = MagicMock(side_effect=killed.set)
+    mock_proc.communicate = _block_until_killed
 
     entry = {"id": "sched-test-cancel", "op": "lint"}
 
-    with patch("asyncio.create_subprocess_exec", AsyncMock(return_value=mock_proc)):
+    with patch("synthadoc.core.scheduler._start_process", MagicMock(return_value=mock_proc)):
         task = asyncio.create_task(
             _run_scheduled_job(entry, "test-wiki", tmp_path, audit_db, 30)
         )
-        await asyncio.sleep(0.05)   # let it reach proc.communicate()
+        await asyncio.sleep(0.2)    # let it reach proc.communicate()
         task.cancel()
         try:
             await task
@@ -128,7 +129,6 @@ async def test_run_scheduled_job_cancelled_records_finish_and_reraises(tmp_path)
             pass
 
     mock_proc.kill.assert_called_once()
-    mock_proc.wait.assert_awaited_once()
     audit_db.record_scheduled_run_finish.assert_awaited_once()
     call = audit_db.record_scheduled_run_finish.call_args
     assert call.args[1] == "cancelled"
@@ -140,16 +140,16 @@ async def test_run_scheduled_job_op_with_spaces_in_path(tmp_path):
     audit_db = AsyncMock()
     captured_args = []
 
-    async def _fake_exec(*args, **kwargs):
-        captured_args.extend(args)
+    def _fake_start(argv, cwd, env):
+        captured_args.extend(argv)
         mock = MagicMock()
         mock.returncode = 0
-        mock.communicate = AsyncMock(return_value=(b"", b""))
+        mock.communicate = MagicMock(return_value=(b"", b""))
         return mock
 
     entry = {"id": "sched-spaces", "op": 'ingest "raw sources/my report.pdf"'}
 
-    with patch("asyncio.create_subprocess_exec", side_effect=_fake_exec):
+    with patch("synthadoc.core.scheduler._start_process", side_effect=_fake_start):
         await _run_scheduled_job(entry, "test-wiki", tmp_path, audit_db, job_timeout_seconds=30)
 
     # The path with spaces must arrive as a single argument, not split into two
@@ -207,11 +207,11 @@ async def test_scheduled_run_output_and_errors_are_redacted_before_recording(tmp
     audit_db = AsyncMock()
     mock_proc = MagicMock()
     mock_proc.returncode = 1
-    mock_proc.communicate = AsyncMock(return_value=(
+    mock_proc.communicate = MagicMock(return_value=(
         b"fetched https://h.example/f?api_key=SECRET123&p=1\n",
         b"HTTP 401 Authorization: Bearer abcdefgh12345678"))
 
-    with patch("asyncio.create_subprocess_exec", AsyncMock(return_value=mock_proc)):
+    with patch("synthadoc.core.scheduler._start_process", MagicMock(return_value=mock_proc)):
         await _run_scheduled_job({"id": "sched-r", "op": "ingest"}, "w", tmp_path, audit_db,
                                  job_timeout_seconds=30)
 
@@ -225,12 +225,68 @@ async def test_scheduled_success_output_is_redacted(tmp_path):
     audit_db = AsyncMock()
     mock_proc = MagicMock()
     mock_proc.returncode = 0
-    mock_proc.communicate = AsyncMock(return_value=(b"token=hunter2value done", b""))
+    mock_proc.communicate = MagicMock(return_value=(b"token=hunter2value done", b""))
 
-    with patch("asyncio.create_subprocess_exec", AsyncMock(return_value=mock_proc)):
+    with patch("synthadoc.core.scheduler._start_process", MagicMock(return_value=mock_proc)):
         await _run_scheduled_job({"id": "sched-s", "op": "lint"}, "w", tmp_path, audit_db,
                                  job_timeout_seconds=30)
 
     call = audit_db.record_scheduled_run_finish.call_args
     recorded = " ".join(str(a) for a in list(call.args) + list(call.kwargs.values()))
     assert "hunter2value" not in recorded and "done" in recorded
+
+
+# ------------------------------------------------------------------
+# The server runs on SelectorEventLoop on Windows, which cannot start asyncio subprocesses
+# ------------------------------------------------------------------
+
+def test_a_scheduled_job_runs_a_real_process_on_a_selector_loop(tmp_path):
+    """`synthadoc serve` sets the Selector loop on Windows (an IOCP deadlock fix). There
+    asyncio.create_subprocess_exec raises a message-less NotImplementedError, and every
+    scheduled job failed with an empty reason. A real process, on that loop."""
+    audit_db = AsyncMock()
+    seen = {}
+
+    async def run():
+        seen["loop"] = type(asyncio.get_running_loop()).__name__
+        await _run_scheduled_job({"id": "sched-real", "op": "--version"}, "w", tmp_path,
+                                 audit_db, job_timeout_seconds=120)
+
+    with asyncio.Runner(loop_factory=asyncio.SelectorEventLoop) as runner:
+        runner.run(run())
+
+    assert "Selector" in seen["loop"]
+    call = audit_db.record_scheduled_run_finish.call_args
+    assert call.args[1] == "success", call
+    assert "synthadoc" in str(call.kwargs.get("output", ""))
+
+
+async def test_an_error_with_no_message_is_recorded_by_its_type(tmp_path):
+    audit_db = AsyncMock()
+    with patch("synthadoc.core.scheduler._start_process", MagicMock(side_effect=NotImplementedError())):
+        await _run_scheduled_job({"id": "sched-e", "op": "lint run"}, "w", tmp_path, audit_db,
+                                 job_timeout_seconds=30)
+    call = audit_db.record_scheduled_run_finish.call_args
+    assert call.args[1] == "failed"
+    assert call.args[3] == "NotImplementedError"
+
+
+def test_the_timeout_holds_when_a_grandchild_keeps_the_pipes_open(monkeypatch):
+    """Killing the job's process does not close pipes a process it started still holds. The
+    drain after the kill must give up, not wait for that process to exit."""
+    import subprocess
+    import sys
+    import time
+
+    from synthadoc.core import scheduler
+
+    monkeypatch.setattr(scheduler, "_DRAIN_SECONDS", 1, raising=False)
+    child = ("import subprocess, sys, time;"
+             "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(15)'],"
+             "                 stdout=sys.stdout, stderr=sys.stderr);"
+             "time.sleep(15)")
+    proc = scheduler._start_process([sys.executable, "-c", child], None, None)
+    start = time.monotonic()
+    with pytest.raises(subprocess.TimeoutExpired):
+        scheduler._wait_for_process(proc, 2)
+    assert time.monotonic() - start < 8

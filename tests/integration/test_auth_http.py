@@ -13,6 +13,7 @@ from starlette.routing import Mount
 from synthadoc.auth.middleware import AuthMiddleware, is_public
 from synthadoc.auth.store import AuthStore
 from synthadoc.integration.request_guard import RequestGuard
+from synthadoc.security.headers import SecurityHeadersMiddleware
 from synthadoc.integration.http_server import ContentSizeLimitMiddleware, create_app
 
 # MCP rejects any other Host on its own; keep it from answering in place of authentication.
@@ -96,8 +97,10 @@ def test_traversal_through_the_public_prefix_reaches_nothing(enforced, path):
 def test_middleware_order(enforced):
     app = create_app(wiki_root=enforced[0])
     # Starlette lists the outermost first.
+    # The security headers are outermost so that a refusal from any layer carries them too.
     assert [m.cls for m in app.user_middleware] == [
-        CORSMiddleware, RequestGuard, AuthMiddleware, ContentSizeLimitMiddleware]
+        SecurityHeadersMiddleware, CORSMiddleware, RequestGuard, AuthMiddleware,
+        ContentSizeLimitMiddleware]
     auth = next(m for m in app.user_middleware if m.cls is AuthMiddleware)
     from synthadoc.auth.authenticator import SessionAuthenticator
     assert isinstance(auth.kwargs["session_authenticator"], SessionAuthenticator)

@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import { markdownPlugins } from "../markdownPlugins";
+import { markdownComponents } from "../markdownComponents";
 
 interface Props {
     message: string;
@@ -115,7 +116,7 @@ export default function ConfirmCard({
         }}>
             {/* Render message as markdown so **bold**, `code`, etc. display correctly */}
             <div className="bubble-md" style={{ marginBottom: diff ? 0 : 10 }}>
-                <ReactMarkdown remarkPlugins={markdownPlugins}>{message}</ReactMarkdown>
+                <ReactMarkdown remarkPlugins={markdownPlugins} components={markdownComponents}>{message}</ReactMarkdown>
             </div>
 
             {/* Syntax-highlighted diff viewer — only shown for diff-review confirms */}

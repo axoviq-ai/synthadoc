@@ -21,6 +21,7 @@ from synthadoc.auth.sessions import (
     audit_admin_read, authorize_session, mask_messages, mask_session_rows, may_confirm,
 )
 from synthadoc.integration.request_guard import LOOPBACK_NAMES, RequestGuard
+from synthadoc.security.headers import SecurityHeadersMiddleware
 from synthadoc.core.domain_guard import load_blocked_domains
 from synthadoc.core.source_guard import REFUSAL as PROTECTED_REFUSAL, is_protected_source
 from synthadoc.core.graph_views import cluster_detail, cluster_overview, enrich_graph
@@ -1241,6 +1242,8 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
         allow_methods=["GET", "POST", "DELETE"],
         allow_headers=["Content-Type", "Authorization"],
     )
+    # Outermost: a refusal from any layer below carries the headers too.
+    app.add_middleware(SecurityHeadersMiddleware)
 
     from synthadoc.auth.throttle import SignInThrottle
     from synthadoc.integration.auth_routes import register_auth_routes
@@ -3117,6 +3120,15 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
         if _assets.exists():
             app.mount("/app/assets", StaticFiles(directory=str(_assets)), name="web_assets")
 
+        # The files of the build that are neither the page nor under assets/ (the theme
+        # script, the icons), by the path they are requested under.
+        _build_files = {
+            f.relative_to(_web_dist).as_posix(): f
+            for f in _web_dist.rglob("*")
+            if f.is_file() and f.name != "index.html"
+            and f.relative_to(_web_dist).parts[0] != "assets"
+        }
+
         @app.get("/app")
         async def spa_root():
             return RedirectResponse(url="/app/", status_code=307)
@@ -3124,6 +3136,13 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
         @app.get("/app/")
         @app.get("/app/{path:path}")
         async def spa(path: str = ""):
+            # A file of the build (the theme script, the icon) is served as itself; any other
+            # path is a client-side route and gets the page. The request path is only ever a
+            # key into the table above, never joined onto a folder, so it cannot name a file
+            # outside the build.
+            served = _build_files.get(path)
+            if served is not None:
+                return FileResponse(str(served), headers={"Cache-Control": "no-cache"})
             return FileResponse(
                 str(_web_dist / "index.html"),
                 headers={"Cache-Control": "no-cache, no-store, must-revalidate"},

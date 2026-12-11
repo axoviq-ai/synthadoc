@@ -5,12 +5,11 @@
     <link rel="icon" type="image/svg+xml" href="/app/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Synthadoc</title>
-    <!-- Apply stored theme before React renders to prevent flash -->
-    <script>
-      (function(){try{var t=localStorage.getItem("synthadoc-theme");if(t==="dark"||t==="light")document.documentElement.setAttribute("data-theme",t);}catch(e){}}());
-    </script>
-    <script type="module" crossorigin src="/app/assets/index-DX6OATym.js"></script>
-    <link rel="stylesheet" crossorigin href="/app/assets/index-CIOa-L50.css">
+    <!-- Apply stored theme before React renders to prevent flash. A file, not inline: the
+         page's Content-Security-Policy allows scripts from its own files only. -->
+    <script src="/app/theme-init.js"></script>
+    <script type="module" crossorigin src="/app/assets/index-nX5zAvz-.js"></script>
+    <link rel="stylesheet" crossorigin href="/app/assets/index-DMSXe2JH.css">
   </head>
   <body>
     <div id="root"></div>

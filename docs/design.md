@@ -1175,6 +1175,17 @@ These apply whether or not authentication is on (`integration/request_guard.py`)
 - **Reverse proxy:** list the names the proxy serves the wiki under in `[server] allowed_hosts` (`["wiki.example.com"]`). They are accepted as `Host` and as a page's `Origin`, whether or not the proxy rewrites `Host`.
 - **Page names stay inside their folder.** Staged-page and lifecycle routes accept only a name that is a file directly in the wiki's pages folder.
 
+### What the web page may load
+
+The sign-in page holds a password field and a session, so a script that ran inside it could read both. Wiki pages, ingested web pages and LLM answers all reach the page as markdown, so the page is hardened in layers:
+
+- **Markdown cannot carry markup.** Raw HTML in markdown is dropped and `javascript:` addresses are removed. Web links open in a new tab without the opener or the referrer.
+- **Remote images are not fetched.** An image is a request the browser makes on behalf of whoever wrote the markdown: a tracking pixel, or page text carried out in the address. A remote image shows as a link that names it and loads only if the reader clicks.
+- **The browser is told what it may load.** `/app` and its files carry a Content-Security-Policy that allows scripts, connections and fonts from the page's own origin only, images from the origin and `data:`, and refuses framing, plugins and a changed base address. Styles may be inline because the page editor injects style elements; that does not allow scripts. The theme guard is a file rather than an inline script so that scripts can stay restricted to the page's own files. `X-Frame-Options`, `Permissions-Policy` and a no-referrer policy accompany it.
+- **Every answer** (pages and API alike) carries `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`, including a refusal from any layer below. There is no HSTS header: the listener is plain HTTP on this machine, and a proxy that terminates TLS sets it.
+- **Files of the page are served as themselves.** A path under `/app` that names a file of the build returns that file; any other path is a client-side route and returns the page. A path cannot leave the build folder.
+- **The Obsidian plugin never assigns HTML.** Text from the server, a page or the file system is written with element text, and a test fails if the plugin source uses an HTML-parsing property.
+
 ### Background worker
 
 The HTTP server runs a background task that polls `jobs.db` every 2 seconds and dispatches pending jobs. The worker processes one job at a time (sequential `await`). `queue.max_parallel_ingest` is reserved for a future parallel implementation but has no runtime effect today — see the config reference for details.

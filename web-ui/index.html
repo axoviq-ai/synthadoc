@@ -5,10 +5,9 @@
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Synthadoc</title>
-    <!-- Apply stored theme before React renders to prevent flash -->
-    <script>
-      (function(){try{var t=localStorage.getItem("synthadoc-theme");if(t==="dark"||t==="light")document.documentElement.setAttribute("data-theme",t);}catch(e){}}());
-    </script>
+    <!-- Apply stored theme before React renders to prevent flash. A file, not inline: the
+         page's Content-Security-Policy allows scripts from its own files only. -->
+    <script src="/theme-init.js"></script>
   </head>
   <body>
     <div id="root"></div>

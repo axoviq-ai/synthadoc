@@ -4,6 +4,7 @@
 import { memo, useState, useRef, useEffect } from "react";
 import ReactMarkdown from "react-markdown";
 import { markdownPlugins } from "../markdownPlugins";
+import { markdownComponents } from "../markdownComponents";
 import type { Message } from "../useQueryStream";
 import { JOB, ENRICH, ENRICH_LABEL, type EnrichState } from "../jobStatus";
 
@@ -395,7 +396,7 @@ function BlockedBubble({ content }: { content: string }) {
         <div className="blocked-bubble">
             <span className="blocked-bubble-icon" aria-hidden="true">⚠</span>
             <div className="blocked-bubble-text">
-                <ReactMarkdown remarkPlugins={markdownPlugins}>{content}</ReactMarkdown>
+                <ReactMarkdown remarkPlugins={markdownPlugins} components={markdownComponents}>{content}</ReactMarkdown>
             </div>
         </div>
     );
@@ -434,7 +435,7 @@ export const MessageBubble = memo(function MessageBubble({ msg, wikiName, maxRes
                         </div>
                     )
                     : <div className="bubble-md">
-                        <ReactMarkdown remarkPlugins={markdownPlugins} components={{ pre: PreBlock }}>
+                        <ReactMarkdown remarkPlugins={markdownPlugins} components={{ ...markdownComponents, pre: PreBlock }}>
                             {obsidianCitationsToGfm(wikilinksToGfm(escapePlaceholders(localizeISOTimestamps(msg.text))))}
                         </ReactMarkdown>
                       </div>
