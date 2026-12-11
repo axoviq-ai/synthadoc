@@ -287,19 +287,31 @@ async def _mask_historical_artifacts(
 
 
 async def _run_retract_backfill_once(
-    store: "WikiStorage", audit_db: "AuditDB", wiki_root: Path, scanner: "SensitiveScanner",
+    store: "WikiStorage", audit_db: "AuditDB", wiki_root: Path,
+    security_config: "SecurityConfig",
 ) -> None:
     """Called once at server startup (guarded by the caller checking
     has_retract_backfill_run() first). Masks historical artifacts for every slug
     ever retracted, then records the marker so it never runs again.
 
+    Takes the raw ``SecurityConfig`` (not an already-built ``SensitiveScanner``)
+    and constructs the scanner itself, inside the try/except below — a wiki with
+    a malformed ``custom_patterns`` entry raises at scanner-construction time
+    (``re.error`` / ``KeyError``), and that must be caught right alongside every
+    other backfill failure rather than propagating out of this function.
+
     Runs as a detached asyncio.Task the caller never awaits, so any exception
     raised here is caught and logged rather than left to surface only as an
-    "exception was never retrieved" warning at garbage-collection time. On
-    failure the marker is deliberately NOT recorded, so the next server
-    restart retries the whole backfill.
+    "exception was never retrieved" warning at garbage-collection time — and,
+    before this task was wired into server startup at all, so it never crashes
+    the caller's event loop. On failure the marker is deliberately NOT recorded,
+    so the next server restart retries the whole backfill. The final
+    marker-write and completion log also live inside this same try/except, so a
+    failure there (e.g. a transient DB error) is caught and logged too, instead
+    of escaping uncaught.
     """
     try:
+        scanner = SensitiveScanner(security_config)
         slugs = await audit_db.list_retracted_slugs()
         if not slugs:
             await audit_db.record_retract_backfill_completed()
@@ -316,17 +328,17 @@ async def _run_retract_backfill_once(
             total_snaps += snaps
             total_cites += cites
             total_sidecars += sidecars
+        await audit_db.record_retract_backfill_completed()
+        logger.info(
+            "[retract] backfill complete: %d snapshot(s), %d citation(s), %d sidecar(s) "
+            "redacted across %d page(s)",
+            total_snaps, total_cites, total_sidecars, len(slugs),
+        )
     except Exception:
         logger.exception(
             "[retract] backfill failed — will retry at next server startup"
         )
         return
-    await audit_db.record_retract_backfill_completed()
-    logger.info(
-        "[retract] backfill complete: %d snapshot(s), %d citation(s), %d sidecar(s) "
-        "redacted across %d page(s)",
-        total_snaps, total_cites, total_sidecars, len(slugs),
-    )
 
 
 async def apply_retract(

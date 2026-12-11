@@ -1149,6 +1149,20 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
         # no second init() call needed here.  Create audit_db before the worker
         # task so it can be passed for post-ingest sensitive-data scanning.
         audit_db = _AuditDB(wiki_root / ".synthadoc" / "audit.db")
+
+        # Marker-check-and-task-creation runs BEFORE worker/scheduler/scan_loop
+        # are created below: if has_retract_backfill_run() itself raises (e.g. a
+        # DB error), no tasks have been created yet, so there's nothing to leak.
+        from synthadoc.core.retract import _run_retract_backfill_once
+        if not await audit_db.has_retract_backfill_run():
+            retract_backfill = asyncio.create_task(
+                _run_retract_backfill_once(
+                    orch._store, audit_db, wiki_root, cfg.security,
+                )
+            )
+        else:
+            retract_backfill = None
+
         worker = asyncio.create_task(_worker_loop(orch, _session_state, audit_db))
         scheduler = asyncio.create_task(
             run_scheduler_loop(wiki_root.name, wiki_root, audit_db,
@@ -1160,17 +1174,6 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
                 cfg.security, orch._store._root, orch._queue, audit_db, orch
             )
         )
-
-        from synthadoc.core.retract import SensitiveScanner, _run_retract_backfill_once
-        if not await audit_db.has_retract_backfill_run():
-            retract_backfill = asyncio.create_task(
-                _run_retract_backfill_once(
-                    orch._store, audit_db, wiki_root,
-                    SensitiveScanner(cfg.security),
-                )
-            )
-        else:
-            retract_backfill = None
 
         try:
             yield

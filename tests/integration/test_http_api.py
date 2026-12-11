@@ -1975,3 +1975,36 @@ def test_server_startup_skips_backfill_when_marker_already_set(tmp_wiki):
             time.sleep(0.5)
 
     mock_list.assert_not_called()
+
+
+def test_server_startup_checks_backfill_marker_before_worker_tasks(tmp_wiki):
+    """The marker-check-and-task-creation block must run BEFORE the worker/
+    scheduler/scan_loop tasks are created in the lifespan handler, so that a
+    raise from has_retract_backfill_run() (e.g. a DB error) leaves nothing
+    already-created to leak. Confirmed two ways: (1) the lifespan startup
+    exception propagates out of the TestClient context manager, exactly like
+    any other startup failure, rather than being swallowed; (2) _worker_loop
+    -- which is only reached once worker/scheduler/scan_loop creation lines
+    run -- is never invoked."""
+    from synthadoc.integration.http_server import create_app
+    import synthadoc.integration.http_server as http_server_mod
+
+    audit_db = AuditDB(tmp_wiki / ".synthadoc" / "audit.db")
+    asyncio.run(audit_db.init())
+
+    worker_called = False
+    orig_worker_loop = http_server_mod._worker_loop
+
+    async def _tracking_worker_loop(*args, **kwargs):
+        nonlocal worker_called
+        worker_called = True
+        return await orig_worker_loop(*args, **kwargs)
+
+    with patch.object(
+        AuditDB, "has_retract_backfill_run", AsyncMock(side_effect=RuntimeError("db boom")),
+    ), patch.object(http_server_mod, "_worker_loop", _tracking_worker_loop):
+        with pytest.raises(RuntimeError, match="db boom"):
+            with TestClient(create_app(wiki_root=tmp_wiki)):
+                pass
+
+    assert worker_called is False

@@ -433,7 +433,7 @@ async def test_mask_historical_artifacts_handles_deleted_page(tmp_path):
 
 @pytest.mark.asyncio
 async def test_run_retract_backfill_once_masks_and_sets_marker(tmp_path):
-    from synthadoc.core.retract import _run_retract_backfill_once, SensitiveScanner
+    from synthadoc.core.retract import _run_retract_backfill_once
     from synthadoc.storage.wiki import WikiStorage
     from synthadoc.storage.log import AuditDB
 
@@ -446,9 +446,8 @@ async def test_run_retract_backfill_once_masks_and_sets_marker(tmp_path):
         content_snapshot=f"api_key: {_SECRET}", force=True,
     )
     await audit_db.record_retract_event(slug="gone", matches_count=1, pattern_names=["api_key"], applied=True)
-    scanner = SensitiveScanner(SecurityConfig())
 
-    await _run_retract_backfill_once(store, audit_db, wiki_root, scanner)
+    await _run_retract_backfill_once(store, audit_db, wiki_root, SecurityConfig())
 
     assert await audit_db.has_retract_backfill_run() is True
     snap = await audit_db.get_snapshot_by_index("gone", 1)
@@ -476,7 +475,7 @@ async def test_run_retract_backfill_once_is_a_noop_on_second_call(tmp_path):
 async def test_run_retract_backfill_once_sets_marker_with_no_retracted_slugs(tmp_path):
     """A wiki that's never used retract has an empty slug list — the marker must
     still be recorded so the cheap check is never repeated on future startups."""
-    from synthadoc.core.retract import _run_retract_backfill_once, SensitiveScanner
+    from synthadoc.core.retract import _run_retract_backfill_once
     from synthadoc.storage.wiki import WikiStorage
     from synthadoc.storage.log import AuditDB
 
@@ -484,9 +483,8 @@ async def test_run_retract_backfill_once_sets_marker_with_no_retracted_slugs(tmp
     store = WikiStorage(wiki_root / "wiki")
     audit_db = AuditDB(wiki_root / ".synthadoc" / "audit.db")
     await audit_db.init()
-    scanner = SensitiveScanner(SecurityConfig())
 
-    await _run_retract_backfill_once(store, audit_db, wiki_root, scanner)
+    await _run_retract_backfill_once(store, audit_db, wiki_root, SecurityConfig())
 
     assert await audit_db.has_retract_backfill_run() is True
 
@@ -496,7 +494,7 @@ async def test_run_retract_backfill_once_failure_does_not_set_marker(tmp_path):
     """If masking a slug raises, the marker must NOT be recorded, so the next
     server startup retries the backfill instead of silently losing it."""
     from unittest.mock import AsyncMock, patch
-    from synthadoc.core.retract import _run_retract_backfill_once, SensitiveScanner
+    from synthadoc.core.retract import _run_retract_backfill_once
     from synthadoc.storage.wiki import WikiStorage
     from synthadoc.storage.log import AuditDB
 
@@ -505,12 +503,33 @@ async def test_run_retract_backfill_once_failure_does_not_set_marker(tmp_path):
     audit_db = AuditDB(wiki_root / ".synthadoc" / "audit.db")
     await audit_db.init()
     await audit_db.record_retract_event(slug="gone", matches_count=1, pattern_names=["api_key"], applied=True)
-    scanner = SensitiveScanner(SecurityConfig())
 
     with patch(
         "synthadoc.core.retract._mask_historical_artifacts",
         AsyncMock(side_effect=RuntimeError("boom")),
     ):
-        await _run_retract_backfill_once(store, audit_db, wiki_root, scanner)
+        await _run_retract_backfill_once(store, audit_db, wiki_root, SecurityConfig())
+
+    assert await audit_db.has_retract_backfill_run() is False
+
+
+@pytest.mark.asyncio
+async def test_run_retract_backfill_once_catches_bad_scanner_construction(tmp_path):
+    """A malformed security.custom_patterns entry must not crash the caller (the
+    server lifespan handler) — it has to be caught the same way any other backfill
+    failure is, so the server still starts and the backfill is retried next time."""
+    from synthadoc.core.retract import _run_retract_backfill_once
+    from synthadoc.storage.wiki import WikiStorage
+    from synthadoc.storage.log import AuditDB
+
+    wiki_root = tmp_path
+    store = WikiStorage(wiki_root / "wiki")
+    audit_db = AuditDB(wiki_root / ".synthadoc" / "audit.db")
+    await audit_db.init()
+    await audit_db.record_retract_event(slug="gone", matches_count=1, pattern_names=["api_key"], applied=True)
+    # Missing required "name"/"pattern" keys -> SensitiveScanner.__init__ raises KeyError.
+    bad_config = SecurityConfig(custom_patterns=[{"flags": "i"}])
+
+    await _run_retract_backfill_once(store, audit_db, wiki_root, bad_config)
 
     assert await audit_db.has_retract_backfill_run() is False
