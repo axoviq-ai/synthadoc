@@ -3404,8 +3404,11 @@ class RoutingModal extends Modal {
         resultEl.style.cssText = "font-size:13px;min-height:24px;";
         const setResult = (parts: string | Part[]) => renderParts(resultEl, parts);
         // One "  [branch]  [[slug]]" line per entry, as code. The text came from the server.
+        // Non-breaking spaces: ordinary ones would collapse and lose the indent.
+        const gap = "  ";
         const danglingLines = (rows: any[]): Part[] =>
-            rows.flatMap((d: any): Part[] => [{ br: true }, { text: `  [${d.branch}]  [[${d.slug}]]`, code: true, size: "12px" }]);
+            rows.flatMap((d: any): Part[] =>
+                [{ br: true }, { text: `${gap}[${d.branch}]${gap}[[${d.slug}]]`, code: true, size: "12px" }]);
 
         const applyInitialized = (content: string) => {
             contentBox.style.display = "block";

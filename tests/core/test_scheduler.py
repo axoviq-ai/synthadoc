@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Paul Chen / axoviq.com
 import asyncio
+import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from synthadoc.core.scheduler import Scheduler, ScheduleEntry, _run_scheduled_job
@@ -268,3 +269,24 @@ async def test_an_error_with_no_message_is_recorded_by_its_type(tmp_path):
     call = audit_db.record_scheduled_run_finish.call_args
     assert call.args[1] == "failed"
     assert call.args[3] == "NotImplementedError"
+
+
+def test_the_timeout_holds_when_a_grandchild_keeps_the_pipes_open(monkeypatch):
+    """Killing the job's process does not close pipes a process it started still holds. The
+    drain after the kill must give up, not wait for that process to exit."""
+    import subprocess
+    import sys
+    import time
+
+    from synthadoc.core import scheduler
+
+    monkeypatch.setattr(scheduler, "_DRAIN_SECONDS", 1, raising=False)
+    child = ("import subprocess, sys, time;"
+             "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(15)'],"
+             "                 stdout=sys.stdout, stderr=sys.stderr);"
+             "time.sleep(15)")
+    proc = scheduler._start_process([sys.executable, "-c", child], None, None)
+    start = time.monotonic()
+    with pytest.raises(subprocess.TimeoutExpired):
+        scheduler._wait_for_process(proc, 2)
+    assert time.monotonic() - start < 8

@@ -125,6 +125,17 @@ describe("remote images", () => {
         expect(container.querySelector("a.md-image-link")).not.toBeNull();
     });
 
+    it("inside a link leave one link, to where the link goes", () => {
+        // A badge: [![build](image)](page). A link inside a link is invalid, and the click
+        // would likely open the image instead of the page.
+        const c = bubble(`[![build](${url})](https://example.com/page)`);
+        const links = Array.from(c.querySelectorAll("a"));
+        expect(links).toHaveLength(1);
+        expect(links[0].getAttribute("href")).toBe("https://example.com/page");
+        expect(links[0].textContent).toContain("build");
+        expect(c.querySelector("img")).toBeNull();
+    });
+
     it("do not trigger a click handler of their own", () => {
         const c = bubble(`![a diagram](${url})`);
         const link = c.querySelector("a.md-image-link")!;

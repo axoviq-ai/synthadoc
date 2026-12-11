@@ -1121,6 +1121,19 @@ describe("RoutingModal", () => {
         await new Promise(r => setTimeout(r, 0));
         expect(apiMock.routingStatus).toHaveBeenCalled();
     });
+    it("indents each dangling slug with spaces the screen does not collapse", async () => {
+        const { ModalClass, apiMock } = await getModal("synthadoc-routing");
+        apiMock.routingStatus.mockResolvedValueOnce({ exists: true, branches: 1, slugs: 1, content: "" });
+        apiMock.routingValidate = vi.fn().mockResolvedValue({ dangling: [{ branch: "People", slug: "gone" }] });
+        const modal = new ModalClass();
+        modal.contentEl = makeSmartContentEl();
+        modal.onOpen();
+        await flushPromises();
+        const validate = modal.contentEl.querySelectorAll("button").find((b: any) => b.textContent === "Validate");
+        await validate.onclick();
+        // Ordinary spaces collapse in HTML; non-breaking ones keep the indent.
+        expect(modal.contentEl.innerHTML).toContain("  [People]  [[gone]]");
+    });
 });
 
 // ── ContextModal ──────────────────────────────────────────────────────────────

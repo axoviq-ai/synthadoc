@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 William Johnason / axoviq.com
-import type { ComponentProps } from "react";
+import { createContext, useContext, type ComponentProps } from "react";
 import type { ExtraProps } from "react-markdown";
 
 // How every <ReactMarkdown> in the app renders links and images (see markdownComponents.ts).
@@ -16,17 +16,28 @@ import type { ExtraProps } from "react-markdown";
 
 const isWebAddress = (url: unknown): url is string => typeof url === "string" && /^https?:\/\//i.test(url);
 
+// A linked image (a badge: [![x](image)](page)) must not become a link inside a link, so an
+// image asks whether it is already inside one.
+const InsideLink = createContext(false);
+
 // eslint-disable-next-line @typescript-eslint/no-unused-vars -- `node` is react-markdown's, not an attribute
 export function SafeLink({ node: _node, href, children, ...rest }: ComponentProps<"a"> & ExtraProps) {
     if (isWebAddress(href)) {
-        return <a {...rest} href={href} target="_blank" rel="noopener noreferrer">{children}</a>;
+        return (
+            <a {...rest} href={href} target="_blank" rel="noopener noreferrer">
+                <InsideLink.Provider value>{children}</InsideLink.Provider>
+            </a>
+        );
     }
-    return <a {...rest} href={href}>{children}</a>;   // in-page footnote links and the like
+    // in-page footnote links and the like
+    return <a {...rest} href={href}><InsideLink.Provider value>{children}</InsideLink.Provider></a>;
 }
 
 export function SafeImage({ src, alt }: ComponentProps<"img"> & ExtraProps) {
     const name = (alt ?? "").trim();
+    const linked = useContext(InsideLink);
     if (!isWebAddress(src)) return <span>{name}</span>;
+    if (linked) return <span>🖼 {name || "image"}</span>;      // the click follows the link
     let host = "";
     try { host = new URL(src).host; } catch { /* the title just omits the host */ }
     return (

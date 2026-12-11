@@ -600,15 +600,24 @@ def _start_process(argv: list, cwd: str, env: dict) -> "subprocess.Popen":
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE)
 
 
+_DRAIN_SECONDS = 5      # how long to collect a killed process's last output
+
+
 def _wait_for_process(proc: "subprocess.Popen", timeout: float) -> tuple:
     """Output of *proc*; past *timeout* it is killed and its pipes drained, then
-    ``subprocess.TimeoutExpired`` is raised. Runs in a thread."""
+    ``subprocess.TimeoutExpired`` is raised. Runs in a thread.
+
+    The drain is bounded too: a process the job started can still hold the pipes after the
+    kill, and an unbounded wait would run until that one exits."""
     try:
         return proc.communicate(timeout=timeout)
-    except subprocess.TimeoutExpired:
+    except subprocess.TimeoutExpired as expired:
         proc.kill()
-        proc.communicate()
-        raise
+        try:
+            proc.communicate(timeout=_DRAIN_SECONDS)
+        except subprocess.TimeoutExpired:
+            pass                                    # give up on the rest of its output
+        raise expired
 
 
 # ------------------------------------------------------------------
