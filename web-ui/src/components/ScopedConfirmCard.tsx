@@ -2,6 +2,7 @@
 import { useState, useEffect, useRef } from "react";
 import ReactMarkdown from "react-markdown";
 import { markdownPlugins } from "../markdownPlugins";
+import { markdownComponents } from "../markdownComponents";
 import type { ScopedEditBlock } from "../api";
 import type { Diagnostic } from "@codemirror/lint";
 import type { EditorView as EditorViewType } from "@codemirror/view";
@@ -418,7 +419,7 @@ export default function ScopedConfirmCard({
                         overflow: "auto",
                     }}
                 >
-                    <ReactMarkdown remarkPlugins={markdownPlugins}>{pageBody}</ReactMarkdown>
+                    <ReactMarkdown remarkPlugins={markdownPlugins} components={markdownComponents}>{pageBody}</ReactMarkdown>
                 </div>
             )}
 

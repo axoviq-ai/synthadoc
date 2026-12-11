@@ -828,6 +828,8 @@ body {
 
 /* Markdown prose styles (assistant bubbles only) */
 .bubble-md { word-break: break-word; }
+/* A remote image is not fetched; it shows as a link and loads only if the reader clicks it. */
+.md-image-link { color: var(--accent, inherit); text-decoration: underline dashed; text-underline-offset: 3px; cursor: pointer; }
 .bubble-md p { margin: 0.4rem 0; }
 .bubble-md p:first-child { margin-top: 0; }
 .bubble-md p:last-child { margin-bottom: 0; }
