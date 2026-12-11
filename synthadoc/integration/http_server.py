@@ -21,6 +21,7 @@ from synthadoc.auth.sessions import (
     audit_admin_read, authorize_session, mask_messages, mask_session_rows, may_confirm,
 )
 from synthadoc.integration.request_guard import LOOPBACK_NAMES, RequestGuard
+from synthadoc.security.headers import SecurityHeadersMiddleware
 from synthadoc.core.domain_guard import load_blocked_domains
 from synthadoc.core.source_guard import REFUSAL as PROTECTED_REFUSAL, is_protected_source
 from synthadoc.core.graph_views import cluster_detail, cluster_overview, enrich_graph
@@ -1211,6 +1212,8 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
         allow_methods=["GET", "POST", "DELETE"],
         allow_headers=["Content-Type", "Authorization"],
     )
+    # Outermost: a refusal from any layer below carries the headers too.
+    app.add_middleware(SecurityHeadersMiddleware)
 
     from synthadoc.auth.throttle import SignInThrottle
     from synthadoc.integration.auth_routes import register_auth_routes
@@ -3094,6 +3097,14 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
         @app.get("/app/")
         @app.get("/app/{path:path}")
         async def spa(path: str = ""):
+            # A file of the build (the theme script, the icon) is served as itself; any other
+            # path is a client-side route and gets the page. The path cannot leave the build.
+            if path:
+                candidate = (_web_dist / path).resolve()
+                if (candidate.is_file() and candidate != (_web_dist / "index.html").resolve()
+                        and candidate.is_relative_to(_web_dist.resolve())):
+                    return FileResponse(str(candidate),
+                                        headers={"Cache-Control": "no-cache"})
             return FileResponse(
                 str(_web_dist / "index.html"),
                 headers={"Cache-Control": "no-cache, no-store, must-revalidate"},
