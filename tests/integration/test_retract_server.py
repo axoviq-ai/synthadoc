@@ -304,3 +304,42 @@ async def test_sensitive_scan_loop_no_matches_leaves_epoch_unchanged(tmp_wiki):
     assert page_text == "# Clean\n\nNothing sensitive here.\n"
     assert epoch_after == epoch_before
     mock_wiki_changed.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_sensitive_scan_loop_uses_orchestrator_store(tmp_wiki):
+    """The scan loop must mask through orch._store (sharing its per-slug lock
+    registry with every other writer), not a separate WikiStorage instance."""
+    import synthadoc.core.retract as retract_mod
+    from synthadoc.config import SecurityConfig
+    from synthadoc.core.orchestrator import Orchestrator
+    from synthadoc.integration.http_server import _run_sensitive_scan_loop
+
+    (tmp_wiki / "wiki" / "leaky.md").write_text(
+        "# Leaky\n\napi_key = sk-abcdefghijklmnopqrst\n", encoding="utf-8"
+    )
+
+    async with Orchestrator(wiki_root=tmp_wiki) as orch:
+        orch._cfg.security = SecurityConfig(sensitive_scan_enabled=True)
+        stores_seen = []
+        real_apply = retract_mod.apply_retract
+
+        async def _spy(store, *args, **kwargs):
+            stores_seen.append(store)
+            return await real_apply(store, *args, **kwargs)
+
+        with (
+            _fast_sleep_patch(),
+            patch.object(retract_mod, "apply_retract", _spy),
+            patch.object(
+                orch._audit, "record_retract_cycle",
+                AsyncMock(side_effect=asyncio.CancelledError()),
+            ),
+        ):
+            with pytest.raises(asyncio.CancelledError):
+                await _run_sensitive_scan_loop(
+                    orch._cfg.security, tmp_wiki / "wiki", orch._queue, orch._audit, orch,
+                )
+
+    assert stores_seen
+    assert all(s is orch._store for s in stores_seen)

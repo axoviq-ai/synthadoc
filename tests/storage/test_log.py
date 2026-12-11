@@ -753,6 +753,10 @@ async def test_mask_claim_citations_redacts_matching_excerpts(tmp_path):
     scanner = SensitiveScanner(SecurityConfig())
     masked_count = await db.mask_claim_citations("my-page", scanner)
     assert masked_count == 1
+    rows = await db.list_citations(page_slug="my-page")
+    assert len(rows) == 1
+    assert "sk-live-aBc123XyZ999000111" not in rows[0]["claim_excerpt"]
+    assert "[REDACTED]" in rows[0]["claim_excerpt"]
 
 
 @pytest.mark.asyncio

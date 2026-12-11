@@ -319,6 +319,44 @@ def test_retract_apply_falls_back_to_local_when_no_server(tmp_path):
     assert "[REDACTED]" in content
 
 
+def test_scan_finds_and_apply_masks_frontmatter_only_secret(tmp_path):
+    """End-to-end for a secret that lives only in the page's frontmatter: the
+    dry-run scan reports it, and --apply (local fallback) actually masks it
+    rather than reporting '0 line(s) redacted'."""
+    import httpx
+    from synthadoc.cli._credentials import Target
+    secret = "sk-live-aBc123XyZ999000111"
+    original = (
+        "---\n"
+        "title: Leaky\n"
+        f"resource: https://example.com/doc?api_key={secret}\n"
+        "my_custom_property: keep me\n"
+        "---\n\n"
+        "# Leaky\n\nClean body.\n"
+    )
+    wiki_root = _make_wiki(tmp_path, {"leaky": original})
+    fake_target = Target(url="http://127.0.0.1:9999")
+    fake_cfg = MagicMock(server=MagicMock(client_timeout_seconds=30))
+    with patch("synthadoc.cli.retract._resolve_wiki_root", return_value=wiki_root), \
+         patch("synthadoc.cli.retract._load_wiki_config") as mock_cfg, \
+         patch("synthadoc.cli._http._call_target", return_value=(fake_target, fake_cfg)), \
+         patch("httpx.post", side_effect=httpx.ConnectError("connection refused")):
+        from synthadoc.config import SecurityConfig
+        mock_cfg.return_value = MagicMock(security=SecurityConfig(sensitive_scan_enabled=True))
+        dry = runner.invoke(retract_app, ["scan", "-w", "wiki"])
+        applied = runner.invoke(retract_app, ["scan", "-w", "wiki", "--apply", "--yes"])
+
+    assert dry.exit_code == 0, dry.output
+    assert "leaky" in dry.output
+    assert "api_key" in dry.output
+    assert secret not in dry.output
+
+    assert applied.exit_code == 0, applied.output
+    assert "1 line(s) redacted across 1 page(s)" in applied.output
+    content = (wiki_root / "wiki" / "leaky.md").read_text(encoding="utf-8")
+    assert content == original.replace(secret, "[REDACTED]")
+
+
 def test_retract_apply_server_read_timeout_exits_cleanly(tmp_path):
     """A reachable server that times out on /retract/apply must exit cleanly, not crash."""
     import httpx

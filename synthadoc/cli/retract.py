@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import logging
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
@@ -26,7 +25,6 @@ retract_app = typer.Typer(
     help="Detect and redact sensitive data in wiki pages.",
 )
 console = Console()
-logger = logging.getLogger(__name__)
 
 
 # ---------------------------------------------------------------------------
@@ -251,7 +249,7 @@ def backfill_cmd(
     before this command existed, regardless of whether the current page body still
     matches. Does not touch current page bodies (already masked by the original --apply)."""
     from synthadoc.cli._wiki import resolve_wiki
-    from synthadoc.core.retract import SensitiveScanner, _mask_historical_artifacts
+    from synthadoc.core.retract import SensitiveScanner, _backfill_slugs
 
     wiki = resolve_wiki(wiki)
     wiki_root = _resolve_wiki_root(wiki)
@@ -274,23 +272,9 @@ def backfill_cmd(
                 typer.echo("Aborted.")
                 raise typer.Exit(0)
         store = _get_store(wiki_root)
-        total_snaps = total_cites = total_sidecars = 0
-        failed_count = 0
-        for slug in slugs:
-            try:
-                snaps, cites, sidecars = await _mask_historical_artifacts(
-                    store, db, wiki_root, scanner, slug,
-                )
-            except Exception as exc:
-                logger.warning(
-                    "[retract] backfill: failed to mask historical artifacts "
-                    "for %s: %s — skipping", slug, exc,
-                )
-                failed_count += 1
-                continue
-            total_snaps += snaps
-            total_cites += cites
-            total_sidecars += sidecars
+        total_snaps, total_cites, total_sidecars, failed_count = await _backfill_slugs(
+            store, db, wiki_root, scanner, slugs,
+        )
         summary = (
             f"\n[bold green]Done.[/bold green] {total_snaps} snapshot(s), "
             f"{total_cites} citation(s), {total_sidecars} sidecar(s) redacted "

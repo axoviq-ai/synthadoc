@@ -1852,6 +1852,34 @@ def test_retract_apply_masks_page_and_invalidates_cache(tmp_wiki):
     assert epoch_after > epoch_before
 
 
+def test_retract_apply_masks_frontmatter_only_secret(tmp_wiki):
+    """A secret that lives only in the frontmatter (not the body) must be masked
+    via the HTTP endpoint too, and unmodeled frontmatter keys must survive."""
+    from synthadoc.integration.http_server import create_app
+
+    wiki_dir = tmp_wiki / "wiki"
+    secret = "sk-live-aBc123XyZ999000111"
+    (wiki_dir / "leaky.md").write_text(
+        "---\nstatus: active\n"
+        f"resource: https://example.com/doc?api_key={secret}\n"
+        "my_custom_property: keep me\n"
+        "---\n# Leaky\n\nClean body.\n",
+        encoding="utf-8")
+    cfg_dir = tmp_wiki / ".synthadoc"
+    cfg_dir.mkdir(parents=True, exist_ok=True)
+    (cfg_dir / "config.toml").write_text(
+        "[security]\nsensitive_scan_enabled = true\n", encoding="utf-8")
+
+    with TestClient(create_app(wiki_root=tmp_wiki)) as client:
+        resp = client.post("/retract/apply", json={"slugs": ["leaky"]})
+    assert resp.status_code == 200, resp.json()
+    assert resp.json()["pages_masked"] == 1
+    text = (wiki_dir / "leaky.md").read_text(encoding="utf-8")
+    assert secret not in text
+    assert "api_key=[REDACTED]" in text
+    assert "my_custom_property: keep me" in text
+
+
 def test_retract_apply_no_pages_masked_does_not_invalidate(tmp_wiki):
     """When nothing is masked (unknown slug, or a page with no sensitive data),
     the cache must not be invalidated."""

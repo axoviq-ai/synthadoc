@@ -928,8 +928,13 @@ async def _run_sensitive_scan_loop(
     (i.e. ``wiki_root / "wiki"``).  Callers should pass the already-resolved
     path rather than re-deriving it here.
 
-    ``orch`` is used only to invalidate the live cache (``wiki_changed()``)
-    once per cycle, if anything was masked during that cycle.
+    ``pages_dir`` is still used directly to enumerate page files and compare
+    their modification times; masking goes through ``orch._store``.
+
+    ``orch`` supplies the ``WikiStorage`` instance passed to ``apply_retract()``
+    (``orch._store``, rather than a separate instance), and invalidates
+    the live cache (``wiki_changed()``) once per cycle, if anything was masked
+    during that cycle.
 
     Disabled when security.sensitive_scan_enabled is False or absent.
     Pauses between pages and during active job-queue work to avoid
@@ -940,7 +945,6 @@ async def _run_sensitive_scan_loop(
     cycle (no prior record) scans the full wiki.
     """
     from synthadoc.core.retract import SensitiveScanner, apply_retract
-    from synthadoc.storage.wiki import WikiStorage
 
     if security_cfg.sensitive_scan_enabled is None:
         # Key is absent from config.toml — feature not opted in; show one-time notice.
@@ -956,7 +960,9 @@ async def _run_sensitive_scan_loop(
         return
 
     scanner = SensitiveScanner(security_cfg)
-    store = WikiStorage(pages_dir)
+    # Mask through the orchestrator's own store instance (and so its per-slug
+    # lock registry) rather than constructing a separate WikiStorage here.
+    store = orch._store
     interval_secs = security_cfg.scan_interval_days * 86400
 
     # Initial startup delay — let the server finish warming up.

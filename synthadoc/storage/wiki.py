@@ -331,6 +331,25 @@ class WikiStorage:
             superseded_by=fm.get("superseded_by") or None,
         )
 
+    def read_raw_text(self, slug: str) -> Optional[str]:
+        """The page file's exact on-disk text (frontmatter and body, unparsed).
+
+        Used by retract's masking path, which must never lose coverage of
+        frontmatter fields that can carry a leaked value (e.g. ``resource``,
+        ``lint_warnings[].claim``) and must never drop a frontmatter key this
+        dataclass doesn't model, by rewriting only the masked substrings in
+        place rather than reconstructing the file from parsed fields.
+        """
+        target = self._page_path(slug)
+        if not target.exists():
+            return None
+        return read_text_retry(target, self._root)
+
+    def write_raw_text(self, slug: str, text: str) -> None:
+        """Write *text* verbatim as the page file's exact on-disk content. See read_raw_text."""
+        target = self._page_path(slug)
+        atomic_write_text(target, text)
+
     def page_exists(self, slug: str) -> bool:
         return self._page_path(slug).exists()
 

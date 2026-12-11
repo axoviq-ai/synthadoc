@@ -366,6 +366,97 @@ async def test_apply_retract_records_event_and_continues_batch_despite_secondary
     assert "leaky2" in recorded_slugs
 
 
+@pytest.mark.asyncio
+async def test_apply_retract_masks_secret_only_in_frontmatter_resource(tmp_path):
+    """A secret that appears only in the frontmatter (here the ``resource`` source
+    URL), never in the body, must still be found and masked — read_page() strips
+    the frontmatter off ``page.content``, so masking only the body would miss it."""
+    from synthadoc.core.retract import apply_retract
+    from synthadoc.storage.log import AuditDB
+    from synthadoc.storage.wiki import LifecycleState, WikiPage, WikiStorage
+
+    wiki_root = tmp_path
+    store = WikiStorage(wiki_root / "wiki")
+    audit_db = AuditDB(wiki_root / ".synthadoc" / "audit.db")
+    await audit_db.init()
+    store.write_page("leaky", WikiPage(
+        title="Leaky", tags=[], content="Nothing sensitive in the body.",
+        status=LifecycleState.ACTIVE, confidence="high", sources=[],
+        resource=f"https://example.com/doc?api_key={_SECRET}",
+    ))
+    assert _SECRET in store.read_raw_text("leaky")
+
+    result = await apply_retract(store, audit_db, wiki_root, _scanner(), ["leaky"])
+
+    assert result.pages_masked == 1
+    raw = (wiki_root / "wiki" / "leaky.md").read_text(encoding="utf-8")
+    assert _SECRET not in raw
+    page = store.read_page("leaky")
+    assert isinstance(page.resource, str)
+    assert "[REDACTED]" in page.resource
+    assert page.title == "Leaky"
+    assert page.content.strip() == "Nothing sensitive in the body."
+
+
+@pytest.mark.asyncio
+async def test_apply_retract_masks_secret_in_frontmatter_lint_warning_claim(tmp_path):
+    """A secret quoted in a ``lint_warnings[].claim`` frontmatter entry must be masked,
+    and the YAML must still parse afterward."""
+    from synthadoc.core.retract import apply_retract
+    from synthadoc.storage.log import AuditDB
+    from synthadoc.storage.wiki import LifecycleState, WikiPage, WikiStorage
+
+    wiki_root = tmp_path
+    store = WikiStorage(wiki_root / "wiki")
+    audit_db = AuditDB(wiki_root / ".synthadoc" / "audit.db")
+    await audit_db.init()
+    store.write_page("leaky", WikiPage(
+        title="Leaky", tags=[], content="Clean body.",
+        status=LifecycleState.ACTIVE, confidence="high", sources=[],
+        lint_warnings=[{"claim": f"api_key: {_SECRET}", "reason": "unsupported"}],
+    ))
+
+    result = await apply_retract(store, audit_db, wiki_root, _scanner(), ["leaky"])
+
+    assert result.pages_masked == 1
+    assert _SECRET not in store.read_raw_text("leaky")
+    page = store.read_page("leaky")
+    assert len(page.lint_warnings) == 1
+    assert _SECRET not in page.lint_warnings[0]["claim"]
+    assert "[REDACTED]" in page.lint_warnings[0]["claim"]
+    assert page.lint_warnings[0]["reason"] == "unsupported"
+
+
+@pytest.mark.asyncio
+async def test_apply_retract_preserves_unmodeled_frontmatter_keys(tmp_path):
+    """Masking rewrites only the matched substrings, so a frontmatter key the
+    WikiPage dataclass doesn't model (e.g. a user-added Obsidian property) and
+    every unmatched line must survive byte-for-byte."""
+    from synthadoc.core.retract import apply_retract
+    from synthadoc.storage.log import AuditDB
+    from synthadoc.storage.wiki import WikiStorage
+
+    wiki_root = tmp_path
+    store = WikiStorage(wiki_root / "wiki")
+    audit_db = AuditDB(wiki_root / ".synthadoc" / "audit.db")
+    await audit_db.init()
+    original = (
+        "---\n"
+        "title: Leaky\n"
+        "my_custom_property: keep me\n"
+        "status: active\n"
+        "---\n\n"
+        f"api_key: {_SECRET}\n"
+        "Other line.\n"
+    )
+    (wiki_root / "wiki" / "leaky.md").write_text(original, encoding="utf-8")
+
+    await apply_retract(store, audit_db, wiki_root, _scanner(), ["leaky"])
+
+    raw = store.read_raw_text("leaky")
+    assert raw == original.replace(_SECRET, "[REDACTED]")
+
+
 # ---------------------------------------------------------------------------
 # _mask_historical_artifacts
 # ---------------------------------------------------------------------------
@@ -455,23 +546,6 @@ async def test_run_retract_backfill_once_masks_and_sets_marker(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_run_retract_backfill_once_is_a_noop_on_second_call(tmp_path):
-    """The marker must stop a second call from re-scanning — confirmed by checking
-    that a *new* leak introduced after the first run (which would never have been
-    retracted, so isn't in list_retracted_slugs) is correctly left alone either way,
-    and that has_retract_backfill_run() being True is itself sufficient reason not
-    to re-run — the caller (the lifespan task) checks it before calling this at all,
-    so this test asserts the marker-check contract, not internal idempotence."""
-    from synthadoc.storage.log import AuditDB
-
-    wiki_root = tmp_path
-    audit_db = AuditDB(wiki_root / ".synthadoc" / "audit.db")
-    await audit_db.init()
-    await audit_db.record_retract_backfill_completed()
-    assert await audit_db.has_retract_backfill_run() is True
-
-
-@pytest.mark.asyncio
 async def test_run_retract_backfill_once_sets_marker_with_no_retracted_slugs(tmp_path):
     """A wiki that's never used retract has an empty slug list — the marker must
     still be recorded so the cheap check is never repeated on future startups."""
@@ -490,9 +564,79 @@ async def test_run_retract_backfill_once_sets_marker_with_no_retracted_slugs(tmp
 
 
 @pytest.mark.asyncio
-async def test_run_retract_backfill_once_failure_does_not_set_marker(tmp_path):
-    """If masking a slug raises, the marker must NOT be recorded, so the next
-    server startup retries the backfill instead of silently losing it."""
+async def test_backfill_slugs_isolates_per_slug_failure(tmp_path):
+    """One slug raising must not stop the others: the failing slug is counted in
+    failed_count, the succeeding slug's counts are returned, nothing propagates."""
+    from unittest.mock import AsyncMock, patch
+    from synthadoc.core.retract import _backfill_slugs
+    from synthadoc.storage.wiki import WikiStorage
+
+    async def _fake_mask(store, audit_db, wiki_root_arg, scanner, slug):
+        if slug == "bad":
+            raise UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte")
+        return (1, 2, 3)
+
+    with patch(
+        "synthadoc.core.retract._mask_historical_artifacts",
+        AsyncMock(side_effect=_fake_mask),
+    ) as mock_mask:
+        totals = await _backfill_slugs(
+            WikiStorage(tmp_path / "wiki"), object(), tmp_path, _scanner(),
+            ["bad", "good"],
+        )
+
+    assert totals == (1, 2, 3, 1)
+    assert [c.args[4] for c in mock_mask.await_args_list] == ["bad", "good"]
+
+
+@pytest.mark.asyncio
+async def test_run_retract_backfill_once_per_slug_failure_still_sets_marker(tmp_path):
+    """A slug whose masking fails (often deterministically, e.g. a non-UTF-8
+    sidecar) must be skipped, the other slugs still processed, and the marker
+    still recorded — otherwise every future server restart would hit the same
+    slug, fail the same way, and the automatic backfill would never complete.
+    Recovery for the failed slug is a manual 'synthadoc retract backfill' re-run."""
+    from synthadoc.core.retract import _mask_historical_artifacts as real_mask
+    from synthadoc.core.retract import _run_retract_backfill_once
+    from synthadoc.storage.wiki import WikiStorage
+    from synthadoc.storage.log import AuditDB
+    from unittest.mock import AsyncMock, patch
+
+    wiki_root = tmp_path
+    store = WikiStorage(wiki_root / "wiki")
+    audit_db = AuditDB(wiki_root / ".synthadoc" / "audit.db")
+    await audit_db.init()
+    for slug in ("bad", "good"):
+        await audit_db.record_lifecycle_event(
+            slug, "draft", "active", "reviewed", "user",
+            content_snapshot=f"api_key: {_SECRET}", force=True,
+        )
+        await audit_db.record_retract_event(
+            slug=slug, matches_count=1, pattern_names=["api_key"], applied=True,
+        )
+
+    async def _flaky(store_arg, audit_arg, root_arg, scanner, slug):
+        if slug == "bad":
+            raise RuntimeError("boom")
+        return await real_mask(store_arg, audit_arg, root_arg, scanner, slug)
+
+    with patch(
+        "synthadoc.core.retract._mask_historical_artifacts",
+        AsyncMock(side_effect=_flaky),
+    ):
+        await _run_retract_backfill_once(store, audit_db, wiki_root, SecurityConfig())
+
+    assert await audit_db.has_retract_backfill_run() is True
+    good_snap = await audit_db.get_snapshot_by_index("good", 1)
+    assert _SECRET not in good_snap["content_snapshot"]
+    bad_snap = await audit_db.get_snapshot_by_index("bad", 1)
+    assert _SECRET in bad_snap["content_snapshot"]  # skipped, left for a manual re-run
+
+
+@pytest.mark.asyncio
+async def test_run_retract_backfill_once_outer_failure_does_not_set_marker(tmp_path):
+    """A failure outside the per-slug loop (here, listing the retracted slugs)
+    must NOT record the marker, so the next server startup retries."""
     from unittest.mock import AsyncMock, patch
     from synthadoc.core.retract import _run_retract_backfill_once
     from synthadoc.storage.wiki import WikiStorage
@@ -502,11 +646,9 @@ async def test_run_retract_backfill_once_failure_does_not_set_marker(tmp_path):
     store = WikiStorage(wiki_root / "wiki")
     audit_db = AuditDB(wiki_root / ".synthadoc" / "audit.db")
     await audit_db.init()
-    await audit_db.record_retract_event(slug="gone", matches_count=1, pattern_names=["api_key"], applied=True)
 
-    with patch(
-        "synthadoc.core.retract._mask_historical_artifacts",
-        AsyncMock(side_effect=RuntimeError("boom")),
+    with patch.object(
+        audit_db, "list_retracted_slugs", AsyncMock(side_effect=RuntimeError("db down")),
     ):
         await _run_retract_backfill_once(store, audit_db, wiki_root, SecurityConfig())
 
