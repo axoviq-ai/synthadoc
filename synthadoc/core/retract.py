@@ -11,6 +11,7 @@ masked_content, lines_changed = scanner.mask_page(slug, content, matches)
 from __future__ import annotations
 
 import enum
+import logging
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -20,6 +21,8 @@ if TYPE_CHECKING:
     from synthadoc.config import SecurityConfig
     from synthadoc.storage.log import AuditDB
     from synthadoc.storage.wiki import SourceRef, WikiStorage
+
+logger = logging.getLogger(__name__)
 
 
 class SensitiveDataType(str, enum.Enum):
@@ -263,7 +266,7 @@ async def _mask_sidecars_for_sources(
             continue
         new_text, lines_changed = scanner.mask_page(sidecar.stem, text, matches)
         if lines_changed > 0:
-            sidecar.write_text(new_text, encoding="utf-8")
+            sidecar.write_text(new_text, encoding="utf-8", newline="\n")
             masked += 1
     return masked
 
@@ -299,11 +302,28 @@ async def apply_retract(
         store.write_page(slug, page)
         result.pages_masked += 1
         result.lines_changed += lines_changed
-        result.snapshots_masked += await audit_db.mask_content_snapshots(slug, scanner)
-        result.citations_masked += await audit_db.mask_claim_citations(slug, scanner)
-        result.sidecars_masked += await _mask_sidecars_for_sources(wiki_root, page.sources, scanner)
+
+        # Record the retract event as soon as the page body itself is masked,
+        # before attempting the secondary artifacts below. This way, even if
+        # masking the snapshots/citations/sidecars fails for this slug, the
+        # slug is already visible to list_retracted_slugs() for a future
+        # backfill pass to retry those artifacts — a one-slug failure
+        # self-heals later instead of silently and permanently leaving a
+        # leak in historical artifacts.
         pattern_names = list({m.pattern_name for m in matches})
         await audit_db.record_retract_event(
             slug=slug, matches_count=len(matches), pattern_names=pattern_names, applied=True,
         )
+
+        try:
+            result.snapshots_masked += await audit_db.mask_content_snapshots(slug, scanner)
+            result.citations_masked += await audit_db.mask_claim_citations(slug, scanner)
+            result.sidecars_masked += await _mask_sidecars_for_sources(wiki_root, page.sources, scanner)
+        except Exception as exc:
+            logger.warning(
+                "[retract] page %s masked, but masking its historical artifacts "
+                "failed: %s — will be retried by a future backfill pass",
+                slug, exc,
+            )
+            continue
     return result

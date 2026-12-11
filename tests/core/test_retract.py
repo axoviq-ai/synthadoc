@@ -2,6 +2,8 @@
 # Copyright (C) 2026 William Johnason / axoviq.com
 from __future__ import annotations
 
+import json
+
 import pytest
 from synthadoc.config import SecurityConfig
 from synthadoc.core.retract import SensitiveDataType, ScanMatch, SensitiveScanner
@@ -301,3 +303,64 @@ async def test_apply_retract_is_idempotent(tmp_path):
     second = await apply_retract(store, audit_db, wiki_root, scanner, ["leaky"])
     assert first.pages_masked == 1
     assert second.pages_masked == 0  # already [REDACTED] — no match on re-scan
+
+
+@pytest.mark.asyncio
+async def test_apply_retract_records_event_and_continues_batch_despite_secondary_masking_failure(
+    tmp_path, monkeypatch
+):
+    """A secondary-artifact masking failure for one slug (e.g. a corrupt sidecar
+    file) must not abort the whole batch, and must not prevent the retract
+    event from being recorded for that slug — otherwise a future backfill pass
+    driven by list_retracted_slugs() would never learn this slug needs retrying,
+    and the secret would stay leaked in its historical artifacts forever."""
+    import aiosqlite
+
+    from synthadoc.core.retract import apply_retract
+    from synthadoc.storage.log import AuditDB
+    from synthadoc.storage.wiki import LifecycleState, WikiPage, WikiStorage
+
+    wiki_root = tmp_path
+    store = WikiStorage(wiki_root / "wiki")
+    audit_db = AuditDB(wiki_root / ".synthadoc" / "audit.db")
+    await audit_db.init()
+
+    store.write_page("leaky1", WikiPage(
+        title="Leaky1", tags=[], content=f"api_key: {_SECRET}",
+        status=LifecycleState.ACTIVE, confidence="high", sources=[],
+    ))
+    store.write_page("leaky2", WikiPage(
+        title="Leaky2", tags=[], content=f"api_key: {_SECRET}",
+        status=LifecycleState.ACTIVE, confidence="high", sources=[],
+    ))
+
+    scanner = _scanner()
+
+    original_mask_content_snapshots = AuditDB.mask_content_snapshots
+
+    async def flaky_mask_content_snapshots(self, slug, scanner):
+        if slug == "leaky1":
+            raise ValueError("simulated secondary masking failure")
+        return await original_mask_content_snapshots(self, slug, scanner)
+
+    monkeypatch.setattr(AuditDB, "mask_content_snapshots", flaky_mask_content_snapshots)
+
+    # (d) apply_retract itself must not raise.
+    result = await apply_retract(store, audit_db, wiki_root, scanner, ["leaky1", "leaky2"])
+
+    # (a) leaky1's page body IS masked despite its secondary-masking failure.
+    assert _SECRET not in store.read_page("leaky1").content
+    # (c) leaky2 (the other slug in the batch) is still fully processed, not aborted.
+    assert _SECRET not in store.read_page("leaky2").content
+    assert result.pages_masked == 2
+
+    # (b) leaky1's retract event WAS recorded even though its secondary masking failed.
+    async with aiosqlite.connect(wiki_root / ".synthadoc" / "audit.db") as db:
+        db.row_factory = aiosqlite.Row
+        async with db.execute(
+            "SELECT metadata FROM audit_events WHERE event = 'retract_scan'"
+        ) as cur:
+            rows = await cur.fetchall()
+    recorded_slugs = {json.loads(row["metadata"])["slug"] for row in rows}
+    assert "leaky1" in recorded_slugs
+    assert "leaky2" in recorded_slugs
