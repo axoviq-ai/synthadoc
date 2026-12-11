@@ -38,6 +38,10 @@ _WHILE_PASSWORD_MUST_CHANGE = frozenset({
 UNAVAILABLE_DETAIL = "Authentication unavailable"
 TOO_MANY_DETAIL = "Too many requests"
 
+# Open ``/mcp/sse`` streams one key may hold. Each one keeps a connection and a task alive.
+MAX_STREAMS_PER_KEY = 10
+_STREAM_RETRY_SECONDS = 5
+
 # The first event of an MCP SSE stream names the session; it is complete at the blank line.
 _ENDPOINT_EVENT_RE = re.compile(
     rb"event: endpoint\r?\ndata: [^\r\n]*?[?&]session_id=([0-9a-fA-F-]{32,36})[^\r\n]*\r?\n\r?\n")
@@ -199,6 +203,10 @@ class AuthMiddleware:
         # MCP session id -> id of the key that opened the stream. ``mcp`` does not tie the
         # two together, so any key holder who learnt an id could inject into that stream.
         self._sessions: dict[str, str] = {}
+        # Key id -> streams open now. Taken before the app runs (the session id is only known
+        # after its first event) and given back in a ``finally``, however the stream ends.
+        self._streams: dict[str, int] = {}
+        self._stream_refused = _Quiet(logging.INFO)
         self._unavailable = _Quiet(logging.ERROR)
 
     def _limited_address(self, scope) -> Optional[str]:
@@ -305,6 +313,12 @@ class AuthMiddleware:
 
     async def _serve_stream(self, scope, receive, send, owner: str) -> None:
         """Pass the SSE stream through, noting which session it opened."""
+        if self._streams.get(owner, 0) >= MAX_STREAMS_PER_KEY:
+            self._stream_refused("refused MCP stream for key %s: %d are already open",
+                                 owner, MAX_STREAMS_PER_KEY)
+            return await _send_json(send, 429, TOO_MANY_DETAIL,
+                                    ((b"retry-after", str(_STREAM_RETRY_SECONDS).encode("ascii")),))
+        self._streams[owner] = self._streams.get(owner, 0) + 1    # no await since the check
         seen = bytearray()
         session: Optional[str] = None
 
@@ -325,3 +339,8 @@ class AuthMiddleware:
         finally:
             if session is not None:
                 self._sessions.pop(session, None)
+            left = self._streams.get(owner, 1) - 1
+            if left > 0:
+                self._streams[owner] = left
+            else:
+                self._streams.pop(owner, None)
