@@ -916,12 +916,16 @@ async def _run_sensitive_scan_loop(
     pages_dir: Path,
     queue,
     audit_db,
+    orch,
 ) -> None:
     """Background task: auto-scan wiki pages for sensitive data on a schedule.
 
     ``pages_dir`` must point to the directory that holds wiki page .md files
     (i.e. ``wiki_root / "wiki"``).  Callers should pass the already-resolved
     path rather than re-deriving it here.
+
+    ``orch`` is used only to invalidate the live cache (``wiki_changed()``)
+    once per cycle, if anything was masked during that cycle.
 
     Disabled when security.sensitive_scan_enabled is False or absent.
     Pauses between pages and during active job-queue work to avoid
@@ -931,7 +935,8 @@ async def _run_sensitive_scan_loop(
     time is newer than the previous cycle's recorded timestamp.  The first
     cycle (no prior record) scans the full wiki.
     """
-    from synthadoc.core.retract import SensitiveScanner
+    from synthadoc.core.retract import SensitiveScanner, apply_retract
+    from synthadoc.storage.wiki import WikiStorage
 
     if security_cfg.sensitive_scan_enabled is None:
         # Key is absent from config.toml — feature not opted in; show one-time notice.
@@ -947,6 +952,7 @@ async def _run_sensitive_scan_loop(
         return
 
     scanner = SensitiveScanner(security_cfg)
+    store = WikiStorage(pages_dir)
     interval_secs = security_cfg.scan_interval_days * 86400
 
     # Initial startup delay — let the server finish warming up.
@@ -982,6 +988,7 @@ async def _run_sensitive_scan_loop(
                 to_scan = all_files
                 pages_skipped = 0
 
+            any_masked_this_cycle = False
             for page_path in to_scan:
                 slug = page_path.stem
                 # Pause while the job queue has pending work
@@ -991,26 +998,21 @@ async def _run_sensitive_scan_loop(
                 if not page_path.exists():
                     await asyncio.sleep(0.1)
                     continue
-                content = page_path.read_text(encoding="utf-8")
-                matches = scanner.scan_page(slug, content)
+
+                cycle_result = await apply_retract(store, audit_db, pages_dir.parent, scanner, [slug])
                 pages_scanned += 1
-                if matches:
-                    masked, lines_changed = scanner.mask_page(slug, content, matches)
-                    if lines_changed > 0:
-                        page_path.write_text(masked, encoding="utf-8")
-                        pages_with_matches += 1
-                        pattern_names = list({m.pattern_name for m in matches})
-                        await audit_db.record_retract_event(
-                            slug=slug,
-                            matches_count=len(matches),
-                            pattern_names=pattern_names,
-                            applied=True,
-                        )
-                        logger.info(
-                            "[retract] auto-masked %d line(s) in %s (types: %s)",
-                            lines_changed, slug, ", ".join(pattern_names),
-                        )
+                if cycle_result.pages_masked > 0:
+                    pages_with_matches += 1
+                    any_masked_this_cycle = True
+                    logger.info(
+                        "[retract] auto-masked %d line(s) in %s (%d snapshot(s), %d citation(s), %d sidecar(s) also redacted)",
+                        cycle_result.lines_changed, slug,
+                        cycle_result.snapshots_masked, cycle_result.citations_masked, cycle_result.sidecars_masked,
+                    )
                 await asyncio.sleep(0.1)
+
+            if any_masked_this_cycle:
+                await orch.wiki_changed()
 
             next_run_at = (datetime.now(timezone.utc) + timedelta(seconds=interval_secs)).isoformat()
             skipped_note = f", {pages_skipped} unchanged/skipped" if pages_skipped else ""
@@ -1151,7 +1153,7 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
         )
         scan_loop = asyncio.create_task(
             _run_sensitive_scan_loop(
-                cfg.security, orch._store._root, orch._queue, audit_db
+                cfg.security, orch._store._root, orch._queue, audit_db, orch
             )
         )
 

@@ -189,3 +189,118 @@ async def test_retract_touched_pages_masks_snapshot_and_bumps_epoch(tmp_wiki):
     assert secret not in snapshot["content_snapshot"]
     assert "[REDACTED]" in snapshot["content_snapshot"]
     assert epoch_after > epoch_before
+
+
+# ---------------------------------------------------------------------------
+# _run_sensitive_scan_loop — periodic background scan
+# ---------------------------------------------------------------------------
+
+def _fast_sleep_patch():
+    """Replace asyncio.sleep inside http_server with a no-op.
+
+    The real loop sleeps 60s on startup and 0.1s between pages; patched to
+    an instant AsyncMock so a test can run exactly one cycle without
+    actually waiting.
+    """
+    import synthadoc.integration.http_server as http_server_mod
+    return patch.object(http_server_mod.asyncio, "sleep", AsyncMock())
+
+
+@pytest.mark.asyncio
+async def test_sensitive_scan_loop_masks_pages_and_bumps_epoch_once_per_cycle(tmp_wiki):
+    """One scan cycle must mask every matching page (plus its lifecycle snapshot),
+    and invalidate the live cache exactly once for the whole cycle — not once
+    per masked page (Review Focus: per-cycle, not per-page, invalidation)."""
+    from synthadoc.config import SecurityConfig
+    from synthadoc.core.orchestrator import Orchestrator
+    from synthadoc.integration.http_server import _run_sensitive_scan_loop
+    from synthadoc.storage.wiki import TriggerSource
+
+    secret = "sk-abcdefghijklmnopqrst"
+    (tmp_wiki / "wiki" / "leaky-one.md").write_text(
+        f"# Leaky One\n\napi_key = {secret}\n", encoding="utf-8"
+    )
+    (tmp_wiki / "wiki" / "leaky-two.md").write_text(
+        f"# Leaky Two\n\napi_key = {secret}\n", encoding="utf-8"
+    )
+
+    async with Orchestrator(wiki_root=tmp_wiki) as orch:
+        orch._cfg.security = SecurityConfig(sensitive_scan_enabled=True)
+        await orch._audit.record_lifecycle_event(
+            "leaky-one", None, "draft", "ingest", TriggerSource.INGEST,
+            content_snapshot=f"# Leaky One\n\napi_key = {secret}\n", force=True,
+        )
+        epoch_before = orch._wiki_epoch
+
+        # Stop the (otherwise infinite) loop right after the first cycle's
+        # bookkeeping call, by having record_retract_cycle abort it via a
+        # BaseException the loop's `except Exception:` cannot swallow.
+        with (
+            _fast_sleep_patch(),
+            patch.object(
+                orch._audit, "record_retract_cycle",
+                AsyncMock(side_effect=asyncio.CancelledError()),
+            ),
+            patch.object(
+                orch, "wiki_changed", AsyncMock(wraps=orch.wiki_changed),
+            ) as mock_wiki_changed,
+        ):
+            with pytest.raises(asyncio.CancelledError):
+                await _run_sensitive_scan_loop(
+                    orch._cfg.security, tmp_wiki / "wiki", orch._queue, orch._audit, orch,
+                )
+
+        page_one_text = (tmp_wiki / "wiki" / "leaky-one.md").read_text(encoding="utf-8")
+        page_two_text = (tmp_wiki / "wiki" / "leaky-two.md").read_text(encoding="utf-8")
+        snapshot = await orch._audit.get_snapshot_by_index("leaky-one", 1)
+        epoch_after = orch._wiki_epoch
+
+    assert secret not in page_one_text
+    assert secret not in page_two_text
+    assert "[REDACTED]" in page_one_text
+    assert "[REDACTED]" in page_two_text
+    assert snapshot is not None
+    assert secret not in snapshot["content_snapshot"]
+    assert "[REDACTED]" in snapshot["content_snapshot"]
+    assert epoch_after > epoch_before
+    # Two pages were masked this cycle, but wiki_changed() must fire once.
+    mock_wiki_changed.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_sensitive_scan_loop_no_matches_leaves_epoch_unchanged(tmp_wiki):
+    """A cycle that finds nothing sensitive must not invalidate the live cache
+    (Review Focus: don't invalidate on an empty cycle)."""
+    from synthadoc.config import SecurityConfig
+    from synthadoc.core.orchestrator import Orchestrator
+    from synthadoc.integration.http_server import _run_sensitive_scan_loop
+
+    (tmp_wiki / "wiki" / "clean-page.md").write_text(
+        "# Clean\n\nNothing sensitive here.\n", encoding="utf-8"
+    )
+
+    async with Orchestrator(wiki_root=tmp_wiki) as orch:
+        orch._cfg.security = SecurityConfig(sensitive_scan_enabled=True)
+        epoch_before = orch._wiki_epoch
+
+        with (
+            _fast_sleep_patch(),
+            patch.object(
+                orch._audit, "record_retract_cycle",
+                AsyncMock(side_effect=asyncio.CancelledError()),
+            ),
+            patch.object(
+                orch, "wiki_changed", AsyncMock(wraps=orch.wiki_changed),
+            ) as mock_wiki_changed,
+        ):
+            with pytest.raises(asyncio.CancelledError):
+                await _run_sensitive_scan_loop(
+                    orch._cfg.security, tmp_wiki / "wiki", orch._queue, orch._audit, orch,
+                )
+
+        page_text = (tmp_wiki / "wiki" / "clean-page.md").read_text(encoding="utf-8")
+        epoch_after = orch._wiki_epoch
+
+    assert page_text == "# Clean\n\nNothing sensitive here.\n"
+    assert epoch_after == epoch_before
+    mock_wiki_changed.assert_not_awaited()
