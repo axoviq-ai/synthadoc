@@ -56,6 +56,11 @@ def _get_audit_db(wiki_root: Path):
     return AuditDB(wiki_root / ".synthadoc" / "audit.db")
 
 
+def _get_store(wiki_root: Path):
+    from synthadoc.storage.wiki import WikiStorage
+    return WikiStorage(_resolve_pages_dir(wiki_root))
+
+
 def _last_cycle_cutoff(wiki_root: Path) -> "datetime | None":
     """Return the UTC datetime of the last completed scan cycle, or None if none exists."""
     db = _get_audit_db(wiki_root)
@@ -111,7 +116,7 @@ def scan_cmd(
     pages are stable between runs.
     """
     from synthadoc.cli._wiki import resolve_wiki
-    from synthadoc.core.retract import SensitiveScanner
+    from synthadoc.core.retract import SensitiveScanner, apply_retract
 
     wiki = resolve_wiki(wiki)
     wiki_root = _resolve_wiki_root(wiki)
@@ -145,7 +150,6 @@ def scan_cmd(
 
     # Scan all targets
     all_matches = {}   # slug → list[ScanMatch]
-    all_contents = {}  # slug → str  (same read used for scanning; avoids TOCTOU in _apply)
     pages_scanned = 0
     for s in sorted(slugs):
         page_path = pages_dir / f"{s}.md"
@@ -157,7 +161,6 @@ def scan_cmd(
         pages_scanned += 1
         if matches:
             all_matches[s] = matches
-            all_contents[s] = content
 
     total_matches = sum(len(m) for m in all_matches.values())
 
@@ -204,28 +207,32 @@ def scan_cmd(
     db = _get_audit_db(wiki_root)
 
     async def _apply():
-        await db.init()
-        total_lines = 0
-        for s, matches in all_matches.items():
-            page_path = pages_dir / f"{s}.md"
-            # Use the content captured at scan time — do not re-read to avoid TOCTOU.
-            content = all_contents[s]
-            masked, lines_changed = scanner.mask_page(s, content, matches)
-            if lines_changed > 0:
-                page_path.write_text(masked, encoding="utf-8")
-                total_lines += lines_changed
-                pattern_names = list({m.pattern_name for m in matches})
-                await db.record_retract_event(
-                    slug=s,
-                    matches_count=len(matches),
-                    pattern_names=pattern_names,
-                    applied=True,
-                )
-                console.print(f"  [green]✓[/green] {s} — {lines_changed} line(s) redacted")
-        return total_lines
+        from synthadoc.cli._http import _call_target
+        import httpx
+        slugs = sorted(all_matches.keys())
+        try:
+            target, server_cfg = _call_target(wiki)
+            resp = httpx.post(
+                f"{target.url}/retract/apply", json={"slugs": slugs},
+                headers=target.headers or None,
+                timeout=server_cfg.server.client_timeout_seconds, trust_env=False,
+            )
+            resp.raise_for_status()
+            data = resp.json()
+            console.print(f"[dim]Server-side: applied via the running server for '{wiki}'.[/dim]")
+            return data["pages_masked"], data["lines_changed"]
+        except httpx.ConnectError:
+            console.print("[dim]No server running for this wiki — applying locally.[/dim]")
+            await db.init()
+            scanner_for_fallback = scanner
+            result = await apply_retract(
+                _get_store(wiki_root), db, wiki_root, scanner_for_fallback, slugs,
+            )
+            return result.pages_masked, result.lines_changed
 
-    total_lines = asyncio.run(_apply())
-    console.print(f"\n[bold green]Done.[/bold green] {total_lines} line(s) redacted across {len(all_matches)} page(s).")
+    total_lines_pages = asyncio.run(_apply())
+    pages_masked, total_lines = total_lines_pages
+    console.print(f"\n[bold green]Done.[/bold green] {total_lines} line(s) redacted across {pages_masked} page(s).")
 
 
 @retract_app.command("status")

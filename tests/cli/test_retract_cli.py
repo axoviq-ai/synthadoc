@@ -64,12 +64,18 @@ def test_scan_dry_run_with_matches(tmp_path):
 
 def test_scan_apply_redacts_file(tmp_path):
     """scan --apply --yes writes [REDACTED] back to the file."""
+    import httpx
+    from synthadoc.cli._credentials import Target
     wiki_root = _make_wiki(tmp_path, {
         "pg": "# Page\n\nemail: user@example.com\n"
     })
+    fake_target = Target(url="http://127.0.0.1:9999")
+    fake_cfg = MagicMock(server=MagicMock(client_timeout_seconds=30))
     with patch("synthadoc.cli.retract._resolve_wiki_root", return_value=wiki_root), \
          patch("synthadoc.cli.retract._load_wiki_config") as mock_cfg, \
-         patch("synthadoc.cli.retract._get_audit_db") as mock_db:
+         patch("synthadoc.cli.retract._get_audit_db") as mock_db, \
+         patch("synthadoc.cli._http._call_target", return_value=(fake_target, fake_cfg)), \
+         patch("httpx.post", side_effect=httpx.ConnectError("connection refused")):
         from synthadoc.config import SecurityConfig
         mock_cfg.return_value = MagicMock(security=SecurityConfig(sensitive_scan_enabled=True))
         mock_db.return_value = MagicMock(
@@ -185,12 +191,18 @@ def test_scan_slug_nonexistent_warns(tmp_path):
 
 def test_scan_apply_confirm_yes(tmp_path):
     """scan --apply without --yes redacts when user answers 'y'."""
+    import httpx
+    from synthadoc.cli._credentials import Target
     wiki_root = _make_wiki(tmp_path, {
         "pg": "# Page\n\nemail: user@example.com\n"
     })
+    fake_target = Target(url="http://127.0.0.1:9999")
+    fake_cfg = MagicMock(server=MagicMock(client_timeout_seconds=30))
     with patch("synthadoc.cli.retract._resolve_wiki_root", return_value=wiki_root), \
          patch("synthadoc.cli.retract._load_wiki_config") as mock_cfg, \
-         patch("synthadoc.cli.retract._get_audit_db") as mock_db:
+         patch("synthadoc.cli.retract._get_audit_db") as mock_db, \
+         patch("synthadoc.cli._http._call_target", return_value=(fake_target, fake_cfg)), \
+         patch("httpx.post", side_effect=httpx.ConnectError("connection refused")):
         from synthadoc.config import SecurityConfig
         mock_cfg.return_value = MagicMock(security=SecurityConfig(sensitive_scan_enabled=True))
         mock_db.return_value = MagicMock(
@@ -222,12 +234,18 @@ def test_scan_apply_abort_on_no(tmp_path):
 
 def test_scan_apply_zero_lines_changed(tmp_path):
     """When mask_page reports 0 changed lines no file is written and no audit event logged."""
+    import httpx
+    from synthadoc.cli._credentials import Target
     wiki_root = _make_wiki(tmp_path, {
         "pg": "# Page\n\nemail: user@example.com\n"
     })
+    fake_target = Target(url="http://127.0.0.1:9999")
+    fake_cfg = MagicMock(server=MagicMock(client_timeout_seconds=30))
     with patch("synthadoc.cli.retract._resolve_wiki_root", return_value=wiki_root), \
          patch("synthadoc.cli.retract._load_wiki_config") as mock_cfg, \
          patch("synthadoc.cli.retract._get_audit_db") as mock_db, \
+         patch("synthadoc.cli._http._call_target", return_value=(fake_target, fake_cfg)), \
+         patch("httpx.post", side_effect=httpx.ConnectError("connection refused")), \
          patch("synthadoc.core.retract.SensitiveScanner.mask_page", return_value=("unchanged", 0)):
         from synthadoc.config import SecurityConfig
         mock_cfg.return_value = MagicMock(security=SecurityConfig(sensitive_scan_enabled=True))
@@ -236,6 +254,69 @@ def test_scan_apply_zero_lines_changed(tmp_path):
         result = runner.invoke(retract_app, ["scan", "-w", "wiki", "--apply", "--yes"])
     assert result.exit_code == 0
     mock_db_inst.record_retract_event.assert_not_called()
+
+
+def test_retract_apply_uses_server_when_reachable(tmp_path):
+    """scan --apply posts to a running server's /retract/apply and does not mask locally."""
+    import httpx
+    from synthadoc.cli._credentials import Target
+    wiki_root = _make_wiki(tmp_path, {
+        "pg": "# Page\n\nemail: user@example.com\n"
+    })
+    fake_target = Target(url="http://127.0.0.1:9999")
+    fake_cfg = MagicMock(server=MagicMock(client_timeout_seconds=30))
+    fake_response = MagicMock()
+    fake_response.raise_for_status = MagicMock()
+    fake_response.json.return_value = {
+        "pages_masked": 1, "lines_changed": 1,
+        "snapshots_masked": 0, "citations_masked": 0, "sidecars_masked": 0,
+    }
+    with patch("synthadoc.cli.retract._resolve_wiki_root", return_value=wiki_root), \
+         patch("synthadoc.cli.retract._load_wiki_config") as mock_cfg, \
+         patch("synthadoc.cli.retract._get_audit_db") as mock_db, \
+         patch("synthadoc.cli._http._call_target", return_value=(fake_target, fake_cfg)), \
+         patch("httpx.post", return_value=fake_response) as mock_post:
+        from synthadoc.config import SecurityConfig
+        mock_cfg.return_value = MagicMock(security=SecurityConfig(sensitive_scan_enabled=True))
+        mock_db_inst = MagicMock(init=AsyncMock(), record_retract_event=AsyncMock())
+        mock_db.return_value = mock_db_inst
+        result = runner.invoke(retract_app, ["scan", "-w", "wiki", "--apply", "--yes"])
+    assert result.exit_code == 0
+    mock_post.assert_called_once()
+    assert "Server-side" in result.output
+    assert "1 line(s) redacted across 1 page(s)" in result.output
+    # Masking happened server-side (mocked away) — the local file and audit log
+    # must be untouched, proving apply_retract did NOT run in-process.
+    content = (wiki_root / "wiki" / "pg.md").read_text(encoding="utf-8")
+    assert "user@example.com" in content
+    mock_db_inst.record_retract_event.assert_not_called()
+
+
+def test_retract_apply_falls_back_to_local_when_no_server(tmp_path):
+    """scan --apply falls back to local apply_retract() when no server is reachable."""
+    import httpx
+    from synthadoc.cli._credentials import Target
+    wiki_root = _make_wiki(tmp_path, {
+        "pg": "# Page\n\nemail: user@example.com\n"
+    })
+    fake_target = Target(url="http://127.0.0.1:9999")
+    fake_cfg = MagicMock(server=MagicMock(client_timeout_seconds=30))
+    with patch("synthadoc.cli.retract._resolve_wiki_root", return_value=wiki_root), \
+         patch("synthadoc.cli.retract._load_wiki_config") as mock_cfg, \
+         patch("synthadoc.cli.retract._get_audit_db") as mock_db, \
+         patch("synthadoc.cli._http._call_target", return_value=(fake_target, fake_cfg)), \
+         patch("httpx.post", side_effect=httpx.ConnectError("connection refused")) as mock_post:
+        from synthadoc.config import SecurityConfig
+        mock_cfg.return_value = MagicMock(security=SecurityConfig(sensitive_scan_enabled=True))
+        mock_db_inst = MagicMock(init=AsyncMock(), record_retract_event=AsyncMock())
+        mock_db.return_value = mock_db_inst
+        result = runner.invoke(retract_app, ["scan", "-w", "wiki", "--apply", "--yes"])
+    assert result.exit_code == 0
+    mock_post.assert_called_once()
+    assert "No server running for this wiki — applying locally." in result.output
+    content = (wiki_root / "wiki" / "pg.md").read_text(encoding="utf-8")
+    assert "user@example.com" not in content
+    assert "[REDACTED]" in content
 
 
 def test_status_table_with_events(tmp_path):
