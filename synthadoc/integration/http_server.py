@@ -1249,10 +1249,14 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
 
     from synthadoc.auth.throttle import SignInThrottle
     from synthadoc.integration.auth_routes import register_auth_routes
+    async def _audit_event(event: str, metadata: dict, actor: Optional[str]) -> None:
+        """An auth event for the wiki audit log. Callers treat a failure as a skipped row."""
+        await app.state.orch._audit.write_event(event, metadata=metadata, actor=actor)
+
     register_auth_routes(app, enforce=cfg.auth.enforce, session_auth=session_authenticator,
                          throttle=SignInThrottle(), password_rules=cfg.auth.password_rules,
                          proxy_names=cfg.server.allowed_hosts,
-                         allow_plain_http=cfg.server.allow_plain_http)
+                         allow_plain_http=cfg.server.allow_plain_http, audit=_audit_event)
 
     if enable_mcp:
         from synthadoc.integration.mcp_server import create_mcp_server
@@ -1946,6 +1950,11 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
         _, owner = await audit.get_session_owner(session_id)
         if principal.type != "local" and owner != principal.subject:
             audit_admin_read(principal, session_id)
+            try:
+                await _audit_event("session_admin_read",
+                                   {"session_id": session_id, "owner": owner}, principal.subject)
+            except Exception as exc:                  # noqa: BLE001 - a missing row never blocks the read
+                logger.warning("could not record the admin read of a session: %s", exc)
             return mask_messages(messages)
         return messages
 
