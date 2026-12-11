@@ -207,15 +207,16 @@ def scan_cmd(
     db = _get_audit_db(wiki_root)
 
     async def _apply():
-        from synthadoc.cli._http import _call_target
+        from synthadoc.cli._http import _call_target, http_error, _timeout_error
         import httpx
         slugs = sorted(all_matches.keys())
         try:
             target, server_cfg = _call_target(wiki)
+            t = server_cfg.server.client_timeout_seconds
             resp = httpx.post(
                 f"{target.url}/retract/apply", json={"slugs": slugs},
                 headers=target.headers or None,
-                timeout=server_cfg.server.client_timeout_seconds, trust_env=False,
+                timeout=t, trust_env=False,
             )
             resp.raise_for_status()
             data = resp.json()
@@ -229,6 +230,10 @@ def scan_cmd(
                 _get_store(wiki_root), db, wiki_root, scanner_for_fallback, slugs,
             )
             return result.pages_masked, result.lines_changed
+        except httpx.ReadTimeout:
+            _timeout_error("/retract/apply", t)
+        except httpx.HTTPStatusError as e:
+            http_error(e, target.kind)
 
     total_lines_pages = asyncio.run(_apply())
     pages_masked, total_lines = total_lines_pages

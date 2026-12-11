@@ -319,6 +319,67 @@ def test_retract_apply_falls_back_to_local_when_no_server(tmp_path):
     assert "[REDACTED]" in content
 
 
+def test_retract_apply_server_read_timeout_exits_cleanly(tmp_path):
+    """A reachable server that times out on /retract/apply must exit cleanly, not crash."""
+    import httpx
+    from synthadoc.cli._credentials import Target
+    wiki_root = _make_wiki(tmp_path, {
+        "pg": "# Page\n\nemail: user@example.com\n"
+    })
+    fake_target = Target(url="http://127.0.0.1:9999")
+    fake_cfg = MagicMock(server=MagicMock(client_timeout_seconds=30))
+    with patch("synthadoc.cli.retract._resolve_wiki_root", return_value=wiki_root), \
+         patch("synthadoc.cli.retract._load_wiki_config") as mock_cfg, \
+         patch("synthadoc.cli.retract._get_audit_db") as mock_db, \
+         patch("synthadoc.cli._http._call_target", return_value=(fake_target, fake_cfg)), \
+         patch("httpx.post", side_effect=httpx.ReadTimeout("timed out")):
+        from synthadoc.config import SecurityConfig
+        mock_cfg.return_value = MagicMock(security=SecurityConfig(sensitive_scan_enabled=True))
+        mock_db.return_value = MagicMock(init=AsyncMock(), record_retract_event=AsyncMock())
+        result = runner.invoke(retract_app, ["scan", "-w", "wiki", "--apply", "--yes"])
+    assert result.exit_code != 0
+    assert "Traceback" not in result.output
+    assert "timed out" in result.output.lower()
+    # The file must be untouched — no local fallback should run on a timeout.
+    content = (wiki_root / "wiki" / "pg.md").read_text(encoding="utf-8")
+    assert "user@example.com" in content
+
+
+def test_retract_apply_server_http_status_error_exits_cleanly(tmp_path):
+    """A reachable server that returns an error status on /retract/apply must exit cleanly."""
+    import httpx
+    from synthadoc.cli._credentials import Target
+    wiki_root = _make_wiki(tmp_path, {
+        "pg": "# Page\n\nemail: user@example.com\n"
+    })
+    fake_target = Target(url="http://127.0.0.1:9999")
+    fake_cfg = MagicMock(server=MagicMock(client_timeout_seconds=30))
+
+    req = httpx.Request("POST", "http://127.0.0.1:9999/retract/apply")
+    fake_resp = MagicMock(spec=httpx.Response)
+    fake_resp.status_code = 400
+    fake_resp.json.return_value = {"detail": "invalid slug"}
+    fake_resp.text = "invalid slug"
+    status_error = httpx.HTTPStatusError("400", request=req, response=fake_resp)
+    fake_resp.raise_for_status = MagicMock(side_effect=status_error)
+
+    with patch("synthadoc.cli.retract._resolve_wiki_root", return_value=wiki_root), \
+         patch("synthadoc.cli.retract._load_wiki_config") as mock_cfg, \
+         patch("synthadoc.cli.retract._get_audit_db") as mock_db, \
+         patch("synthadoc.cli._http._call_target", return_value=(fake_target, fake_cfg)), \
+         patch("httpx.post", return_value=fake_resp):
+        from synthadoc.config import SecurityConfig
+        mock_cfg.return_value = MagicMock(security=SecurityConfig(sensitive_scan_enabled=True))
+        mock_db.return_value = MagicMock(init=AsyncMock(), record_retract_event=AsyncMock())
+        result = runner.invoke(retract_app, ["scan", "-w", "wiki", "--apply", "--yes"])
+    assert result.exit_code != 0
+    assert "Traceback" not in result.output
+    assert "400" in result.output
+    # The file must be untouched — no local fallback should run on an HTTP error.
+    content = (wiki_root / "wiki" / "pg.md").read_text(encoding="utf-8")
+    assert "user@example.com" in content
+
+
 def test_status_table_with_events(tmp_path):
     """status without --json renders schedule header and per-page Rich table."""
     wiki_root = _make_wiki(tmp_path, {})
