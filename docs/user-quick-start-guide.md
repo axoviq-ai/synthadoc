@@ -3561,6 +3561,12 @@ pattern = "INTERNAL-[A-Z0-9]{16}"
 
 Matched lines are redacted the same way as built-in patterns.
 
+**What retract does not remove**
+
+Retract masks sensitive values in your wiki pages; it does not delete anything. The original file in `raw_sources/`, git history, backups, and any copy already sent to an LLM provider are not touched. This is by design, not a gap — if any of those also contain the value, remove it there directly.
+
+Upgrading Synthadoc automatically backfills the historical snapshots, citations, and sidecar files for every page ever retracted, once, at the next server startup. You can also re-run or check that pass on demand with `synthadoc retract backfill`. Neither backfill touches the items listed above.
+
 ## Citation quality
 
 Generated pages include inline citation markers that link each claim to the

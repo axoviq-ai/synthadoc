@@ -4651,6 +4651,15 @@ automatically on the configured interval whenever the server is running.
 Each cycle is incremental — only pages modified since the previous cycle are
 checked.
 
+#### What retract does not remove
+
+Retract masks values in place and never deletes. The original file in
+`raw_sources/`, git history, backups, and any copy already sent to an LLM
+provider are deliberately left untouched. A one-time backfill runs at the next
+server startup after upgrading, covering historical snapshots, citations, and
+sidecars for previously retracted pages; `synthadoc retract backfill` re-runs
+or checks it on demand. Neither backfill touches the items above.
+
 ---
 
 ## 39. Broken Citation Resolver Workflow
