@@ -286,6 +286,49 @@ async def _mask_historical_artifacts(
     return snapshots_masked, citations_masked, sidecars_masked
 
 
+async def _run_retract_backfill_once(
+    store: "WikiStorage", audit_db: "AuditDB", wiki_root: Path, scanner: "SensitiveScanner",
+) -> None:
+    """Called once at server startup (guarded by the caller checking
+    has_retract_backfill_run() first). Masks historical artifacts for every slug
+    ever retracted, then records the marker so it never runs again.
+
+    Runs as a detached asyncio.Task the caller never awaits, so any exception
+    raised here is caught and logged rather than left to surface only as an
+    "exception was never retrieved" warning at garbage-collection time. On
+    failure the marker is deliberately NOT recorded, so the next server
+    restart retries the whole backfill.
+    """
+    try:
+        slugs = await audit_db.list_retracted_slugs()
+        if not slugs:
+            await audit_db.record_retract_backfill_completed()
+            return
+        logger.info(
+            "[retract] one-time backfill: masking historical artifacts for %d "
+            "previously-retracted page(s)...", len(slugs),
+        )
+        total_snaps = total_cites = total_sidecars = 0
+        for slug in slugs:
+            snaps, cites, sidecars = await _mask_historical_artifacts(
+                store, audit_db, wiki_root, scanner, slug,
+            )
+            total_snaps += snaps
+            total_cites += cites
+            total_sidecars += sidecars
+    except Exception:
+        logger.exception(
+            "[retract] backfill failed — will retry at next server startup"
+        )
+        return
+    await audit_db.record_retract_backfill_completed()
+    logger.info(
+        "[retract] backfill complete: %d snapshot(s), %d citation(s), %d sidecar(s) "
+        "redacted across %d page(s)",
+        total_snaps, total_cites, total_sidecars, len(slugs),
+    )
+
+
 async def apply_retract(
     store: "WikiStorage",
     audit_db: "AuditDB",

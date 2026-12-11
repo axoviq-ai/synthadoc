@@ -1161,15 +1161,31 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
             )
         )
 
+        from synthadoc.core.retract import SensitiveScanner, _run_retract_backfill_once
+        if not await audit_db.has_retract_backfill_run():
+            retract_backfill = asyncio.create_task(
+                _run_retract_backfill_once(
+                    orch._store, audit_db, wiki_root,
+                    SensitiveScanner(cfg.security),
+                )
+            )
+        else:
+            retract_backfill = None
+
         try:
             yield
         finally:
             worker.cancel()
             scheduler.cancel()
             scan_loop.cancel()
+            if retract_backfill:
+                retract_backfill.cancel()
+            tasks_to_await = [worker, scheduler, scan_loop]
+            if retract_backfill:
+                tasks_to_await.append(retract_backfill)
             try:
                 await asyncio.wait_for(
-                    asyncio.gather(worker, scheduler, scan_loop, return_exceptions=True),
+                    asyncio.gather(*tasks_to_await, return_exceptions=True),
                     timeout=5.0,
                 )
             except asyncio.TimeoutError:  # pragma: no cover

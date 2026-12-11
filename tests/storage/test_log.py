@@ -765,3 +765,12 @@ async def test_list_retracted_slugs_returns_distinct_applied_slugs(tmp_path):
     await db.record_retract_event(slug="c", matches_count=0, pattern_names=[], applied=False)
     slugs = await db.list_retracted_slugs()
     assert sorted(slugs) == ["a", "b"]
+
+
+@pytest.mark.asyncio
+async def test_retract_backfill_marker_starts_false_and_flips_true(tmp_path):
+    db = AuditDB(tmp_path / "audit.db")
+    await db.init()
+    assert await db.has_retract_backfill_run() is False
+    await db.record_retract_backfill_completed()
+    assert await db.has_retract_backfill_run() is True

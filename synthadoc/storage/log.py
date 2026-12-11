@@ -445,6 +445,29 @@ class AuditDB:
                 slugs.add(meta["slug"])
         return sorted(slugs)
 
+    async def record_retract_backfill_completed(self) -> None:
+        """Mark the one-time historical-artifacts backfill (Task 7) as done.
+
+        Checked by the server startup task so it runs at most once per wiki
+        ever, regardless of how many times the server restarts.
+        """
+        ts = datetime.now(timezone.utc).isoformat()
+        async with aiosqlite.connect(self._path) as db:
+            await db.execute(
+                "INSERT INTO audit_events (event, timestamp, metadata) VALUES (?, ?, ?)",
+                ("retract_backfill_completed", ts, "{}"),
+            )
+            await db.commit()
+
+    async def has_retract_backfill_run(self) -> bool:
+        """True once record_retract_backfill_completed() has ever been called."""
+        async with aiosqlite.connect(self._path) as db:
+            async with db.execute(
+                "SELECT 1 FROM audit_events WHERE event = 'retract_backfill_completed' LIMIT 1",
+            ) as cur:
+                row = await cur.fetchone()
+        return row is not None
+
     async def mask_content_snapshots(self, slug: str, scanner) -> int:
         """Re-scan and mask every content_snapshot for *slug*. Returns rows changed."""
         async with aiosqlite.connect(self._path) as db:

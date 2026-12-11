@@ -1907,3 +1907,71 @@ def test_retract_apply_requires_operate_scope(tmp_wiki):
     scope must be refused, not silently allowed through an unlisted-route gap."""
     from synthadoc.auth.scope_map import ROUTE_SCOPES
     assert ROUTE_SCOPES.get(("POST", "/retract/apply")) == "operate"
+
+
+# ---------------------------------------------------------------------------
+# Startup: the one-time retract backfill (Task 7)
+# ---------------------------------------------------------------------------
+
+_BACKFILL_SECRET = "sk-live-aBc123XyZ999000111"
+
+
+def test_server_startup_runs_retract_backfill_once(tmp_wiki):
+    """A wiki with a page retracted under the pre-this-fix code (a `retract_scan`
+    audit event, but a historical snapshot that still holds the raw value) gets
+    that snapshot masked shortly after server startup, and the marker recorded —
+    with no manual `synthadoc retract backfill` needed."""
+    import time
+    from synthadoc.integration.http_server import create_app
+
+    audit_db = AuditDB(tmp_wiki / ".synthadoc" / "audit.db")
+
+    async def _seed():
+        await audit_db.init()
+        await audit_db.record_lifecycle_event(
+            "leaky", "draft", "active", "reviewed", "user",
+            content_snapshot=f"api_key: {_BACKFILL_SECRET}", force=True,
+        )
+        await audit_db.record_retract_event(
+            slug="leaky", matches_count=1, pattern_names=["api_key"], applied=True,
+        )
+
+    asyncio.run(_seed())
+
+    with TestClient(create_app(wiki_root=tmp_wiki)) as client:
+        client.get("/health")
+        time.sleep(0.5)  # let the detached backfill task run to completion
+
+    async def _check():
+        marker = await audit_db.has_retract_backfill_run()
+        snap = await audit_db.get_snapshot_by_index("leaky", 1)
+        return marker, snap
+
+    marker, snap = asyncio.run(_check())
+    assert marker is True
+    assert _BACKFILL_SECRET not in snap["content_snapshot"]
+    assert "[REDACTED]" in snap["content_snapshot"]
+
+
+def test_server_startup_skips_backfill_when_marker_already_set(tmp_wiki):
+    """A second server startup against a wiki that already completed the backfill
+    must not even call list_retracted_slugs() — has_retract_backfill_run() short-
+    circuits in the lifespan handler before _run_retract_backfill_once is invoked
+    at all."""
+    import time
+    from synthadoc.integration.http_server import create_app
+
+    audit_db = AuditDB(tmp_wiki / ".synthadoc" / "audit.db")
+
+    async def _seed():
+        await audit_db.init()
+        await audit_db.record_retract_backfill_completed()
+
+    asyncio.run(_seed())
+
+    with patch.object(AuditDB, "list_retracted_slugs", AsyncMock()) as mock_list:
+        with TestClient(create_app(wiki_root=tmp_wiki)) as client:
+            client.get("/health")
+            time.sleep(0.5)
+
+    mock_list.assert_not_called()
