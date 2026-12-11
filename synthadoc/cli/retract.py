@@ -240,6 +240,55 @@ def scan_cmd(
     console.print(f"\n[bold green]Done.[/bold green] {total_lines} line(s) redacted across {pages_masked} page(s).")
 
 
+@retract_app.command("backfill")
+def backfill_cmd(
+    wiki: Optional[str] = typer.Option(None, "--wiki", "-w"),
+    yes: bool = typer.Option(False, "--yes", "-y", help="Skip confirmation prompt"),
+):
+    """One-time pass: mask snapshots/citations/sidecars for every page ever retracted
+    before this command existed, regardless of whether the current page body still
+    matches. Does not touch current page bodies (already masked by the original --apply)."""
+    from synthadoc.cli._wiki import resolve_wiki
+    from synthadoc.core.retract import SensitiveScanner, _mask_historical_artifacts
+
+    wiki = resolve_wiki(wiki)
+    wiki_root = _resolve_wiki_root(wiki)
+    cfg = _load_wiki_config(wiki_root)
+    scanner = SensitiveScanner(cfg.security)
+    db = _get_audit_db(wiki_root)
+
+    async def _run():
+        await db.init()
+        slugs = await db.list_retracted_slugs()
+        if not slugs:
+            console.print("[green]✓[/green] No slugs have ever been retracted — nothing to backfill.")
+            return
+        if not yes:
+            confirmed = typer.confirm(
+                f"Re-scan snapshots/citations/sidecars for {len(slugs)} previously-retracted page(s)?",
+                default=False,
+            )
+            if not confirmed:
+                typer.echo("Aborted.")
+                raise typer.Exit(0)
+        store = _get_store(wiki_root)
+        total_snaps = total_cites = total_sidecars = 0
+        for slug in slugs:
+            snaps, cites, sidecars = await _mask_historical_artifacts(
+                store, db, wiki_root, scanner, slug,
+            )
+            total_snaps += snaps
+            total_cites += cites
+            total_sidecars += sidecars
+        console.print(
+            f"\n[bold green]Done.[/bold green] {total_snaps} snapshot(s), "
+            f"{total_cites} citation(s), {total_sidecars} sidecar(s) redacted "
+            f"across {len(slugs)} previously-retracted page(s)."
+        )
+
+    asyncio.run(_run())
+
+
 @retract_app.command("status")
 def status_cmd(
     wiki: Optional[str] = typer.Option(None, "--wiki", "-w"),

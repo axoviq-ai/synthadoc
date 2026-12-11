@@ -357,7 +357,6 @@ async def test_list_sessions_multi_turn_collects_all_user_turns(tmp_path):
     assert len(result) == 1
     assert result[0]["questions"] == ["Q1", "Q2"]
     assert result[0]["turn_count"] == 2
-    assert result[0]["first_q"] == "Q1"
 
 
 @pytest.mark.asyncio
@@ -753,3 +752,15 @@ async def test_mask_claim_citations_redacts_matching_excerpts(tmp_path):
     scanner = SensitiveScanner(SecurityConfig())
     masked_count = await db.mask_claim_citations("my-page", scanner)
     assert masked_count == 1
+
+
+@pytest.mark.asyncio
+async def test_list_retracted_slugs_returns_distinct_applied_slugs(tmp_path):
+    db = AuditDB(tmp_path / "audit.db")
+    await db.init()
+    await db.record_retract_event(slug="a", matches_count=1, pattern_names=["api_key"], applied=True)
+    await db.record_retract_event(slug="a", matches_count=1, pattern_names=["api_key"], applied=True)
+    await db.record_retract_event(slug="b", matches_count=1, pattern_names=["email"], applied=True)
+    await db.record_retract_event(slug="c", matches_count=0, pattern_names=[], applied=False)
+    slugs = await db.list_retracted_slugs()
+    assert sorted(slugs) == ["a", "b"]

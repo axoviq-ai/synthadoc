@@ -495,3 +495,92 @@ def test_scan_changed_only_scans_recent_files(tmp_path):
     assert result.exit_code == 0
     # Page is newer than 2000 cutoff — should appear in results
     assert "recent-page" in result.output
+
+
+# ---------------------------------------------------------------------------
+# retract backfill
+# ---------------------------------------------------------------------------
+
+_BACKFILL_SECRET = "sk-live-aBc123XyZ999000111"
+
+
+def test_retract_backfill_masks_slugs_from_list_retracted_slugs(tmp_path):
+    """backfill --yes re-masks historical artifacts for every slug that
+    list_retracted_slugs() reports, even though the current page body
+    (already redacted under the old code) has no live match."""
+    import asyncio
+    from synthadoc.storage.log import AuditDB
+
+    wiki_root = _make_wiki(tmp_path, {
+        "leaky": "# Leaky\n\napi_key: [REDACTED]\n",
+    })
+    db = AuditDB(wiki_root / ".synthadoc" / "audit.db")
+
+    async def _seed():
+        await db.init()
+        await db.record_lifecycle_event(
+            "leaky", "draft", "active", "reviewed", "user",
+            content_snapshot=f"api_key: {_BACKFILL_SECRET}", force=True,
+        )
+        await db.record_retract_event(
+            slug="leaky", matches_count=1, pattern_names=["api_key"], applied=True,
+        )
+
+    asyncio.run(_seed())
+
+    with patch("synthadoc.cli.retract._resolve_wiki_root", return_value=wiki_root), \
+         patch("synthadoc.cli.retract._load_wiki_config") as mock_cfg:
+        from synthadoc.config import SecurityConfig
+        mock_cfg.return_value = MagicMock(security=SecurityConfig(sensitive_scan_enabled=True))
+        result = runner.invoke(retract_app, ["backfill", "-w", "wiki", "--yes"])
+
+    assert result.exit_code == 0, result.output
+    assert "1 snapshot(s)" in result.output
+
+    async def _check():
+        return await db.get_snapshot_by_index("leaky", 1)
+
+    snap = asyncio.run(_check())
+    assert _BACKFILL_SECRET not in snap["content_snapshot"]
+    # Current page body (already masked by the original --apply) is untouched.
+    content = (wiki_root / "wiki" / "leaky.md").read_text(encoding="utf-8")
+    assert "[REDACTED]" in content
+
+
+def test_retract_backfill_no_slugs_reports_nothing_to_do(tmp_path):
+    """backfill with no previously-retracted slugs prints a no-op message and exits 0."""
+    wiki_root = _make_wiki(tmp_path, {})
+    with patch("synthadoc.cli.retract._resolve_wiki_root", return_value=wiki_root), \
+         patch("synthadoc.cli.retract._load_wiki_config") as mock_cfg:
+        from synthadoc.config import SecurityConfig
+        mock_cfg.return_value = MagicMock(security=SecurityConfig(sensitive_scan_enabled=True))
+        result = runner.invoke(retract_app, ["backfill", "-w", "wiki", "--yes"])
+    assert result.exit_code == 0
+    assert "nothing to backfill" in result.output.lower()
+
+
+def test_retract_backfill_abort_on_no(tmp_path):
+    """backfill without --yes aborts when the user declines the confirmation prompt."""
+    import asyncio
+    from synthadoc.storage.log import AuditDB
+
+    wiki_root = _make_wiki(tmp_path, {
+        "leaky": "# Leaky\n\napi_key: [REDACTED]\n",
+    })
+    db = AuditDB(wiki_root / ".synthadoc" / "audit.db")
+
+    async def _seed():
+        await db.init()
+        await db.record_retract_event(
+            slug="leaky", matches_count=1, pattern_names=["api_key"], applied=True,
+        )
+
+    asyncio.run(_seed())
+
+    with patch("synthadoc.cli.retract._resolve_wiki_root", return_value=wiki_root), \
+         patch("synthadoc.cli.retract._load_wiki_config") as mock_cfg:
+        from synthadoc.config import SecurityConfig
+        mock_cfg.return_value = MagicMock(security=SecurityConfig(sensitive_scan_enabled=True))
+        result = runner.invoke(retract_app, ["backfill", "-w", "wiki"], input="n\n")
+    assert result.exit_code == 0
+    assert "Aborted" in result.output

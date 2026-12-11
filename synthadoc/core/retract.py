@@ -271,6 +271,21 @@ async def _mask_sidecars_for_sources(
     return masked
 
 
+async def _mask_historical_artifacts(
+    store: "WikiStorage", audit_db: "AuditDB", wiki_root: Path,
+    scanner: "SensitiveScanner", slug: str,
+) -> tuple[int, int, int]:
+    """Mask slug's snapshots, citations, and sidecar(s) regardless of whether its
+    current page body still matches. Sidecar step is skipped if the page is gone."""
+    snapshots_masked = await audit_db.mask_content_snapshots(slug, scanner)
+    citations_masked = await audit_db.mask_claim_citations(slug, scanner)
+    page = store.read_page(slug)
+    sidecars_masked = 0
+    if page is not None:
+        sidecars_masked = await _mask_sidecars_for_sources(wiki_root, page.sources, scanner)
+    return snapshots_masked, citations_masked, sidecars_masked
+
+
 async def apply_retract(
     store: "WikiStorage",
     audit_db: "AuditDB",
@@ -316,9 +331,12 @@ async def apply_retract(
         )
 
         try:
-            result.snapshots_masked += await audit_db.mask_content_snapshots(slug, scanner)
-            result.citations_masked += await audit_db.mask_claim_citations(slug, scanner)
-            result.sidecars_masked += await _mask_sidecars_for_sources(wiki_root, page.sources, scanner)
+            snaps, cites, sidecars = await _mask_historical_artifacts(
+                store, audit_db, wiki_root, scanner, slug,
+            )
+            result.snapshots_masked += snaps
+            result.citations_masked += cites
+            result.sidecars_masked += sidecars
         except Exception as exc:
             logger.warning(
                 "[retract] page %s masked, but masking its historical artifacts "

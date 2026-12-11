@@ -364,3 +364,68 @@ async def test_apply_retract_records_event_and_continues_batch_despite_secondary
     recorded_slugs = {json.loads(row["metadata"])["slug"] for row in rows}
     assert "leaky1" in recorded_slugs
     assert "leaky2" in recorded_slugs
+
+
+# ---------------------------------------------------------------------------
+# _mask_historical_artifacts
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_mask_historical_artifacts_ignores_current_body(tmp_path):
+    """Unlike apply_retract(), this must mask snapshots/citations/sidecars even
+    when the current page body has already been redacted (no live match)."""
+    from synthadoc.core.retract import _mask_historical_artifacts, SensitiveScanner
+    from synthadoc.config import SecurityConfig
+    from synthadoc.storage.wiki import WikiStorage, WikiPage, LifecycleState
+    from synthadoc.storage.log import AuditDB
+
+    wiki_root = tmp_path
+    store = WikiStorage(wiki_root / "wiki")
+    audit_db = AuditDB(wiki_root / ".synthadoc" / "audit.db")
+    await audit_db.init()
+    # Current body already masked (as if --apply already ran under the old code).
+    store.write_page("leaky", WikiPage(
+        title="Leaky", tags=[], content="api_key: [REDACTED]",
+        status=LifecycleState.ACTIVE, confidence="high", sources=[],
+    ))
+    # But the snapshot from before that still has the raw value.
+    await audit_db.record_lifecycle_event(
+        "leaky", "draft", "active", "reviewed", "user",
+        content_snapshot=f"api_key: {_SECRET}", force=True,
+    )
+    scanner = SensitiveScanner(SecurityConfig())
+    snaps, citations, sidecars = await _mask_historical_artifacts(
+        store, audit_db, wiki_root, scanner, "leaky",
+    )
+    assert snaps == 1
+    snap = await audit_db.get_snapshot_by_index("leaky", 1)
+    assert _SECRET not in snap["content_snapshot"]
+
+
+@pytest.mark.asyncio
+async def test_mask_historical_artifacts_handles_deleted_page(tmp_path):
+    """A slug retracted long ago whose page file has since been deleted entirely
+    must still have its snapshots/citations masked; the sidecar step is skipped
+    (no page.sources to resolve from), not an error."""
+    from synthadoc.core.retract import _mask_historical_artifacts, SensitiveScanner
+    from synthadoc.config import SecurityConfig
+    from synthadoc.storage.wiki import WikiStorage
+    from synthadoc.storage.log import AuditDB
+
+    wiki_root = tmp_path
+    store = WikiStorage(wiki_root / "wiki")  # "gone" is never written here
+    audit_db = AuditDB(wiki_root / ".synthadoc" / "audit.db")
+    await audit_db.init()
+    await audit_db.record_lifecycle_event(
+        "gone", "draft", "active", "reviewed", "user",
+        content_snapshot=f"api_key: {_SECRET}", force=True,
+    )
+    scanner = SensitiveScanner(SecurityConfig())
+    snaps, citations, sidecars = await _mask_historical_artifacts(
+        store, audit_db, wiki_root, scanner, "gone",
+    )
+    assert snaps == 1
+    assert sidecars == 0
+    snap = await audit_db.get_snapshot_by_index("gone", 1)
+    assert _SECRET not in snap["content_snapshot"]

@@ -431,6 +431,20 @@ class AuditDB:
             )
             await db.commit()
 
+    async def list_retracted_slugs(self) -> list[str]:
+        """Every distinct slug with at least one applied retract_scan event."""
+        async with aiosqlite.connect(self._path) as db:
+            async with db.execute(
+                "SELECT metadata FROM audit_events WHERE event = 'retract_scan'",
+            ) as cur:
+                rows = await cur.fetchall()
+        slugs: set[str] = set()
+        for (metadata_json,) in rows:
+            meta = json.loads(metadata_json)
+            if meta.get("applied") and meta.get("slug"):
+                slugs.add(meta["slug"])
+        return sorted(slugs)
+
     async def mask_content_snapshots(self, slug: str, scanner) -> int:
         """Re-scan and mask every content_snapshot for *slug*. Returns rows changed."""
         async with aiosqlite.connect(self._path) as db:
