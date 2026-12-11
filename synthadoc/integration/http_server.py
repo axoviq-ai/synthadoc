@@ -14,6 +14,7 @@ from fastapi import BackgroundTasks, FastAPI, HTTPException, Query, Request, Res
 from synthadoc.auth import peers
 from synthadoc.auth.authenticator import ApiKeyAuthenticator, SessionAuthenticator
 from synthadoc.auth.jobs import job_or_404, visible_jobs
+from synthadoc.auth.limiter import BadKeyLimiter
 from synthadoc.auth.middleware import AuthMiddleware
 from synthadoc.auth.path_view import hide_server_paths
 from synthadoc.auth.principal import principal_of
@@ -1216,7 +1217,8 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
         AuthMiddleware, authenticator=authenticator, enforce=cfg.auth.enforce,
         session_authenticator=session_authenticator,
         cookie_name=session_authenticator.cookie_name_now if session_authenticator else None,
-        proxy_names=cfg.server.allowed_hosts, admin_authenticator=admin_authenticator)
+        proxy_names=cfg.server.allowed_hosts, admin_authenticator=admin_authenticator,
+        limiter=BadKeyLimiter())
 
     # Per-session state: mode + hint rotation cursor
     _session_state: dict[str, dict] = {}  # session_id -> {"mode": str, "cursor": int}

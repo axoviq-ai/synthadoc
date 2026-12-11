@@ -17,9 +17,12 @@ from urllib.parse import parse_qsl
 
 from synthadoc.auth.authenticator import Authenticator
 from synthadoc.auth.csrf import cookie_request_refusal
+from synthadoc.auth.limiter import BadKeyLimiter
 from synthadoc.auth.principal import LOCAL
 from synthadoc.auth.scope_map import is_allowed
 from synthadoc.auth.session_token import parse_session_token
+from synthadoc.auth.transport import (client_address, client_is_loopback, host_name,
+                                      is_loopback_address, looks_proxied)
 
 logger = logging.getLogger(__name__)
 
@@ -33,6 +36,7 @@ PASSWORD_CHANGE_DETAIL = "Password change required"
 _WHILE_PASSWORD_MUST_CHANGE = frozenset({
     ("GET", "/auth/me"), ("POST", "/auth/password"), ("POST", "/auth/logout")})
 UNAVAILABLE_DETAIL = "Authentication unavailable"
+TOO_MANY_DETAIL = "Too many requests"
 
 # The first event of an MCP SSE stream names the session; it is complete at the blank line.
 _ENDPOINT_EVENT_RE = re.compile(
@@ -47,7 +51,7 @@ class _Quiet:
     """One line per interval, saying how many were left out; the rest go to DEBUG.
 
     Anyone who can reach the port chooses how often these happen and what path they carry,
-    so they must not be able to fill the log (rate limiting itself is step 9).
+    so they must not be able to fill the log (the per-address limit on wrong keys is ``BadKeyLimiter``).
     """
 
     def __init__(self, level: int) -> None:
@@ -170,7 +174,8 @@ class AuthMiddleware:
                  session_authenticator: Optional[Authenticator] = None,
                  cookie_name: Optional[object] = None,          # a name, or a callable giving it
                  proxy_names: Iterable[str] = (),
-                 admin_authenticator: Optional[Authenticator] = None) -> None:
+                 admin_authenticator: Optional[Authenticator] = None,
+                 limiter: Optional[BadKeyLimiter] = None) -> None:
         if enforce and authenticator is None:
             raise ValueError("enforcement needs an authenticator")
         self.app = app
@@ -183,6 +188,10 @@ class AuthMiddleware:
         self._cookie_name = cookie_name
         self._proxy_names = tuple(proxy_names)
         self._enforce = enforce
+        # Wrong keys per client address, public listener only (``None``: no limit).
+        self._limiter = limiter
+        self._throttled = _Quiet(logging.INFO)
+        self._proxy_notice = _Quiet(logging.WARNING)
         # Defaults to the scope table, so leaving it out cannot open everything.
         self._authorize = authorize
         self._refused = _Quiet(logging.INFO)
@@ -191,6 +200,29 @@ class AuthMiddleware:
         # two together, so any key holder who learnt an id could inject into that stream.
         self._sessions: dict[str, str] = {}
         self._unavailable = _Quiet(logging.ERROR)
+
+    def _limited_address(self, scope) -> Optional[str]:
+        """The address to count wrong keys under, or ``None`` when this request is not limited.
+
+        Not limited: no limiter, the admin listener (loopback, the local admin key, and the way
+        back in), and a request from this machine itself. A same-host proxy is told apart by a
+        listed ``Host`` (``client_address``); a loopback request that carries proxy headers
+        but an unlisted ``Host`` is treated as local too, and the operator is told once.
+        """
+        if self._limiter is None or scope["state"].get("listener") == "admin":
+            return None
+        address = client_address(scope, proxy_names=self._proxy_names)
+        if address is None:
+            return None
+        if is_loopback_address(address):
+            if client_is_loopback(scope) and looks_proxied(scope) and (
+                    host_name(scope) not in {n.lower() for n in self._proxy_names}):
+                self._proxy_notice(
+                    "a request from this machine carried proxy headers but its Host is not in "
+                    "[server] allowed_hosts; add the proxy's host name there so client "
+                    "addresses are counted (until then these requests are not rate-limited)")
+            return None
+        return address
 
     async def __call__(self, scope, receive, send):
         kind = scope["type"]
@@ -211,6 +243,14 @@ class AuthMiddleware:
 
         client = scope.get("client")
         client_ip = client[0] if client else None
+        address = self._limited_address(scope)
+        if address is not None:
+            wait = self._limiter.retry_after(address)
+            if wait:
+                self._throttled("refused %s %r from %s: too many wrong keys (retry in %ds)",
+                                method, path[:_LOGGED_PATH_CHARS], address, wait)
+                return await _send_json(send, 429, TOO_MANY_DETAIL,
+                                        ((b"retry-after", str(wait).encode("ascii")),))
         principal = None
         credential = _bearer(scope)
         cookie_token: Optional[str] = None
@@ -232,6 +272,8 @@ class AuthMiddleware:
                                   getattr(exc, "detail", "") or "")
                 return await send_unavailable(send)
         if principal is None:
+            if address is not None and credential is not None and cookie_token is None:
+                self._limiter.record_failure(address)     # a key was sent and not accepted
             self._refused("refused %s %r from %s: authentication required",
                           method, path[:_LOGGED_PATH_CHARS], client_ip)
             return await send_unauthorized(send)
