@@ -40,12 +40,24 @@ _PARAM_RE = re.compile(r"""([?&;#])([A-Za-z0-9_.\-]{1,40})=([^&#\s"'<>]*)""")
 # "_" is a word character, so a plain word boundary before "password" never matched inside
 # them. Both the prefix and the quote are bounded, so matching stays linear. The quote may be
 # backslash-escaped (a JSON document inside a JSON string: {"body": "{\"password\": ...}"}).
+# There every backslash of the inner document is doubled, so a quote inside the password is
+# three backslashes and a quote (\\\"), which must not be taken for the closing one (\").
 # input_value is what pydantic's validation errors call the rejected input.
 _KV_RE = re.compile(
     r"""(?i)(?<![A-Za-z0-9])((?:[A-Za-z0-9]{1,20}[_-]){0,3}(?:password|passwd|pwd|secret|"""
     r"""api[_-]?key|apikey|token|input_value))(\\?["']?\s*[=:]\s*)("""
-    r"""(?P<q>\\?["'])""" + _NOT_MASKED + r"""(?:(?!(?P=q))(?:[^\\\r\n]|\\.))*(?P=q)?"""
-    r"""|""" + _NOT_MASKED + r"""[^\s,;&"'}\]\\][^\s,;&"'}\]]*)""")   # not a backslash first: that is an escaped quote
+    # in a nested document: \\\x or a doubled backslash is content, the escaped quote ends it
+    r"""(?P<q>\\["'])""" + _NOT_MASKED
+    + r"""(?:\\\\\\[^\r\n]|\\\\|(?!(?P=q))\\[^\r\n]|[^\\\r\n])*(?P=q)?"""
+    # a plain quoted value, with ordinary escapes
+    r"""|(?P<p>["'])""" + _NOT_MASKED + r"""(?:(?!(?P=p))(?:[^\\\r\n]|\\.))*(?P=p)?"""
+    # unquoted; it may start with a backslash, but not with an escaped quote (handled above)
+    r"""|(?!\\["'])""" + _NOT_MASKED + r"""[^\s,;&"'}\]]+)""")
+# pydantic shows the rejected input as its repr, which for anything but a plain string
+# ({...}, [...], b'..', SecretStr(...)) is not a quoted value. Mask it up to ", input_type=",
+# or to the end of the line. One greedy pass per line, so it stays linear.
+_INPUT_VALUE_RE = re.compile(
+    r"""(?i)(?<![A-Za-z0-9])(input_value=)(?!\[REDACTED\])(?![\\"'])([^\r\n]+)""")
 
 # Display/log masking: broad on purpose, over-redacting a log line is harmless.
 _BROAD_PARAMS = frozenset({
@@ -66,8 +78,10 @@ _SENSITIVE_KEYS = frozenset({
     "id_token", "client_secret", "auth_token", "credential", "credentials", "private_key",
     "session_token", "x_api_key",
 })
-_SENSITIVE_SUFFIXES = ("_password", "_secret", "_api_key", "_access_token", "_refresh_token",
-                       "_auth_token", "_private_key")
+# The same name endings the text path masks. "_token" is singular, so counts such as
+# max_tokens and input_tokens are left alone.
+_SENSITIVE_SUFFIXES = ("_password", "_passwd", "_pwd", "_secret", "_api_key", "_apikey",
+                       "_token", "_private_key")
 
 _MIN_REGISTERED_LEN = 6
 _MAX_REGISTERED = 1000
@@ -113,11 +127,17 @@ def _mask_param(match: "re.Match[str]") -> str:
 
 def _mask_kv(match: "re.Match[str]") -> str:
     head = match.group(1) + match.group(2)
-    quote, value = match.group("q"), match.group(3)
+    quote, value = match.group("q") or match.group("p"), match.group(3)
     if quote is None:
         return head + _MASK
     closed = len(value) > len(quote) and value.endswith(quote)
     return head + quote + _MASK + (quote if closed else "")
+
+
+def _mask_input_value(match: "re.Match[str]") -> str:
+    shown = match.group(2)
+    tail = shown.rfind(", input_type=")
+    return match.group(1) + _MASK + (shown[tail:] if tail >= 0 else "")
 
 
 def redact_text(text: Any) -> Any:
@@ -130,6 +150,7 @@ def redact_text(text: Any) -> Any:
     out = _PARAM_RE.sub(_mask_param, out)
     # Before the token shapes: a quoted password that begins with a key-shaped string must be
     # masked whole, not have its first word replaced and the rest left behind.
+    out = _INPUT_VALUE_RE.sub(_mask_input_value, out)
     out = _KV_RE.sub(_mask_kv, out)
     for pattern in _TOKEN_PATTERNS:
         out = pattern.sub(_MASK, out)
