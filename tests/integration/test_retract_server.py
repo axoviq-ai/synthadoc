@@ -21,11 +21,24 @@ import pytest
 
 def _build_mock_orch(security_enabled: bool, store_root: Path, queue_job):
     """Build a minimal Orchestrator mock sufficient for _retract_touched_pages."""
+    from synthadoc.storage.wiki import WikiStorage
+
     orch = MagicMock()
     orch._cfg.security.sensitive_scan_enabled = security_enabled
-    orch._store._root = store_root
+    orch._root = store_root
+    orch._store = WikiStorage(store_root)
     orch._queue.get_job = AsyncMock(return_value=queue_job)
+    orch.wiki_changed = AsyncMock()
     return orch
+
+
+def _build_mock_audit():
+    """Audit DB mock whose retract-masking methods are awaitable."""
+    return MagicMock(
+        record_retract_event=AsyncMock(),
+        mask_content_snapshots=AsyncMock(return_value=0),
+        mask_claim_citations=AsyncMock(return_value=0),
+    )
 
 
 def _build_mock_job(status: str, pages_created=None, pages_updated=None):
@@ -44,7 +57,7 @@ async def test_retract_touched_pages_no_op_when_disabled(tmp_path):
     from synthadoc.integration.http_server import _retract_touched_pages
 
     orch = _build_mock_orch(security_enabled=False, store_root=tmp_path, queue_job=None)
-    audit_db = MagicMock(record_retract_event=AsyncMock())
+    audit_db = _build_mock_audit()
 
     await _retract_touched_pages("job-1", orch, audit_db)
 
@@ -59,7 +72,7 @@ async def test_retract_touched_pages_no_op_when_job_not_completed(tmp_path):
 
     job = _build_mock_job(status="failed")
     orch = _build_mock_orch(security_enabled=True, store_root=tmp_path, queue_job=job)
-    audit_db = MagicMock(record_retract_event=AsyncMock())
+    audit_db = _build_mock_audit()
 
     await _retract_touched_pages("job-1", orch, audit_db)
 
@@ -73,7 +86,7 @@ async def test_retract_touched_pages_no_op_when_no_touched_pages(tmp_path):
 
     job = _build_mock_job(status="completed", pages_created=[], pages_updated=[])
     orch = _build_mock_orch(security_enabled=True, store_root=tmp_path, queue_job=job)
-    audit_db = MagicMock(record_retract_event=AsyncMock())
+    audit_db = _build_mock_audit()
 
     await _retract_touched_pages("job-1", orch, audit_db)
 
@@ -93,7 +106,7 @@ async def test_retract_touched_pages_redacts_sensitive_content(tmp_path):
     job = _build_mock_job(status="completed", pages_created=["my-page"])
     orch = _build_mock_orch(security_enabled=True, store_root=tmp_path, queue_job=job)
     orch._cfg.security = SecurityConfig(sensitive_scan_enabled=True)
-    audit_db = MagicMock(record_retract_event=AsyncMock())
+    audit_db = _build_mock_audit()
 
     await _retract_touched_pages("job-1", orch, audit_db)
 
@@ -115,7 +128,7 @@ async def test_retract_touched_pages_skips_missing_page_file(tmp_path):
     job = _build_mock_job(status="completed", pages_created=["ghost-page"])
     orch = _build_mock_orch(security_enabled=True, store_root=tmp_path, queue_job=job)
     orch._cfg.security = SecurityConfig(sensitive_scan_enabled=True)
-    audit_db = MagicMock(record_retract_event=AsyncMock())
+    audit_db = _build_mock_audit()
 
     await _retract_touched_pages("job-1", orch, audit_db)  # must not raise
 
@@ -134,8 +147,45 @@ async def test_retract_touched_pages_clean_page_no_event(tmp_path):
     job = _build_mock_job(status="completed", pages_created=["clean-page"])
     orch = _build_mock_orch(security_enabled=True, store_root=tmp_path, queue_job=job)
     orch._cfg.security = SecurityConfig(sensitive_scan_enabled=True)
-    audit_db = MagicMock(record_retract_event=AsyncMock())
+    audit_db = _build_mock_audit()
 
     await _retract_touched_pages("job-1", orch, audit_db)
 
     audit_db.record_retract_event.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_retract_touched_pages_masks_snapshot_and_bumps_epoch(tmp_wiki):
+    """The post-ingest hook must mask the page, its lifecycle snapshot taken during
+    the same ingest, and bump the live cache epoch (via wiki_changed)."""
+    from synthadoc.config import SecurityConfig
+    from synthadoc.core.orchestrator import Orchestrator
+    from synthadoc.integration.http_server import _retract_touched_pages
+    from synthadoc.storage.wiki import TriggerSource
+
+    secret = "sk-abcdefghijklmnopqrst"
+    (tmp_wiki / "wiki" / "leaky.md").write_text(
+        f"# Leaky\n\napi_key = {secret}\n", encoding="utf-8"
+    )
+
+    job = _build_mock_job(status="completed", pages_created=["leaky"])
+    async with Orchestrator(wiki_root=tmp_wiki) as orch:
+        orch._cfg.security = SecurityConfig(sensitive_scan_enabled=True)
+        await orch._audit.record_lifecycle_event(
+            "leaky", None, "draft", "ingest", TriggerSource.INGEST,
+            content_snapshot=f"# Leaky\n\napi_key = {secret}\n", force=True,
+        )
+        epoch_before = orch._wiki_epoch
+
+        with patch.object(orch._queue, "get_job", AsyncMock(return_value=job)):
+            await _retract_touched_pages("job-1", orch, orch._audit)
+
+        page_text = (tmp_wiki / "wiki" / "leaky.md").read_text(encoding="utf-8")
+        snapshot = await orch._audit.get_snapshot_by_index("leaky", 1)
+        epoch_after = orch._wiki_epoch
+
+    assert secret not in page_text
+    assert snapshot is not None
+    assert secret not in snapshot["content_snapshot"]
+    assert "[REDACTED]" in snapshot["content_snapshot"]
+    assert epoch_after > epoch_before

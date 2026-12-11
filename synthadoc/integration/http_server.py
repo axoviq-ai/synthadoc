@@ -868,7 +868,7 @@ async def _retract_touched_pages(job_id: str, orch, audit_db) -> None:
 
     No-ops when ``security.sensitive_scan_enabled`` is not True.
     """
-    from synthadoc.core.retract import SensitiveScanner
+    from synthadoc.core.retract import SensitiveScanner, apply_retract
 
     if not orch._cfg.security.sensitive_scan_enabled:
         logger.debug("[retract] post-ingest scan skipped — sensitive_scan_enabled is off")
@@ -890,47 +890,24 @@ async def _retract_touched_pages(job_id: str, orch, audit_db) -> None:
         logger.debug("[retract] post-ingest scan skipped — no pages in job result (job %s)", job_id)
         return
 
-    pages_dir = orch._store._root
     scanner = SensitiveScanner(orch._cfg.security)
-    pages_with_matches = 0
-
     logger.info(
         "[retract] post-ingest scan: checking %d page(s) from job %s",
         len(touched), job_id,
     )
-    for slug in touched:
-        page_path = pages_dir / f"{slug}.md"
-        if not page_path.exists():
-            continue
-        content = page_path.read_text(encoding="utf-8")
-        matches = scanner.scan_page(slug, content)
-        if not matches:
-            continue
-        masked, lines_changed = scanner.mask_page(slug, content, matches)
-        if lines_changed > 0:
-            page_path.write_text(masked, encoding="utf-8")
-            pages_with_matches += 1
-            pattern_names = list({m.pattern_name for m in matches})
-            logger.warning(
-                "[retract] post-ingest: auto-masked %d line(s) in %s (types: %s)",
-                lines_changed, slug, ", ".join(pattern_names),
-            )
-            await audit_db.record_retract_event(
-                slug=slug,
-                matches_count=len(matches),
-                pattern_names=pattern_names,
-                applied=True,
-            )
-
-    if pages_with_matches == 0:
-        logger.info(
-            "[retract] post-ingest scan complete — %d page(s) checked, no sensitive data found",
-            len(touched),
+    result = await apply_retract(orch._store, audit_db, orch._root, scanner, touched)
+    if result.pages_masked > 0:
+        await orch.wiki_changed()
+        logger.warning(
+            "[retract] post-ingest: auto-masked %d page(s), %d line(s); "
+            "%d snapshot(s), %d citation(s), %d sidecar(s) also redacted",
+            result.pages_masked, result.lines_changed,
+            result.snapshots_masked, result.citations_masked, result.sidecars_masked,
         )
     else:
         logger.info(
-            "[retract] post-ingest scan complete — %d page(s) checked, %d with redactions applied",
-            len(touched), pages_with_matches,
+            "[retract] post-ingest scan complete — %d page(s) checked, no sensitive data found",
+            len(touched),
         )
 
 
