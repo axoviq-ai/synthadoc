@@ -130,7 +130,9 @@ def _plain_windows_path(p: str) -> str:
 def _is_delete_pending(real: str) -> bool:
     """``real`` is Windows' hidden holding place for a file whose delete is pending
     (``C:\\$Extend\\$Deleted\\<id>``): the name is already gone from its folder."""
-    return os.path.normcase(real)[1:].startswith(":\\$extend\\$deleted\\")
+    # lower(), not normcase(): the form is a Windows one wherever the code runs, and normcase
+    # does nothing on POSIX.
+    return real.lower()[1:].startswith(":\\$extend\\$deleted\\")
 
 
 def confined_path(path: Path | str, root: Path | str) -> str:

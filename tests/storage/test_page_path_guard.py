@@ -146,6 +146,7 @@ def test_a_file_whose_delete_is_pending_is_judged_by_the_folder_it_was_in(tmp_pa
     root = tmp_path / "wiki"
     root.mkdir()
     _pending(monkeypatch, ".shared.lock")
+    monkeypatch.setattr(os.path, "normcase", lambda p: p)    # as on POSIX: no lowercasing
     got = confined_path(root / ".shared.lock", root)
     assert os.path.normcase(got) == os.path.normcase(
         os.path.join(os.path.realpath(root), ".shared.lock"))
