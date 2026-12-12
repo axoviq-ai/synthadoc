@@ -142,7 +142,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
             )}
             {/* Under the cover during a re-check, not removed: what was typed stays. */}
             {changing && hasApp(view) && (
-                <div key={me?.name ?? ""} className="auth-screen auth-overlay" inert={blocked ? true : undefined}>
+                <div key={`password-${me?.name ?? ""}`} className="auth-screen auth-overlay" inert={blocked ? true : undefined}>
                     <PasswordForm forced={false} onSubmit={submitPassword} onCancel={() => setChanging(false)} />
                 </div>
             )}
