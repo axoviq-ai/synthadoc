@@ -167,14 +167,16 @@ describe("ReviewView", () => {
 
     it("renders hostile markdown inert", async () => {
         const body = '<script>alert(1)</script>\n\n<img src=x onerror=alert(1)>\n\n'
-            + "[click](javascript:alert(1))\n\n![pixel](https://tracker.example/p.png)";
+            + "[click](javascript:alert(1))\n\n[data](data:text/html,x)\n\n[vb](vbscript:msgbox)\n\n"
+            + "![pixel](https://tracker.example/p.png)";
         stub({ "/candidates/edvac": [json({ ...PAGE, body })] });
         show();
         await press(/The EDVAC Report/);
         expect(document.querySelector("script")).toBeNull();
         expect(document.querySelector("img")).toBeNull();
         expect([...document.querySelectorAll("a")].map((a) => a.getAttribute("href") ?? "")
-            .filter((h) => h.startsWith("javascript:"))).toEqual([]);
+            // Only what is known to be safe, so no scheme that runs code needs naming.
+            .filter((h) => h !== "" && !/^https?:/i.test(h))).toEqual([]);
     });
 
     it("sends one request for a double click on Promote", async () => {

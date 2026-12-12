@@ -3898,3 +3898,16 @@ def test_a_word_that_names_no_page_is_an_ordinary_sentence(tmp_path, question):
     _page(tmp_path, "index.md")
     agent, _ = _make_agent(tmp_path, "{}")
     assert agent.detect(question) is False
+
+
+@pytest.mark.parametrize("question", [
+    "promote -" + " " * 20_000 + "x", "discard candidates" + " " * 20_000 + "x",
+], ids=["a-name", "all-candidates"])
+def test_a_long_run_of_spaces_does_not_stall_the_candidate_check(tmp_path, question):
+    """The pattern reads request text, so its time must not grow with the square of the length."""
+    from time import perf_counter
+
+    from synthadoc.agents.action_agent import is_candidate_command
+    started = perf_counter()
+    assert is_candidate_command(question, tmp_path) is False
+    assert perf_counter() - started < 0.5
