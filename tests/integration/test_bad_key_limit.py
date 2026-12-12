@@ -175,3 +175,28 @@ def test_proxy_headers_with_an_unlisted_host_are_noticed_once_and_not_limited(se
             assert r.status_code == 401                    # treated as direct local: unlimited
     notices = [m for m in caplog.messages if "allowed_hosts" in m]
     assert len(notices) == 1 and "[server] allowed_hosts" in notices[0]
+
+
+@pytest.mark.parametrize("headers", [
+    {"X-Forwarded-Proto": "https"},                       # no forwarded address at all
+    {"Forwarded": "for=198.51.100.7"},                    # only the RFC 7239 header
+    {"X-Forwarded-For": "1.1.1.1, not-an-address"},       # unusable last entry
+])
+def test_a_listed_host_without_a_usable_forwarded_address_is_noticed(setup, caplog, headers):
+    wiki, _, _ = setup
+    caplog.set_level(logging.INFO)
+    public, _ = _clients(wiki, LOOPBACK, host_public="http://wiki.example.com")
+    with public:
+        for _ in range(3):
+            assert public.get("/status", headers={**_bearer(WRONG), **headers}).status_code == 401
+    notices = [m for m in caplog.messages if "allowed_hosts" in m]
+    assert len(notices) == 1
+
+
+def test_a_usable_forwarded_address_gives_no_notice(setup, caplog):
+    wiki, _, _ = setup
+    caplog.set_level(logging.INFO)
+    public, _ = _clients(wiki, LOOPBACK, host_public="http://wiki.example.com")
+    with public:
+        public.get("/status", headers={**_bearer(WRONG), "X-Forwarded-For": "198.51.100.7"})
+    assert not [m for m in caplog.messages if "allowed_hosts" in m]

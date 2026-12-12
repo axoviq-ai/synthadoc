@@ -85,12 +85,27 @@ class SignInAuditGate:
             count, self.carried = self.carried, 0
         return count
 
+    def seconds_left(self) -> float:
+        """Until the current hour ends."""
+        with self._lock:
+            return max(0.0, HOUR - (self._clock() - self._hour_start))
+
+    def close_if_over(self) -> int:
+        """End the hour if it is over and return how many failures it left out (else 0)."""
+        with self._lock:
+            self._roll(self._clock())
+            count, self.carried = self.carried, 0
+        return count
+
+    def _roll(self, now: float) -> None:
+        if now - self._hour_start >= HOUR:
+            self.carried += self.suppressed
+            self._hour_start, self._rows, self._said, self.suppressed = now, 0, False, 0
+
     def allow(self, address: str, name: str) -> Optional[str]:
         now = self._clock()
         with self._lock:
-            if now - self._hour_start >= HOUR:
-                self.carried += self.suppressed
-                self._hour_start, self._rows, self._said, self.suppressed = now, 0, False, 0
+            self._roll(now)
             key = (address, name.lower())
             last = self._pairs.get(key)
             if last is not None and now - last < PAIR_WINDOW:

@@ -15,6 +15,7 @@ of room. A restart starts empty.
 """
 from __future__ import annotations
 
+import ipaddress
 import math
 import threading
 import time
@@ -34,6 +35,20 @@ class _Entry:
     until: float = 0.0
 
 
+def _network(address: str) -> str:
+    """The key an address is counted under: an IPv6 client usually owns a whole /64 and could
+    otherwise rotate through it, so those share one count; an IPv4-mapped one is its IPv4."""
+    try:
+        ip = ipaddress.ip_address(address)
+    except ValueError:
+        return address
+    if ip.version == 6:
+        if ip.ipv4_mapped is not None:
+            return str(ip.ipv4_mapped)
+        return str(ipaddress.ip_network(f"{ip}/64", strict=False))
+    return str(ip)
+
+
 class BadKeyLimiter:
     def __init__(self, clock: Callable[[], float] = time.monotonic, max_entries: int = 10_000) -> None:
         self._clock = clock
@@ -43,6 +58,7 @@ class BadKeyLimiter:
 
     def retry_after(self, address: str) -> int:
         """Whole seconds this address must wait, 0 when it may go ahead."""
+        address = _network(address)
         now = self._clock()
         with self._lock:
             entry = self._entries.get(address)
@@ -51,6 +67,7 @@ class BadKeyLimiter:
             return max(0, math.ceil(entry.until - now))
 
     def record_failure(self, address: str) -> None:
+        address = _network(address)
         now = self._clock()
         with self._lock:
             entry = self._entries.get(address)

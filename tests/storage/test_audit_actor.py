@@ -83,3 +83,23 @@ async def test_a_missing_jobs_database_is_not_an_error(dirs):
     await audit.record_audit_event("some-job", "x", {})
     events, _ = await audit.list_events()
     assert events[0]["actor"] is None
+
+
+async def test_a_job_with_no_submitter_is_looked_up_once(dirs, monkeypatch):
+    import aiosqlite
+    queue = JobQueue(dirs / "jobs.db")
+    await queue.init()
+    audit = AuditDB(dirs / "audit.db")
+    await audit.init()
+    opened = []
+    real = aiosqlite.connect
+
+    def counting(path, *a, **k):
+        if str(path).endswith("jobs.db"):
+            opened.append(path)
+        return real(path, *a, **k)
+
+    monkeypatch.setattr("synthadoc.storage.log.aiosqlite.connect", counting)
+    for _ in range(5):
+        await audit.record_audit_event("not-a-job-yet", "x", {})
+    assert len(opened) == 1

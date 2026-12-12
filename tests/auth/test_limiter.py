@@ -73,3 +73,18 @@ def test_when_everyone_is_waiting_the_oldest_waiting_entry_goes():
     assert limiter.size() == 3
     assert limiter.retry_after("d") > 0
     assert limiter.retry_after("a") == 0           # the oldest was evicted
+
+
+def test_ipv6_addresses_of_one_network_share_a_count():
+    limiter, _ = make()
+    for n in range(21):
+        limiter.record_failure(f"2001:db8:1:2::{n + 1:x}")        # one client's /64, 21 addresses
+    assert limiter.retry_after("2001:db8:1:2:ffff::9") == 2
+    assert limiter.retry_after("2001:db8:1:3::1") == 0           # another /64 is untouched
+
+
+def test_an_ipv4_mapped_address_counts_as_the_ipv4_address():
+    limiter, _ = make()
+    for _ in range(21):
+        limiter.record_failure("::ffff:203.0.113.5")
+    assert limiter.retry_after("203.0.113.5") == 2

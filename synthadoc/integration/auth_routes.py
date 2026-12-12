@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import json
+import asyncio
 import logging
 from typing import Awaitable, Callable, Iterable, Optional
 
@@ -104,6 +105,10 @@ def _shown(username: str) -> str:
         return "<invalid>"
 
 
+async def _wait(seconds: float) -> None:
+    await asyncio.sleep(seconds)
+
+
 def register_auth_routes(app: FastAPI, *, enforce: bool, session_auth: Optional[SessionAuthenticator],
                          throttle: SignInThrottle, password_rules: str,
                          proxy_names: Iterable[str] = (), allow_plain_http: bool = False,
@@ -114,6 +119,15 @@ def register_auth_routes(app: FastAPI, *, enforce: bool, session_auth: Optional[
     proxy_names = tuple(proxy_names)
     failed = _Quiet(logging.INFO)
     failure_gate = SignInAuditGate()
+    closers: set = set()                              # tasks that write an hour's total when it ends
+
+    async def close_hour_later() -> None:
+        """Write how many failures the hour left out once it is over, even if no failure
+        follows to trigger it."""
+        await _wait(failure_gate.seconds_left())
+        count = failure_gate.close_if_over()
+        if count:
+            await record("signin_failed_suppressed", {"count": count, "final": True}, None)
 
     async def record(event: str, metadata: dict, actor: Optional[str]) -> None:
         if audit is None:
@@ -207,6 +221,9 @@ def register_auth_routes(app: FastAPI, *, enforce: bool, session_auth: Optional[
                 await record("signin_failed",
                              {"name": _shown(username), "address": bounded_text(address)}, None)
             elif verdict == "suppressed":
+                closer = asyncio.create_task(close_hour_later())
+                closers.add(closer)
+                closer.add_done_callback(closers.discard)
                 await record("signin_failed_suppressed",
                              {"note": "further failed sign-ins this hour are counted, not recorded"},
                              None)

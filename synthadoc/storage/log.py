@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable, Optional
@@ -94,6 +95,7 @@ class AuditDB:
         self._path = Path(db_path)
         self._path.parent.mkdir(parents=True, exist_ok=True)
         self._submitters: dict[str, str] = {}        # job id -> submitter, found ones only
+        self._no_submitter: dict[str, float] = {}    # job id -> until when "none" is believed
 
     async def _actor_for(self, job_id: str | None, actor: str | None) -> str | None:
         """*actor* if given, else the submitter of job *job_id* (the job queue's database sits
@@ -103,6 +105,8 @@ class AuditDB:
         known = self._submitters.get(job_id)
         if known is not None:
             return known
+        if self._no_submitter.get(job_id, 0.0) > time.monotonic():
+            return None
         jobs = self._path.with_name("jobs.db")
         if not jobs.is_file():
             return None
@@ -113,6 +117,9 @@ class AuditDB:
         except Exception:                             # noqa: BLE001 - locked, old schema, ...
             return None
         if row is None or not row[0]:
+            if len(self._no_submitter) >= 256:
+                self._no_submitter.pop(next(iter(self._no_submitter)))
+            self._no_submitter[job_id] = time.monotonic() + 30.0   # the job may be added soon
             return None
         if len(self._submitters) >= 256:
             self._submitters.pop(next(iter(self._submitters)))

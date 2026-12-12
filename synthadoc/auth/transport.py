@@ -66,17 +66,26 @@ def client_address(scope, *, proxy_names: Iterable[str]) -> Optional[str]:
     peer = str(client[0]) if client and client[0] else None
     if peer is None:
         return None
+    return forwarded_client(scope, proxy_names=proxy_names) or peer
+
+
+def forwarded_client(scope, *, proxy_names: Iterable[str]) -> Optional[str]:
+    """The client address a same-host proxy reported, or ``None`` when there is no such
+    report to trust: not a loopback peer, a ``Host`` the operator did not list, no
+    ``X-Forwarded-For``, or a last entry that is not an address."""
+    client = scope.get("client")
+    if not client or not is_loopback_address(client[0]):
+        return None
+    if host_name(scope) not in {name.lower() for name in proxy_names}:
+        return None
     # Every line, in order: a proxy may add its own line instead of appending to the client's.
     forwarded = ",".join(v.decode("latin-1") for k, v in scope.get("headers", [])
                          if k.lower() == b"x-forwarded-for")
-    listed = {name.lower() for name in proxy_names}
-    if forwarded and is_loopback_address(peer) and host_name(scope) in listed:
-        last = forwarded.split(",")[-1].strip()
-        try:
-            return str(ipaddress.ip_address(last))
-        except ValueError:
-            return peer
-    return peer
+    last = forwarded.split(",")[-1].strip()
+    try:
+        return str(ipaddress.ip_address(last)) if last else None
+    except ValueError:
+        return None
 
 
 def request_is_https(scope, *, proxy_names: Iterable[str]) -> bool:

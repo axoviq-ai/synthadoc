@@ -69,3 +69,15 @@ def test_separate_forwarded_for_lines_count_as_one_list():
     s = scope(peer="127.0.0.1")
     s["headers"] += [(b"x-forwarded-for", b"1.1.1.1"), (b"x-forwarded-for", b"9.9.9.9")]
     assert client_address(s, proxy_names=PROXY) == "9.9.9.9"
+
+
+def test_forwarded_client_is_none_unless_a_listed_host_gives_a_usable_last_entry():
+    from synthadoc.auth.transport import forwarded_client
+    good = scope(peer="127.0.0.1", x_forwarded_for="1.1.1.1, 2.2.2.2")
+    assert forwarded_client(good, proxy_names=PROXY) == "2.2.2.2"
+    assert forwarded_client(scope(peer="127.0.0.1"), proxy_names=PROXY) is None
+    assert forwarded_client(scope(peer="127.0.0.1", forwarded="for=2.2.2.2"), proxy_names=PROXY) is None
+    assert forwarded_client(scope(peer="127.0.0.1", x_forwarded_for="1.1.1.1, nope"),
+                            proxy_names=PROXY) is None
+    unlisted = scope(peer="127.0.0.1", host="other.example.com", x_forwarded_for="2.2.2.2")
+    assert forwarded_client(unlisted, proxy_names=PROXY) is None

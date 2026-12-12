@@ -137,3 +137,38 @@ def test_the_hour_summary_row_carries_the_real_count(tmp_wiki, tmp_path_factory,
         fail_from("203.0.113.77", "ghost2")
     finals = [m for _, _, m in rows(tmp_wiki, "signin_failed_suppressed") if m.get("final")]
     assert [f["count"] for f in finals] == [39]
+
+
+def test_the_hour_total_is_written_even_when_no_failure_follows(tmp_wiki, tmp_path_factory, monkeypatch):
+    import asyncio
+    import time as _time
+    from synthadoc.auth.audit_mirror import SignInAuditGate
+    monkeypatch.setenv("SYNTHADOC_HOME", str(tmp_path_factory.mktemp("home") / "home"))
+    config = tmp_wiki / ".synthadoc" / "config.toml"
+    config.write_text((config.read_text() if config.exists() else "") +
+                      '\n[auth]\nenforce = true\n[server]\nallowed_hosts = ["wiki.example.com"]\n')
+    now, all_failures_in = [1000.0], []
+    monkeypatch.setattr("synthadoc.integration.auth_routes.SignInAuditGate",
+                        lambda: SignInAuditGate(clock=lambda: now[0]))
+
+    async def hour_passes(seconds):               # waits for the test, then the hour is over
+        while not all_failures_in:
+            await asyncio.sleep(0.01)
+        now[0] += seconds + 1
+
+    monkeypatch.setattr("synthadoc.integration.auth_routes._wait", hour_passes)
+    app = create_app(wiki_root=tmp_wiki)
+    with patch("synthadoc.core.orchestrator._make_query_provider", return_value=MagicMock()):
+        with TestClient(app, base_url="http://wiki.example.com", client=LOOPBACK) as client:
+            for n in range(1, 100):               # 60 rows, then 39 left out; no failure after
+                client.post("/auth/login", json={"username": "ghost", "password": "x"},
+                            headers={"X-Forwarded-For": f"198.51.100.{n}",
+                                     "X-Forwarded-Proto": "https"})
+            all_failures_in.append(True)
+            deadline = _time.time() + 5
+            finals = []
+            while _time.time() < deadline and not finals:
+                finals = [m for _, _, m in rows(tmp_wiki, "signin_failed_suppressed")
+                          if m.get("final")]
+                _time.sleep(0.1)
+    assert [f["count"] for f in finals] == [39]

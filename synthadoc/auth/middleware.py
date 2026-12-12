@@ -21,7 +21,7 @@ from synthadoc.auth.limiter import BadKeyLimiter
 from synthadoc.auth.principal import LOCAL
 from synthadoc.auth.scope_map import is_allowed
 from synthadoc.auth.session_token import parse_session_token
-from synthadoc.auth.transport import (client_address, client_is_loopback, host_name,
+from synthadoc.auth.transport import (client_address, client_is_loopback, forwarded_client,
                                       is_loopback_address, looks_proxied)
 
 logger = logging.getLogger(__name__)
@@ -223,12 +223,14 @@ class AuthMiddleware:
         if address is None:
             return None
         if is_loopback_address(address):
-            if client_is_loopback(scope) and looks_proxied(scope) and (
-                    host_name(scope) not in {n.lower() for n in self._proxy_names}):
+            if (client_is_loopback(scope) and looks_proxied(scope)
+                    and forwarded_client(scope, proxy_names=self._proxy_names) is None):
                 self._proxy_notice(
-                    "a request from this machine carried proxy headers but its Host is not in "
-                    "[server] allowed_hosts; add the proxy's host name there so client "
-                    "addresses are counted (until then these requests are not rate-limited)")
+                    "a request from this machine carried proxy headers but no usable client "
+                    "address: its Host is not in [server] allowed_hosts, or X-Forwarded-For is "
+                    "missing or not an address. Add the proxy's host name to [server] "
+                    "allowed_hosts and have it send X-Forwarded-For, so client addresses are "
+                    "counted (until then these requests are not rate-limited)")
             return None
         return address
 
@@ -280,6 +282,8 @@ class AuthMiddleware:
                                   getattr(exc, "detail", "") or "")
                 return await send_unavailable(send)
         if principal is None:
+            # Not counted when the credential was a session cookie: a stale cookie in a browser
+            # is not a guess, and sign-in has its own throttle.
             if address is not None and credential is not None and cookie_token is None:
                 self._limiter.record_failure(address)     # a key was sent and not accepted
             self._refused("refused %s %r from %s: authentication required",

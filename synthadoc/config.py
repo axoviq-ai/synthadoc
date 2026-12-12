@@ -516,6 +516,8 @@ def _parse_cors_origins(value: object) -> list[str]:
             raise ValueError(message)
         host = parts.hostname.lower()
         host = f"[{host}]" if ":" in host else host
+        if port == {"http": 80, "https": 443}[parts.scheme]:
+            port = None                              # a browser does not send the default port
         found.append(f"{parts.scheme}://{host}" + (f":{port}" if port else ""))
     return found
 
