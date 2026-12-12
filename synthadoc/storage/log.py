@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable, Optional
@@ -93,6 +94,37 @@ class AuditDB:
     def __init__(self, db_path: Path) -> None:
         self._path = Path(db_path)
         self._path.parent.mkdir(parents=True, exist_ok=True)
+        self._submitters: dict[str, str] = {}        # job id -> submitter, found ones only
+        self._no_submitter: dict[str, float] = {}    # job id -> until when "none" is believed
+
+    async def _actor_for(self, job_id: str | None, actor: str | None) -> str | None:
+        """*actor* if given, else the submitter of job *job_id* (the job queue's database sits
+        next to this one), else ``None``. Never raises: an event must not fail for want of it."""
+        if actor or not job_id or job_id == "system":
+            return actor or None
+        known = self._submitters.get(job_id)
+        if known is not None:
+            return known
+        if self._no_submitter.get(job_id, 0.0) > time.monotonic():
+            return None
+        jobs = self._path.with_name("jobs.db")
+        if not jobs.is_file():
+            return None
+        try:
+            async with aiosqlite.connect(jobs) as db:
+                async with db.execute("SELECT submitter FROM jobs WHERE id=?", (job_id,)) as cur:
+                    row = await cur.fetchone()
+        except Exception:                             # noqa: BLE001 - locked, old schema, ...
+            return None
+        if row is None or not row[0]:
+            if len(self._no_submitter) >= 256:
+                self._no_submitter.pop(next(iter(self._no_submitter)))
+            self._no_submitter[job_id] = time.monotonic() + 30.0   # the job may be added soon
+            return None
+        if len(self._submitters) >= 256:
+            self._submitters.pop(next(iter(self._submitters)))
+        self._submitters[job_id] = row[0]
+        return row[0]
 
     @staticmethod
     async def _run_migrations(db) -> None:
@@ -113,6 +145,9 @@ class AuditDB:
             "ALTER TABLE graph_edges ADD COLUMN edge_type TEXT NOT NULL DEFAULT 'mixed'",
             "ALTER TABLE lifecycle_events ADD COLUMN content_snapshot TEXT DEFAULT NULL",
             "ALTER TABLE chat_sessions ADD COLUMN owner TEXT DEFAULT NULL",
+            # Who caused the event: ``key:<id>``, ``user:<id>``, ``cli:<os user>``. NULL for rows
+            # written before this column, and for events nobody outside the server caused.
+            "ALTER TABLE audit_events ADD COLUMN actor TEXT DEFAULT NULL",
         ):
             try:
                 await db.execute(sql)
@@ -366,7 +401,7 @@ class AuditDB:
             db.row_factory = aiosqlite.Row
             total = await self._count_table(db, "audit_events")
             async with db.execute(
-                "SELECT job_id, event, timestamp, metadata "
+                "SELECT job_id, event, timestamp, metadata, actor "
                 "FROM audit_events ORDER BY id ASC LIMIT ? OFFSET ?",
                 (limit, offset),
             ) as cur:
@@ -647,23 +682,28 @@ class AuditDB:
                 return (await cur.fetchone())[0] # type: ignore
 
     async def write_event(self, event: str, job_id: str = "",
-                          metadata: dict | None = None) -> None:
+                          metadata: dict | None = None, actor: str | None = None) -> None:
         """Write a single audit event."""
         meta_str = json.dumps(metadata or {})
         ts = datetime.now(timezone.utc).isoformat()
+        who = await self._actor_for(job_id, actor)
         async with aiosqlite.connect(self._path) as db:
             await db.execute(
-                "INSERT INTO audit_events (job_id,event,timestamp,metadata) VALUES (?,?,?,?)",
-                (job_id or None, event, ts, meta_str),
+                "INSERT INTO audit_events (job_id,event,timestamp,metadata,actor) "
+                "VALUES (?,?,?,?,?)",
+                (job_id or None, event, ts, meta_str, who),
             )
             await db.commit()
 
-    async def record_audit_event(self, job_id: str, event: str, metadata: dict) -> None:
+    async def record_audit_event(self, job_id: str, event: str, metadata: dict,
+                                 actor: str | None = None) -> None:
         ts = datetime.now(timezone.utc).isoformat()
+        who = await self._actor_for(job_id, actor)
         async with aiosqlite.connect(self._path) as db:
             await db.execute(
-                "INSERT INTO audit_events (job_id,event,timestamp,metadata) VALUES (?,?,?,?)",
-                (job_id, event, ts, json.dumps(metadata)),
+                "INSERT INTO audit_events (job_id,event,timestamp,metadata,actor) "
+                "VALUES (?,?,?,?,?)",
+                (job_id, event, ts, json.dumps(metadata), who),
             )
             await db.commit()
 

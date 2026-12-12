@@ -19,7 +19,7 @@ from typing import Optional
 import typer
 
 from synthadoc import errors as E
-from synthadoc.auth import keys, peers
+from synthadoc.auth import key_age, keys, peers
 from synthadoc.auth.password_policy import PolicyError, describe_rules, validate_password
 from synthadoc.auth.store import AuthStore, AuthStoreError, KeyRecord, NameInUse, UserRecord
 from synthadoc.config import load_config
@@ -144,11 +144,15 @@ def key_list(
         typer.echo("No keys.")
         return
     now = store._clock()
+    today = key_age._now()
     name_width = max(22, max(len(r.name) for r in records) + 2)    # a peer key name is 50 characters
-    typer.echo(f"{'KEY ID':<13}{'NAME':<{name_width}}{'GRANTS':<26}{'STATUS':<9}{'EXPIRES':<29}LAST USED")
+    typer.echo(f"{'KEY ID':<13}{'NAME':<{name_width}}{'GRANTS':<26}{'STATUS':<9}{'AGE':<6}"
+               f"{'EXPIRES':<38}LAST USED")
     for r in records:
+        left = key_age.days_left(r, today)
+        expires = _when(r.expires_at) + (f" (in {left}d)" if left is not None else "")
         typer.echo(f"{r.key_id:<13}{r.name:<{name_width}}{_grant(r):<26}{r.status(now):<9}"
-                   f"{_when(r.expires_at):<29}{_when(r.last_used_at)}")
+                   f"{key_age.format_age(r.created_at, today):<6}{expires:<38}{_when(r.last_used_at)}")
 
 
 @key_app.command("revoke")

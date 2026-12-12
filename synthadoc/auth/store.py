@@ -13,6 +13,7 @@ from __future__ import annotations
 import getpass
 import hmac
 import json
+import logging
 import os
 import secrets
 import sqlite3
@@ -23,10 +24,12 @@ from pathlib import Path
 from typing import Callable, Optional
 from urllib.parse import quote
 
-from synthadoc.auth import keys, passwords, session_token
+from synthadoc.auth import audit_mirror, keys, passwords, session_token
 from synthadoc.auth.password_policy import validate_password
 from synthadoc.auth.principal import Principal
 from synthadoc.security import paths
+
+logger = logging.getLogger(__name__)
 
 SCHEMA_VERSION = 3
 
@@ -241,10 +244,43 @@ def _record(row: sqlite3.Row) -> KeyRecord:
         last_used_ip=row["last_used_ip"])
 
 
+class _MirroringConnection(sqlite3.Connection):
+    """Holds the events a transaction wants copied to the wiki audit log, and releases them
+    only when it commits: a rolled-back change must leave no row there."""
+
+    pending: list
+    wiki_root: Optional[Path]
+
+    def execute(self, sql, *args, **kwargs):
+        cursor = super().execute(sql, *args, **kwargs)
+        word = sql.lstrip()[:8].upper()
+        if word.startswith("ROLLBACK"):
+            self.pending.clear()
+        elif word.startswith("COMMIT") and self.pending:
+            batch, self.pending[:] = list(self.pending), []
+            for event, metadata, actor in batch:
+                _mirror(self.wiki_root, event, metadata, actor)
+        return cursor
+
+
+def _mirror(wiki_root: Optional[Path], event: str, metadata: dict, actor: Optional[str]) -> None:
+    if wiki_root is None:
+        return
+    try:
+        audit_mirror.write_audit_event(wiki_root, event, metadata, actor)
+    except Exception as exc:                          # noqa: BLE001 - never fail the command
+        logger.warning("could not copy the %s event to the audit log: %s", event, exc)
+
+
+# Housekeeping that is not something a person did.
+_NOT_MIRRORED = frozenset({"password_rehashed"})
+
+
 class AuthStore:
     def __init__(self, db_path: Path, *, clock: Optional[Callable[[], datetime]] = None) -> None:
         self._db = Path(db_path)
         self._clock = clock or (lambda: datetime.now(timezone.utc))
+        self._wiki_root: Optional[Path] = None        # set by ``open``; where events are copied
 
     @property
     def path(self) -> Path:
@@ -272,6 +308,7 @@ class AuthStore:
                 return None
             directory = paths.secret_dir("auth", wiki_id, wiki_root=wiki_root)
             store = cls(directory / "auth.db", clock=clock)
+            store._wiki_root = wiki_root
             store._init_schema()
             return store
 
@@ -279,6 +316,7 @@ class AuthStore:
         wiki_id = paths.ensure_wiki_id(wiki_root, on_created=created.append)
         directory = paths.secret_dir("auth", wiki_id, wiki_root=wiki_root)
         store = cls(directory / "auth.db", clock=clock)
+        store._wiki_root = wiki_root
         store._init_schema()
         if created:
             with closing(store._connect()) as conn:
@@ -295,7 +333,8 @@ class AuthStore:
         else:
             target, uri = _existing_uri(self._db), True
         conn = sqlite3.connect(target, timeout=_BUSY_TIMEOUT_MS / 1000, isolation_level=None,
-                               uri=uri)
+                               uri=uri, factory=_MirroringConnection)
+        conn.pending, conn.wiki_root = [], self._wiki_root
         conn.row_factory = sqlite3.Row
         conn.execute(f"PRAGMA busy_timeout = {_BUSY_TIMEOUT_MS}")
         conn.execute("PRAGMA journal_mode = WAL")
@@ -335,6 +374,7 @@ class AuthStore:
         conn.execute(
             "INSERT INTO key_events(at, actor, event, key_id, detail) VALUES (?,?,?,?,?)",
             (keys.format_utc(self._clock()), actor, event, key_id, json.dumps(detail, sort_keys=True)))
+        self._queue_mirror(conn, event, {"key_id": key_id, **detail}, actor)
 
     def create_key(self, name: str, scopes: tuple[str, ...], *, role: Optional[str] = None,
                    expires_at: Optional[datetime] = None, actor: Optional[str] = None,
@@ -446,6 +486,18 @@ class AuthStore:
         conn.execute(
             "INSERT INTO user_events(at, actor, event, user_id, detail) VALUES (?,?,?,?,?)",
             (keys.format_utc(self._clock()), actor, event, user_id, json.dumps(detail, sort_keys=True)))
+        if event not in _NOT_MIRRORED:
+            self._queue_mirror(conn, event, {"user_id": user_id, **detail}, actor)
+
+    def _queue_mirror(self, conn, event: str, metadata: dict, actor: str) -> None:
+        """Copy the event to the wiki audit log once its transaction commits (at once when
+        there is no transaction)."""
+        if self._wiki_root is None or not isinstance(conn, _MirroringConnection):
+            return
+        if conn.in_transaction:
+            conn.pending.append((event, metadata, actor))
+        else:
+            _mirror(self._wiki_root, event, metadata, actor)
 
     @staticmethod
     def _find_user(conn: sqlite3.Connection, ident: str) -> Optional[sqlite3.Row]:

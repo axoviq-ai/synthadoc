@@ -102,7 +102,7 @@ def mask_session_rows(rows: list[dict], principal: Principal) -> list[dict]:
 def audit_admin_read(principal: Principal, session_id: str) -> None:
     """Record that an administrator read another principal's session.
 
-    Logged for now; the audit log (step 9) will keep it with the principal.
+    Logged here; the route also writes a ``session_admin_read`` audit row with the principal.
     """
     _log.info("admin read of session %s by %s", session_id, principal.subject)
 

@@ -506,12 +506,14 @@ def events_cmd(
     table.add_column("Timestamp", style="dim")
     table.add_column("Job ID", style="dim")
     table.add_column("Event", style="cyan")
+    table.add_column("Actor", style="dim")
     table.add_column("Metadata")
     for e in events:
         table.add_row(
             fmt_ts(e.get("timestamp")),
             e.get("job_id") or "",
             e.get("event", ""),
+            e.get("actor") or "",
             e.get("metadata") or "",
         )
     console.print(table)

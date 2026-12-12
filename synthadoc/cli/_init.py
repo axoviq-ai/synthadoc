@@ -240,6 +240,10 @@ host = "127.0.0.1"
 # Names a reverse proxy serves this wiki under, e.g. ["wiki.example.com"].
 allowed_hosts = []
 
+# Web pages that may call this server from a browser, besides the Obsidian plugin and the
+# server's own address. Full origins, e.g. ["http://localhost:5173"].
+cors_origins = []
+
 # Allow ingesting files outside the wiki folder. Only for a server no one else can reach.
 allow_external_paths = false
 

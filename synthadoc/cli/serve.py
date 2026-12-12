@@ -282,15 +282,19 @@ def _make_listeners(http_app, cfg, port: int, *, admin_wanted: Optional[bool] = 
     enforcement on). Both run the same app; each request is marked with its listener."""
     import uvicorn
     from synthadoc.integration.listeners import ListenerMark
+    # ``proxy_headers=False``: uvicorn would otherwise rewrite the client address (and scheme)
+    # from X-Forwarded-* for any 127.0.0.1 peer whatever the Host, or for any peer when
+    # FORWARDED_ALLOW_IPS is set. ``client_address`` and ``request_is_https`` are the only judges.
     public = _make_server(uvicorn.Config(ListenerMark(http_app, "public"), host=cfg.server.host,
-                                         port=port, log_level="warning", log_config=None))
+                                         port=port, log_level="warning", log_config=None,
+                                         proxy_headers=False))
     wanted = cfg.auth.enforce if admin_wanted is None else admin_wanted
     admin = None
     if wanted:
         admin = _make_server(uvicorn.Config(
             ListenerMark(http_app, "admin"), host=cfg.server.admin_host,
             port=cfg.server.effective_admin_port, lifespan="off",   # the app starts once
-            log_level="warning", log_config=None))
+            log_level="warning", log_config=None, proxy_headers=False))
     return _Listeners(public, admin)
 
 
