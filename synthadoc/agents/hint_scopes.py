@@ -44,13 +44,16 @@ def _allowed(hint: str, scopes: frozenset[str]) -> bool:
     return needed is None or needed in scopes
 
 
-def visible_hints(hints: list[str], scopes: frozenset[str], mode: str) -> list[str]:
+def visible_hints(hints: list[str], scopes: frozenset[str], mode: str, start: int = 0) -> list[str]:
     """*hints* without those *scopes* do not cover, refilled from the mode's pool so the
-    caller still sees as many as before."""
+    caller still sees as many as before. *start* is where in the pool refilling begins: the
+    conversation's rotation cursor, so the replacements change as the other chips do."""
     shown = [h for h in hints if _allowed(h, scopes)]
     if len(shown) == len(hints):
         return shown
-    for candidate in HintEngine.build_pool(mode):
+    pool = HintEngine.build_pool(mode)
+    first = start % len(pool) if pool else 0
+    for candidate in pool[first:] + pool[:first]:
         if len(shown) == len(hints):
             break
         if candidate not in shown and _allowed(candidate, scopes):

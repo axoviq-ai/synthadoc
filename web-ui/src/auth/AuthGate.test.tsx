@@ -106,6 +106,21 @@ describe("what /auth/me answers", () => {
         expect(screen.getByText("app for ann")).toBeDefined();
     });
 
+    it("429 again: the second wait is kept too", async () => {
+        vi.useFakeTimers();
+        const limited = () => reply(429, {}, { "Retry-After": "7" });
+        stubFetch({ "/auth/me": [limited(), limited(), me()] });
+        show();
+        const retry = () => screen.getByRole("button", { name: "Retry" }) as HTMLButtonElement;
+        await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+        await act(async () => { await vi.advanceTimersByTimeAsync(7000); });
+        await act(async () => { fireEvent.click(retry()); });
+        expect(calls.filter((c) => c.url === "/auth/me").length).toBe(2);
+        expect(retry().disabled).toBe(true);
+        await act(async () => { await vi.advanceTimersByTimeAsync(7000); });
+        expect(retry().disabled).toBe(false);
+    });
+
     it("anything else: an error with a retry, never the app", async () => {
         stubFetch({ "/auth/me": [reply(500), me()] });
         show();
@@ -205,7 +220,7 @@ describe("passwords and signing out", () => {
     });
 
     it("shows no failure when the session had already ended", async () => {
-        stubFetch({ "/auth/me": [me()], "/auth/logout": [reply(401)] });
+        stubFetch({ "/auth/me": [me(), reply(401)], "/auth/logout": [reply(401)] });
         show();
         const button = await screen.findByRole("button", { name: "leave" });
         await act(async () => { fireEvent.click(button); });
@@ -214,7 +229,7 @@ describe("passwords and signing out", () => {
     });
 
     it("says when signing out failed, above the app, and drops it at the next sign-in", async () => {
-        stubFetch({ "/auth/me": [me(), me()], "/auth/logout": [reply(500, { detail: "Server error" })],
+        stubFetch({ "/auth/me": [me(), reply(401), me()], "/auth/logout": [reply(500, { detail: "Server error" })],
                     "/status": [reply(401)], "/auth/login": [reply(200)] });
         show();
         const button = await screen.findByRole("button", { name: "leave" });
@@ -229,6 +244,15 @@ describe("passwords and signing out", () => {
         expect(screen.queryByRole("alert")).toBeNull();
     });
 
+    it("goes back to the open console when enforcement was turned off before Sign out", async () => {
+        stubFetch({ "/auth/me": [me(), reply(409)], "/auth/logout": [reply(409, { detail: "not enabled" })] });
+        show();
+        const button = await screen.findByRole("button", { name: "leave" });
+        await act(async () => { fireEvent.click(button); });
+        expect(await screen.findByText("app for anyone")).toBeDefined();
+        expect(screen.queryByRole("alert")).toBeNull();
+    });
+
     it("shows sign-in when enforcement was turned on under an open page", async () => {
         stubFetch({ "/auth/me": [reply(409), reply(401)], "/status": [reply(401)] });
         show();
@@ -239,7 +263,7 @@ describe("passwords and signing out", () => {
     });
 
     it("returns to sign-in when a request is refused with 401", async () => {
-        stubFetch({ "/auth/me": [me()], "/status": [reply(401)] });
+        stubFetch({ "/auth/me": [me(), reply(401)], "/status": [reply(401)] });
         show();
         fireEvent.click(await screen.findByRole("button", { name: "request" }));
         expect(await screen.findByRole("button", { name: "Sign in" })).toBeDefined();
@@ -272,6 +296,16 @@ describe("another tab changed the session", () => {
         expect(covered()).toBeNull();
         expect(appHidden()).toBe(false);
         expect([mounts, unmounts]).toEqual([1, 0]);
+    });
+
+    it("keeps a half-filled password form through another tab's change", async () => {
+        await mounted(me("ann", false, "t2"), me("bob", false, "t3"));
+        fireEvent.click(screen.getByRole("button", { name: "password" }));
+        type("Current password", "half typed");
+        await otherTabChanged();
+        expect((screen.getByLabelText("Current password") as HTMLInputElement).value).toBe("half typed");
+        await otherTabChanged();                      // someone else now: their form starts empty
+        expect(screen.queryByDisplayValue("half typed")).toBeNull();
     });
 
     it("remounts for another user", async () => {

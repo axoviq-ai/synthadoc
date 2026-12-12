@@ -120,3 +120,22 @@ def test_a_reader_is_not_served_an_answer_cached_for_an_operator(setup):
         _done(client, operator)
         _done(client, viewer)
         assert len(calls) == 2
+
+
+def test_a_readers_replacements_move_with_the_conversation(setup, monkeypatch):
+    wiki, _store, _key = setup
+    turns = iter((3, 6, 9, 12))
+    monkeypatch.setattr(HintEngine, "after_response_windowed",
+                        staticmethod(lambda *a, **k: (["Re-ingest stale pages"] * 3, next(turns))))
+    calls: list[str] = []
+    with _client(wiki) as client:
+        client.app.state.orch.query_stream = _fake_stream(calls)
+        headers, csrf = _signed_in(client, "dan", OTHER)
+        session = client.post("/sessions", headers=_write(headers, csrf)).json()["session_id"]
+        shown = []
+        for question in ("one", "two"):
+            response = client.get("/query/stream", params={"q": question, "session_id": session},
+                                  headers={**headers, **SAME})
+            block = [b for b in response.text.split("\n\n") if b.startswith("event: done")][0]
+            shown.append(json.loads(block.split("data: ", 1)[1])["next_hints"])
+        assert shown[0] != shown[1]
