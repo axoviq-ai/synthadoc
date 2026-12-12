@@ -1,0 +1,8 @@
+# Referenced via the `config-file:` input of github/codeql-action/init in
+# .github/workflows/codeql.yml. Loads our local model-extension pack (see
+# .github/codeql/extensions/) so the standard py/path-injection query recognises
+# synthadoc's own path-confinement sanitizer as a barrier. See
+# .github/codeql/extensions/path-sanitizers.yml for why this exists.
+packs:
+  python:
+    - ./.github/codeql/extensions

@@ -1,0 +1,28 @@
+# CodeQL "Models as Data" (MaD) barrier models for the standard `py/path-injection`
+# query (CWE-022). See https://codeql.github.com/docs/codeql-language-guides/customizing-library-models-for-python/
+#
+# Why this exists: synthadoc/utils.py's confined_path() validates an untrusted path by
+# resolving symlinks (os.path.realpath) and checking the result is contained within a
+# known root directory, raising PermissionError otherwise. synthadoc/storage/wiki.py's
+# WikiStorage._confined()/._page_path() wrap it so every page-slug-to-filesystem-path
+# conversion goes through this one, already-tested sanitizer (see
+# tests/storage/test_page_path_guard.py). CodeQL's py/path-injection query does not
+# propagate a barrier across a function's return boundary by default, so every new
+# caller reaching a new file read/write/exists sink through these functions gets its
+# own alert for logic that is centrally validated and already covered by tests
+# (dismissed previously as false positives: code-scanning alerts #29-32, #37, #38,
+# #42-47). This file marks each validator's return value as a barrier once, for the
+# whole query, instead of dismissing each new call site's alert by hand forever.
+#
+# Barrier rows: synthadoc "path-injection" barrierModel(type, path, kind) extends.
+extensions:
+  - addsTo:
+      pack: codeql/python-all
+      extensible: barrierModel
+    data:
+      # The root validator: os.path.realpath() + startswith() containment check.
+      - ["synthadoc", "Member[utils].Member[confined_path].ReturnValue", "path-injection"]
+      # WikiStorage's own wrappers around confined_path, in case the barrier above
+      # doesn't propagate through their own return boundaries.
+      - ["synthadoc", "Member[storage].Member[wiki].Member[WikiStorage].Member[_confined].ReturnValue", "path-injection"]
+      - ["synthadoc", "Member[storage].Member[wiki].Member[WikiStorage].Member[_page_path].ReturnValue", "path-injection"]
