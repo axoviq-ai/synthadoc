@@ -364,6 +364,15 @@ _REINGEST_CMD_RE = re.compile(
 )
 
 
+def _page_named(folder: Path, name: str) -> Optional[str]:
+    """The slug of the page in *folder* called *name*, ignoring case, or ``None``.
+
+    *name* comes from a chat message, so it is compared with the files that exist and never
+    made into a path."""
+    wanted = name.casefold()
+    return next((p.stem for p in folder.glob("*.md") if p.stem.casefold() == wanted), None)
+
+
 def is_candidate_command(question: str, wiki_root: Path) -> bool:
     """True for "promote <page>" and the like. Chat never carries these out: promoting is
     approving text, so it is done where the text can be read.
@@ -375,7 +384,7 @@ def is_candidate_command(question: str, wiki_root: Path) -> bool:
         return False
     name = match.group("name")
     return name is None or any(
-        (wiki_root / "wiki" / folder / f"{name}.md").is_file() for folder in ("candidates", ""))
+        _page_named(wiki_root / "wiki" / folder, name) for folder in ("candidates", ""))
 
 
 def reingest_page(question: str, wiki_root: Path) -> Optional[str]:
@@ -389,7 +398,7 @@ def reingest_page(question: str, wiki_root: Path) -> Optional[str]:
     target = match.group("target")
     pages = wiki_root / "wiki"
     if "." not in target:
-        return target if (pages / f"{target}.md").is_file() else None
+        return _page_named(pages, target)
     wanted = target.casefold()
     for path in sorted(pages.glob("*.md")):
         split = split_frontmatter(path.read_text(encoding="utf-8", errors="replace"))

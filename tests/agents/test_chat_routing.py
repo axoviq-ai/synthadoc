@@ -109,3 +109,10 @@ def test_a_long_run_of_spaces_does_not_stall_the_re_ingest_check(wiki):
     started = perf_counter()
     assert reingest_page("re-ingest x" + " " * 20_000 + "y", wiki) is None
     assert perf_counter() - started < 0.5
+
+
+@pytest.mark.parametrize("question", ["re-ingest EDVAC-Report", "reingest page Edvac-report"])
+def test_the_slug_comes_from_the_page_on_disk_not_from_the_message(wiki, question):
+    """No file path is built out of request text: the name is compared with the pages there are."""
+    from synthadoc.agents.action_agent import reingest_page
+    assert reingest_page(question, wiki) == "edvac-report"
