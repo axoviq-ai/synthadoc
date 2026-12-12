@@ -57,7 +57,7 @@ describe("login", () => {
         [new Error("offline"), "Could not reach the server"],
     ])("explains a failure", async (answer, message) => {
         stubFetch(answer);
-        expect(await login("ann", "x")).toEqual({ ok: false, message });
+        expect(await login("ann", "x")).toMatchObject({ ok: false, message });
     });
 });
 
@@ -70,6 +70,6 @@ describe("logout and changePassword", () => {
         expect(new Headers(fetch.mock.calls[0][1]?.headers).get("X-CSRF-Token")).toBe("t");
         setAuthSession({ name: "ann", csrf: "t" });
         expect(await changePassword("a", "b")).toEqual(
-            { ok: false, message: "The current password is not correct" });
+            { ok: false, message: "The current password is not correct", status: 400 });
     });
 });

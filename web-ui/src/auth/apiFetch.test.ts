@@ -54,8 +54,8 @@ describe("apiFetch", () => {
         expect(onRefusedWithoutSession).toHaveBeenCalledTimes(1);
     });
 
-    it("reports a 401", async () => {
-        stubFetch([reply(401)]);
+    it("reports a 401 once /auth/me confirms the session is gone", async () => {
+        stubFetch([reply(401)], reply(401));
         const resp = await apiFetch("/status");
         expect(resp.status).toBe(401);
         expect(onSignedOut).toHaveBeenCalledTimes(1);
@@ -99,5 +99,48 @@ describe("errorText", () => {
     it("says how long to wait on a 429", () => {
         expect(errorText(reply(429, {}, { "Retry-After": "30" }))).toBe("Too many requests; try again in 30 s");
         expect(errorText(reply(500))).toBe("HTTP 500");
+    });
+});
+
+describe("a 401 that may be late", () => {
+    // Signing in again, here or in another tab, ends the session a request was sent with.
+    it("keeps the user when the session was only replaced, and takes the new token", async () => {
+        const calls = stubFetch([reply(401), reply(200)], reply(200, meBody("alice", "t2")));
+        expect((await apiFetch("/status")).status).toBe(401);
+        expect(onSignedOut).not.toHaveBeenCalled();
+        await apiFetch("/sessions", { method: "POST" });
+        expect(csrfOf(calls[2])).toBe("t2");
+    });
+
+    it("reports another user taking over", async () => {
+        stubFetch([reply(401)], reply(200, meBody("bob", "t2")));
+        await apiFetch("/status");
+        expect(onUserChanged).toHaveBeenCalledTimes(1);
+        expect(onSignedOut).not.toHaveBeenCalled();
+    });
+
+    it("signs nobody out when /auth/me cannot say", async () => {
+        stubFetch([reply(401)], reply(500));
+        await apiFetch("/status");
+        expect(onSignedOut).not.toHaveBeenCalled();
+    });
+
+    it("ignores refusals while this tab's password change is still in progress", async () => {
+        let finish!: (r: Response) => void;
+        const asked: string[] = [];
+        vi.stubGlobal("fetch", vi.fn((url: string) => {
+            asked.push(url);
+            if (url === "/auth/password") return new Promise<Response>((r) => { finish = r; });
+            return Promise.resolve(reply(url === "/sessions" ? 403 : 401));
+        }));
+        const changing = apiFetch("/auth/password", { method: "POST" });
+        await apiFetch("/status");
+        await apiFetch("/sessions", { method: "POST" });
+        expect(asked).not.toContain("/auth/me");
+        expect(onSignedOut).not.toHaveBeenCalled();
+        finish(reply(200));
+        await changing;
+        await apiFetch("/status");
+        expect(onSignedOut).toHaveBeenCalledTimes(1);
     });
 });

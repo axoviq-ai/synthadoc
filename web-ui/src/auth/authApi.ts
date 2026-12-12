@@ -10,7 +10,7 @@ export interface Me { name: string; role: string; scopes: string[]; mustChangePa
 export type MeResult =
     | { kind: "off" } | { kind: "signedOut" } | { kind: "user"; me: Me; csrf: string }
     | { kind: "limited"; retryAfter: number } | { kind: "error" };
-export type AuthOutcome = { ok: true } | { ok: false; message: string };
+export type AuthOutcome = { ok: true } | { ok: false; message: string; status?: number };
 
 const UNREACHABLE: AuthOutcome = { ok: false, message: "Could not reach the server" };
 
@@ -48,7 +48,7 @@ async function outcome(request: Promise<Response>): Promise<AuthOutcome> {
         const body = await resp.json().catch(() => null);
         const detail = typeof body?.detail === "string" ? body.detail : `HTTP ${resp.status}`;
         const wait = resp.status === 429 ? resp.headers.get("Retry-After") : null;
-        return { ok: false, message: wait ? `${detail} (${wait} s)` : detail };
+        return { ok: false, message: wait ? `${detail} (${wait} s)` : detail, status: resp.status };
     } catch {
         return UNREACHABLE;
     }

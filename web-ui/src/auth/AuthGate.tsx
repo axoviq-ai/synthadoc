@@ -18,12 +18,14 @@ type Blocked = { kind: "checking" } | Trouble;
 /** The wait or failure, with a retry that opens once the wait is over. */
 function TroubleNotice({ trouble, onRetry }: { trouble: Trouble; onRetry(): void }) {
     const wait = trouble.kind === "limited" ? trouble.retryAfter : 0;
-    const [ready, setReady] = useState(wait === 0);
+    // Which answer's wait is over: a second 429 is a new answer, with a wait of its own.
+    const [waited, setWaited] = useState<Trouble | null>(null);
+    const ready = wait === 0 || waited === trouble;
     useEffect(() => {
         if (wait === 0) return;
-        const timer = setTimeout(() => setReady(true), wait * 1000);
+        const timer = setTimeout(() => setWaited(trouble), wait * 1000);
         return () => clearTimeout(timer);
-    }, [wait]);
+    }, [trouble, wait]);
     return (
         <div className="auth-card">
             <p role="alert">{wait ? `Too many requests; try again in ${wait} s` : "Could not check your sign-in."}</p>
@@ -110,6 +112,8 @@ export function AuthGate({ children }: { children: ReactNode }) {
         const result = await logout();
         leaving.current = false;
         if (result.ok) { announce(); signedOut(); }
+        // 409: enforcement has been turned off, so there is nothing to sign out of.
+        else if (result.status === 409) { announce(); recheck(); }
         // Anything that moved on meanwhile (a 401: the session had already ended) has its
         // own screen, and nothing is left to report.
         else if (turn === latest.current) setNotice(`Sign out failed: ${result.message}`);
@@ -136,8 +140,9 @@ export function AuthGate({ children }: { children: ReactNode }) {
                     <PasswordForm forced onSubmit={submitPassword} onSignOut={signOut} />
                 </main>
             )}
-            {changing && hasApp(view) && !blocked && (
-                <div className="auth-screen auth-overlay">
+            {/* Under the cover during a re-check, not removed: what was typed stays. */}
+            {changing && hasApp(view) && (
+                <div key={me?.name ?? ""} className="auth-screen auth-overlay" inert={blocked ? true : undefined}>
                     <PasswordForm forced={false} onSubmit={submitPassword} onCancel={() => setChanging(false)} />
                 </div>
             )}

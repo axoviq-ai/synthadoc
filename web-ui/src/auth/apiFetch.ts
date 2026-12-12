@@ -20,11 +20,34 @@ let handlers: AuthHandlers = { onSignedOut() {}, onUserChanged() {}, onRefusedWi
 export function setAuthSession(next: AuthSession | null): void { session = next; }
 export function setAuthHandlers(next: AuthHandlers): void { handlers = next; }
 
-function send(input: string, init: RequestInit | undefined, csrf: string | null): Promise<Response> {
-    if (csrf === null) return fetch(input, init);
-    const headers = new Headers(init?.headers);
-    headers.set("X-CSRF-Token", csrf);
-    return fetch(input, { ...init, headers });
+// The server ends every session before the browser has the new cookie, so while this tab is
+// changing the password a refusal of anything else says nothing about who is signed in.
+let passwordChanges = 0;
+
+async function send(input: string, init: RequestInit | undefined, csrf: string | null): Promise<Response> {
+    let options = init;
+    if (csrf !== null) {
+        const headers = new Headers(init?.headers);
+        headers.set("X-CSRF-Token", csrf);
+        options = { ...init, headers };
+    }
+    const changingPassword = input === "/auth/password";
+    if (changingPassword) passwordChanges++;
+    try {
+        return await fetch(input, options);
+    } finally {
+        if (changingPassword) passwordChanges--;
+    }
+}
+
+/** A 401 may answer a request sent before the session was replaced, by signing in again here
+ *  or in another tab. /auth/me says what is true now. */
+async function confirmRefusal(used: AuthSession): Promise<void> {
+    const now = await fetchMe();
+    if (passwordChanges > 0) return;
+    if (now.kind === "signedOut") handlers.onSignedOut();
+    else if (now.kind === "off" || (now.kind === "user" && now.me.name !== used.name)) handlers.onUserChanged();
+    else if (now.kind === "user" && session?.name === used.name) session = { name: used.name, csrf: now.csrf };
 }
 
 export async function apiFetch(input: string, init?: RequestInit): Promise<Response> {
@@ -37,6 +60,7 @@ export async function apiFetch(input: string, init?: RequestInit): Promise<Respo
         if (resp.status === 401) handlers.onRefusedWithoutSession();
         return resp;
     }
+    if (passwordChanges > 0) return resp;
     if (resp.status === 403 && changes) {
         // Another tab may have signed in again and rotated the session. A changed token means
         // the refusal came before the request ran, so repeating it once is safe.
@@ -48,7 +72,7 @@ export async function apiFetch(input: string, init?: RequestInit): Promise<Respo
             resp = await send(input, init, now.csrf);
         }
     }
-    if (resp.status === 401) handlers.onSignedOut();
+    if (resp.status === 401) await confirmRefusal(used);
     return resp;
 }
 
