@@ -11,12 +11,18 @@ masked_content, lines_changed = scanner.mask_page(slug, content, matches)
 from __future__ import annotations
 
 import enum
+import logging
 import re
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from synthadoc.config import SecurityConfig
+    from synthadoc.storage.log import AuditDB
+    from synthadoc.storage.wiki import SourceRef, WikiStorage
+
+logger = logging.getLogger(__name__)
 
 
 class SensitiveDataType(str, enum.Enum):
@@ -225,3 +231,239 @@ class SensitiveScanner:
                 changed += 1
 
         return "".join(lines), changed
+
+
+@dataclass
+class RetractResult:
+    """Tally of everything masked by one ``apply_retract()`` call."""
+    pages_masked: int = 0
+    lines_changed: int = 0
+    snapshots_masked: int = 0
+    citations_masked: int = 0
+    sidecars_masked: int = 0
+
+
+async def _mask_sidecars_for_sources(
+    wiki_root: Path,
+    sources: list["SourceRef"],
+    scanner: SensitiveScanner,
+) -> int:
+    """Mask every ``.synthadoc/extracted/<stem>.txt`` matching one of *sources*' files.
+
+    Returns the number of sidecar files that had redactions applied. Sources
+    with no corresponding sidecar (never ingested, or already cleaned up) are
+    silently skipped.
+    """
+    extracted_dir = wiki_root / ".synthadoc" / "extracted"
+    masked = 0
+    for src in sources:
+        sidecar = extracted_dir / f"{Path(src.file).stem}.txt"
+        if not sidecar.exists():
+            continue
+        text = sidecar.read_text(encoding="utf-8")
+        matches = scanner.scan_page(sidecar.stem, text)
+        if not matches:
+            continue
+        new_text, lines_changed = scanner.mask_page(sidecar.stem, text, matches)
+        if lines_changed > 0:
+            sidecar.write_text(new_text, encoding="utf-8", newline="\n")
+            masked += 1
+    return masked
+
+
+async def _mask_historical_artifacts(
+    store: "WikiStorage", audit_db: "AuditDB", wiki_root: Path,
+    scanner: "SensitiveScanner", slug: str,
+    sources: "list[SourceRef] | None" = None,
+) -> tuple[int, int, int]:
+    """Mask slug's snapshots, citations, and sidecar(s) regardless of whether its
+    current page body still matches. Sidecar step is skipped if there's no page
+    and no sources were passed in.
+
+    *sources* lets a caller that already holds the page's PRE-mask sources (because
+    it is about to rewrite — or just rewrote — the page's raw text itself) pass
+    them in directly, instead of this function re-reading the page via
+    store.read_page(). That matters because a caller who writes the masked page
+    before calling this would otherwise have this function re-read the
+    ALREADY-masked page, which could see a corrupted sources[].file path if the
+    masking pass happened to touch that frontmatter field itself (e.g. a source
+    filename whose digits coincidentally match a sensitive-data pattern). When
+    *sources* is omitted, it's derived fresh via store.read_page(slug), which is
+    correct for callers (the backfill paths) that never rewrite the page
+    themselves, so there's no corruption risk for them to guard against.
+    """
+    snapshots_masked = await audit_db.mask_content_snapshots(slug, scanner)
+    citations_masked = await audit_db.mask_claim_citations(slug, scanner)
+    if sources is None:
+        page = store.read_page(slug)
+        sources = page.sources if page is not None else None
+    sidecars_masked = 0
+    if sources is not None:
+        sidecars_masked = await _mask_sidecars_for_sources(wiki_root, sources, scanner)
+    return snapshots_masked, citations_masked, sidecars_masked
+
+
+async def _backfill_slugs(
+    store: "WikiStorage", audit_db: "AuditDB", wiki_root: Path,
+    scanner: "SensitiveScanner", slugs: list[str],
+) -> tuple[int, int, int, int]:
+    """Mask historical artifacts for every slug in *slugs*, isolating each
+    slug's failure from the rest so one bad slug (e.g. a non-UTF-8 sidecar)
+    doesn't block progress on every other slug. Returns
+    (total_snapshots_masked, total_citations_masked, total_sidecars_masked,
+    failed_count).
+
+    Shared by the manual ``synthadoc retract backfill`` command and the
+    automatic one-time startup backfill (_run_retract_backfill_once).
+    """
+    total_snaps = total_cites = total_sidecars = 0
+    failed_count = 0
+    for slug in slugs:
+        try:
+            snaps, cites, sidecars = await _mask_historical_artifacts(
+                store, audit_db, wiki_root, scanner, slug,
+            )
+        except Exception as exc:
+            logger.warning(
+                "[retract] backfill: failed to mask historical artifacts "
+                "for %s: %s — skipping (re-run 'synthadoc retract backfill' to retry)",
+                slug, exc,
+            )
+            failed_count += 1
+            continue
+        total_snaps += snaps
+        total_cites += cites
+        total_sidecars += sidecars
+    return total_snaps, total_cites, total_sidecars, failed_count
+
+
+async def _run_retract_backfill_once(
+    store: "WikiStorage", audit_db: "AuditDB", wiki_root: Path,
+    security_config: "SecurityConfig",
+) -> None:
+    """Called once at server startup (guarded by the caller checking
+    has_retract_backfill_run() first). Masks historical artifacts for every slug
+    ever retracted, then records the marker so it never runs again.
+
+    Takes the raw ``SecurityConfig`` (not an already-built ``SensitiveScanner``)
+    and constructs the scanner itself, inside the try/except below — a wiki with
+    a malformed ``custom_patterns`` entry raises at scanner-construction time
+    (``re.error`` / ``KeyError``), and that must be caught right alongside every
+    other backfill failure rather than propagating out of this function.
+
+    Runs as a detached asyncio.Task the caller never awaits, so any exception
+    raised here is caught and logged rather than left to surface only as an
+    "exception was never retrieved" warning at garbage-collection time — and,
+    before this task was wired into server startup at all, so it never crashes
+    the caller's event loop.
+
+    Per-slug failures are isolated by _backfill_slugs(): a failing slug is
+    logged and skipped, and the marker IS still recorded once every slug has
+    been processed. Such failures are often deterministic (e.g. a non-UTF-8
+    sidecar), so leaving the marker unset would make every future restart hit
+    the same slug and never complete; recovery for that slug is a manual
+    ``synthadoc retract backfill`` re-run (itself per-slug resilient, so safe to
+    repeat). Only a failure outside the per-slug loop (scanner construction,
+    listing slugs, writing the marker) leaves the marker unrecorded, so the
+    next server restart retries the whole backfill. The final marker-write and
+    completion log also live inside this same try/except, so a failure there
+    (e.g. a transient DB error) is caught and logged too, instead of escaping
+    uncaught.
+    """
+    try:
+        scanner = SensitiveScanner(security_config)
+        slugs = await audit_db.list_retracted_slugs()
+        if not slugs:
+            await audit_db.record_retract_backfill_completed()
+            return
+        logger.info(
+            "[retract] one-time backfill: masking historical artifacts for %d "
+            "previously-retracted page(s)...", len(slugs),
+        )
+        total_snaps, total_cites, total_sidecars, failed_count = await _backfill_slugs(
+            store, audit_db, wiki_root, scanner, slugs,
+        )
+        await audit_db.record_retract_backfill_completed()
+        logger.info(
+            "[retract] backfill complete: %d snapshot(s), %d citation(s), %d sidecar(s) "
+            "redacted across %d page(s)%s",
+            total_snaps, total_cites, total_sidecars, len(slugs),
+            f" ({failed_count} failed, see logs — re-run 'synthadoc retract backfill' "
+            "to retry)" if failed_count else "",
+        )
+    except Exception:
+        logger.exception(
+            "[retract] backfill failed — will retry at next server startup"
+        )
+        return
+
+
+async def apply_retract(
+    store: "WikiStorage",
+    audit_db: "AuditDB",
+    wiki_root: Path,
+    scanner: SensitiveScanner,
+    slugs: list[str],
+) -> RetractResult:
+    """Mask every leak path for each slug in *slugs* whose current page file
+    (frontmatter and body) still matches a sensitive-data pattern: the page
+    itself, its lifecycle snapshots, its claim citations, and the ingest
+    sidecar(s) named by its sources.
+
+    The page is scanned and masked as raw on-disk text, not via
+    read_page()/write_page(): read_page() strips the frontmatter off
+    ``page.content`` (so a value in e.g. ``resource`` would never be scanned),
+    and write_page() rebuilds the frontmatter from modeled fields only (so an
+    unmodeled key would be dropped). Only the matched substrings change.
+
+    A slug with no match (including a missing page, or a page already fully
+    redacted) contributes nothing to the result — this makes repeated calls
+    idempotent. Never calls wiki_changed() — callers decide whether to
+    invalidate any caches based on the returned counts.
+    """
+    result = RetractResult()
+    for slug in slugs:
+        raw = store.read_raw_text(slug)
+        if raw is None:
+            continue
+        matches = scanner.scan_page(slug, raw)
+        if not matches:
+            continue
+        masked, lines_changed = scanner.mask_page(slug, raw, matches)
+        if lines_changed == 0:
+            continue
+        # Capture sources before write_raw_text can corrupt sources[].file
+        # (the mask may rewrite that frontmatter value; see _mask_historical_artifacts).
+        page_before_mask = store.read_page(slug)
+        store.write_raw_text(slug, masked)
+        result.pages_masked += 1
+        result.lines_changed += lines_changed
+
+        # Record the retract event as soon as the page itself is masked,
+        # before attempting the secondary artifacts below. This way, even if
+        # masking the snapshots/citations/sidecars fails for this slug, the
+        # slug is already visible to list_retracted_slugs(), so a manual
+        # 'synthadoc retract backfill' re-run can retry those artifacts
+        # instead of the leak being silently and permanently left in
+        # historical artifacts.
+        pattern_names = list({m.pattern_name for m in matches})
+        await audit_db.record_retract_event(
+            slug=slug, matches_count=len(matches), pattern_names=pattern_names, applied=True,
+        )
+
+        try:
+            snaps, cites, sidecars = await _mask_historical_artifacts(
+                store, audit_db, wiki_root, scanner, slug,
+                sources=page_before_mask.sources if page_before_mask is not None else None,
+            )
+            result.snapshots_masked += snaps
+            result.citations_masked += cites
+            result.sidecars_masked += sidecars
+        except Exception as exc:
+            logger.warning(
+                "[retract] page %s masked, but masking its historical artifacts "
+                "failed: %s — re-run 'synthadoc retract backfill' to retry",
+                slug, exc,
+            )
+            continue
+    return result

@@ -3514,6 +3514,8 @@ synthadoc retract scan --apply
 
 Prompts for confirmation, then writes `[REDACTED]` substitutions to each affected page. Run without `--yes` to review the list before committing.
 
+If a server is running for this wiki, `--apply` sends the redaction to it over HTTP so its in-memory cache stays in sync with the file on disk; if no server is running, it redacts the files directly instead. Either way the result is the same files masked — only whether the live server's cache needs a separate restart differs.
+
 **Option 3: Incremental scan (changed pages only)**
 
 ```bash
@@ -3560,6 +3562,18 @@ pattern = "INTERNAL-[A-Z0-9]{16}"
 ```
 
 Matched lines are redacted the same way as built-in patterns.
+
+**What retract does not remove**
+
+Retract masks sensitive values in your wiki pages (frontmatter and body), their lifecycle snapshots, their claim citations, and their sidecars (the extracted text copies kept in `.synthadoc/extracted/`); it does not delete anything. Places it does not touch include:
+
+- the original file in `raw_sources/`, git history, and backups — if any of those also contain the value, remove it there directly;
+- any copy already sent to an LLM provider — there is no removal path for this from Synthadoc;
+- chat and query history (the `chat_messages` table in `.synthadoc/audit.db`), the citation-faithfulness cache (`.synthadoc/faithfulness-cache.json`, whose verdict reasons can quote a claim), and the LLM response caches.
+
+A citation excerpt is a short, truncated copy of the claim. If the cut falls inside a secret, the remaining fragment may be too short for the scanner's patterns to recognise (for example, an API key value must be at least 20 characters), so part of the value can stay visible in that excerpt.
+
+Upgrading Synthadoc automatically backfills the historical snapshots, citations, and sidecar files for every page ever retracted, once, at the next server startup. If that pass cannot process a particular page it skips it, logs a warning, and continues; run `synthadoc retract backfill` to retry it. You can also re-run or check that pass on demand with the same command. Neither backfill touches the places listed above.
 
 ## Citation quality
 

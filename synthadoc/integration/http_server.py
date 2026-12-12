@@ -426,6 +426,10 @@ class SnapshotRequest(BaseModel):
     reason: str = "manual edit detected by Obsidian plugin"
 
 
+class RetractApplyRequest(BaseModel):
+    slugs: list[str]
+
+
 class PurgeEventsRequest(BaseModel):
     keep_latest: Optional[int] = None
     before_date: Optional[str] = None
@@ -869,7 +873,7 @@ async def _retract_touched_pages(job_id: str, orch, audit_db) -> None:
 
     No-ops when ``security.sensitive_scan_enabled`` is not True.
     """
-    from synthadoc.core.retract import SensitiveScanner
+    from synthadoc.core.retract import SensitiveScanner, apply_retract
 
     if not orch._cfg.security.sensitive_scan_enabled:
         logger.debug("[retract] post-ingest scan skipped — sensitive_scan_enabled is off")
@@ -891,47 +895,24 @@ async def _retract_touched_pages(job_id: str, orch, audit_db) -> None:
         logger.debug("[retract] post-ingest scan skipped — no pages in job result (job %s)", job_id)
         return
 
-    pages_dir = orch._store._root
     scanner = SensitiveScanner(orch._cfg.security)
-    pages_with_matches = 0
-
     logger.info(
         "[retract] post-ingest scan: checking %d page(s) from job %s",
         len(touched), job_id,
     )
-    for slug in touched:
-        page_path = pages_dir / f"{slug}.md"
-        if not page_path.exists():
-            continue
-        content = page_path.read_text(encoding="utf-8")
-        matches = scanner.scan_page(slug, content)
-        if not matches:
-            continue
-        masked, lines_changed = scanner.mask_page(slug, content, matches)
-        if lines_changed > 0:
-            page_path.write_text(masked, encoding="utf-8")
-            pages_with_matches += 1
-            pattern_names = list({m.pattern_name for m in matches})
-            logger.warning(
-                "[retract] post-ingest: auto-masked %d line(s) in %s (types: %s)",
-                lines_changed, slug, ", ".join(pattern_names),
-            )
-            await audit_db.record_retract_event(
-                slug=slug,
-                matches_count=len(matches),
-                pattern_names=pattern_names,
-                applied=True,
-            )
-
-    if pages_with_matches == 0:
-        logger.info(
-            "[retract] post-ingest scan complete — %d page(s) checked, no sensitive data found",
-            len(touched),
+    result = await apply_retract(orch._store, audit_db, orch._root, scanner, touched)
+    if result.pages_masked > 0:
+        await orch.wiki_changed()
+        logger.warning(
+            "[retract] post-ingest: auto-masked %d page(s), %d line(s); "
+            "%d snapshot(s), %d citation(s), %d sidecar(s) also redacted",
+            result.pages_masked, result.lines_changed,
+            result.snapshots_masked, result.citations_masked, result.sidecars_masked,
         )
     else:
         logger.info(
-            "[retract] post-ingest scan complete — %d page(s) checked, %d with redactions applied",
-            len(touched), pages_with_matches,
+            "[retract] post-ingest scan complete — %d page(s) checked, no sensitive data found",
+            len(touched),
         )
 
 
@@ -940,12 +921,21 @@ async def _run_sensitive_scan_loop(
     pages_dir: Path,
     queue,
     audit_db,
+    orch,
 ) -> None:
     """Background task: auto-scan wiki pages for sensitive data on a schedule.
 
     ``pages_dir`` must point to the directory that holds wiki page .md files
     (i.e. ``wiki_root / "wiki"``).  Callers should pass the already-resolved
     path rather than re-deriving it here.
+
+    ``pages_dir`` is still used directly to enumerate page files and compare
+    their modification times; masking goes through ``orch._store``.
+
+    ``orch`` supplies the ``WikiStorage`` instance passed to ``apply_retract()``
+    (``orch._store``, rather than a separate instance), and invalidates
+    the live cache (``wiki_changed()``) once per cycle, if anything was masked
+    during that cycle.
 
     Disabled when security.sensitive_scan_enabled is False or absent.
     Pauses between pages and during active job-queue work to avoid
@@ -955,7 +945,7 @@ async def _run_sensitive_scan_loop(
     time is newer than the previous cycle's recorded timestamp.  The first
     cycle (no prior record) scans the full wiki.
     """
-    from synthadoc.core.retract import SensitiveScanner
+    from synthadoc.core.retract import SensitiveScanner, apply_retract
 
     if security_cfg.sensitive_scan_enabled is None:
         # Key is absent from config.toml — feature not opted in; show one-time notice.
@@ -971,6 +961,9 @@ async def _run_sensitive_scan_loop(
         return
 
     scanner = SensitiveScanner(security_cfg)
+    # Mask through the orchestrator's own store instance (and so its per-slug
+    # lock registry) rather than constructing a separate WikiStorage here.
+    store = orch._store
     interval_secs = security_cfg.scan_interval_days * 86400
 
     # Initial startup delay — let the server finish warming up.
@@ -1006,6 +999,7 @@ async def _run_sensitive_scan_loop(
                 to_scan = all_files
                 pages_skipped = 0
 
+            any_masked_this_cycle = False
             for page_path in to_scan:
                 slug = page_path.stem
                 # Pause while the job queue has pending work
@@ -1015,26 +1009,21 @@ async def _run_sensitive_scan_loop(
                 if not page_path.exists():
                     await asyncio.sleep(0.1)
                     continue
-                content = page_path.read_text(encoding="utf-8")
-                matches = scanner.scan_page(slug, content)
+
+                cycle_result = await apply_retract(store, audit_db, pages_dir.parent, scanner, [slug])
                 pages_scanned += 1
-                if matches:
-                    masked, lines_changed = scanner.mask_page(slug, content, matches)
-                    if lines_changed > 0:
-                        page_path.write_text(masked, encoding="utf-8")
-                        pages_with_matches += 1
-                        pattern_names = list({m.pattern_name for m in matches})
-                        await audit_db.record_retract_event(
-                            slug=slug,
-                            matches_count=len(matches),
-                            pattern_names=pattern_names,
-                            applied=True,
-                        )
-                        logger.info(
-                            "[retract] auto-masked %d line(s) in %s (types: %s)",
-                            lines_changed, slug, ", ".join(pattern_names),
-                        )
+                if cycle_result.pages_masked > 0:
+                    pages_with_matches += 1
+                    any_masked_this_cycle = True
+                    logger.info(
+                        "[retract] auto-masked %d line(s) in %s (%d snapshot(s), %d citation(s), %d sidecar(s) also redacted)",
+                        cycle_result.lines_changed, slug,
+                        cycle_result.snapshots_masked, cycle_result.citations_masked, cycle_result.sidecars_masked,
+                    )
                 await asyncio.sleep(0.1)
+
+            if any_masked_this_cycle:
+                await orch.wiki_changed()
 
             next_run_at = (datetime.now(timezone.utc) + timedelta(seconds=interval_secs)).isoformat()
             skipped_note = f", {pages_skipped} unchanged/skipped" if pages_skipped else ""
@@ -1167,6 +1156,20 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
         # no second init() call needed here.  Create audit_db before the worker
         # task so it can be passed for post-ingest sensitive-data scanning.
         audit_db = _AuditDB(wiki_root / ".synthadoc" / "audit.db")
+
+        # Marker-check-and-task-creation runs BEFORE worker/scheduler/scan_loop
+        # are created below: if has_retract_backfill_run() itself raises (e.g. a
+        # DB error), no tasks have been created yet, so there's nothing to leak.
+        from synthadoc.core.retract import _run_retract_backfill_once
+        if not await audit_db.has_retract_backfill_run():
+            retract_backfill = asyncio.create_task(
+                _run_retract_backfill_once(
+                    orch._store, audit_db, wiki_root, cfg.security,
+                )
+            )
+        else:
+            retract_backfill = None
+
         worker = asyncio.create_task(_worker_loop(orch, _session_state, audit_db))
         scheduler = asyncio.create_task(
             run_scheduler_loop(wiki_root.name, wiki_root, audit_db,
@@ -1175,7 +1178,7 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
         )
         scan_loop = asyncio.create_task(
             _run_sensitive_scan_loop(
-                cfg.security, orch._store._root, orch._queue, audit_db
+                cfg.security, orch._store._root, orch._queue, audit_db, orch
             )
         )
 
@@ -1191,13 +1194,18 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
             worker.cancel()
             scheduler.cancel()
             scan_loop.cancel()
+            if retract_backfill:
+                retract_backfill.cancel()
             if key_watch is not None:
                 key_watch.cancel()
+            tasks_to_await = [worker, scheduler, scan_loop]
+            if retract_backfill:
+                tasks_to_await.append(retract_backfill)
+            if key_watch is not None:
+                tasks_to_await.append(key_watch)
             try:
                 await asyncio.wait_for(
-                    asyncio.gather(worker, scheduler, scan_loop,
-                                   *([key_watch] if key_watch is not None else []),
-                                   return_exceptions=True),
+                    asyncio.gather(*tasks_to_await, return_exceptions=True),
                     timeout=5.0,
                 )
             except asyncio.TimeoutError:  # pragma: no cover
@@ -3103,6 +3111,28 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
             slug, req.content, TriggerSource.MANUAL_EDIT, req.reason
         )
         return {"slug": slug, "recorded": recorded}
+
+    @app.post("/retract/apply")
+    async def retract_apply(req: RetractApplyRequest):
+        """Mask leaked values in *slugs* everywhere they hide, then invalidate once.
+
+        Covers the page body, lifecycle snapshots, claim citations and ingest sidecars
+        via ``apply_retract()``. The cache is invalidated only when a page was masked.
+        """
+        from synthadoc.core.retract import SensitiveScanner, apply_retract
+        orch = app.state.orch
+        wd = _wiki_dir()
+        for slug in req.slugs:
+            _page_file(wd, slug)  # refuse names that are not a page — before any masking
+        scanner = SensitiveScanner(orch._cfg.security)
+        result = await apply_retract(orch._store, orch._audit, orch._root, scanner, req.slugs)
+        if result.pages_masked > 0:
+            await orch.wiki_changed()
+        return {
+            "pages_masked": result.pages_masked, "lines_changed": result.lines_changed,
+            "snapshots_masked": result.snapshots_masked, "citations_masked": result.citations_masked,
+            "sidecars_masked": result.sidecars_masked,
+        }
 
     # ── Export ────────────────────────────────────────────────────────────────
     @app.post("/export")

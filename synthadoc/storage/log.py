@@ -466,6 +466,93 @@ class AuditDB:
             )
             await db.commit()
 
+    async def list_retracted_slugs(self) -> list[str]:
+        """Every distinct slug with at least one applied retract_scan event."""
+        async with aiosqlite.connect(self._path) as db:
+            async with db.execute(
+                "SELECT metadata FROM audit_events WHERE event = 'retract_scan'",
+            ) as cur:
+                rows = await cur.fetchall()
+        slugs: set[str] = set()
+        for (metadata_json,) in rows:
+            meta = json.loads(metadata_json)
+            if meta.get("applied") and meta.get("slug"):
+                slugs.add(meta["slug"])
+        return sorted(slugs)
+
+    async def record_retract_backfill_completed(self) -> None:
+        """Mark the one-time historical-artifacts backfill (Task 7) as done.
+
+        Checked by the server startup task so it runs at most once per wiki
+        ever, regardless of how many times the server restarts.
+        """
+        ts = datetime.now(timezone.utc).isoformat()
+        async with aiosqlite.connect(self._path) as db:
+            await db.execute(
+                "INSERT INTO audit_events (event, timestamp, metadata) VALUES (?, ?, ?)",
+                ("retract_backfill_completed", ts, "{}"),
+            )
+            await db.commit()
+
+    async def has_retract_backfill_run(self) -> bool:
+        """True once record_retract_backfill_completed() has ever been called."""
+        async with aiosqlite.connect(self._path) as db:
+            async with db.execute(
+                "SELECT 1 FROM audit_events WHERE event = 'retract_backfill_completed' LIMIT 1",
+            ) as cur:
+                row = await cur.fetchone()
+        return row is not None
+
+    async def mask_content_snapshots(self, slug: str, scanner) -> int:
+        """Re-scan and mask every content_snapshot for *slug*. Returns rows changed."""
+        async with aiosqlite.connect(self._path) as db:
+            db.row_factory = aiosqlite.Row
+            async with db.execute(
+                "SELECT id, content_snapshot FROM lifecycle_events"
+                " WHERE slug = ? AND content_snapshot IS NOT NULL",
+                (slug,),
+            ) as cur:
+                rows = await cur.fetchall()
+            changed = 0
+            for row in rows:
+                matches = scanner.scan_page(slug, row["content_snapshot"])
+                if not matches:
+                    continue
+                masked, lines_changed = scanner.mask_page(slug, row["content_snapshot"], matches)
+                if lines_changed > 0:
+                    await db.execute(
+                        "UPDATE lifecycle_events SET content_snapshot = ? WHERE id = ?",
+                        (masked, row["id"]),
+                    )
+                    changed += 1
+            await db.commit()
+        return changed
+
+    async def mask_claim_citations(self, slug: str, scanner) -> int:
+        """Re-scan and mask every claim_excerpt for *slug*. Returns rows changed."""
+        async with aiosqlite.connect(self._path) as db:
+            db.row_factory = aiosqlite.Row
+            async with db.execute(
+                "SELECT id, claim_excerpt FROM claim_citations"
+                " WHERE page_slug = ? AND claim_excerpt IS NOT NULL",
+                (slug,),
+            ) as cur:
+                rows = await cur.fetchall()
+            changed = 0
+            for row in rows:
+                matches = scanner.scan_page(slug, row["claim_excerpt"])
+                if not matches:
+                    continue
+                masked, lines_changed = scanner.mask_page(slug, row["claim_excerpt"], matches)
+                if lines_changed > 0:
+                    await db.execute(
+                        "UPDATE claim_citations SET claim_excerpt = ? WHERE id = ?",
+                        (masked, row["id"]),
+                    )
+                    changed += 1
+            await db.commit()
+        return changed
+
     async def record_retract_cycle(
         self,
         pages_scanned: int,

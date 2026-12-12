@@ -1827,3 +1827,212 @@ def test_lint_report_lists_adversarial_holds_apart_from_contradictions(tmp_wiki)
     by_slug = {d["slug"]: d for d in data["held_details"]}
     assert by_slug["held-page"]["warning_count"] == 2
     assert by_slug["held-page"]["note"].startswith("adversarial gate:")
+
+
+def test_retract_apply_masks_page_and_invalidates_cache(tmp_wiki):
+    from synthadoc.integration.http_server import create_app
+
+    wiki_dir = tmp_wiki / "wiki"
+    (wiki_dir / "leaky.md").write_text(
+        "---\nstatus: active\n---\n# Leaky\n\napi_key: sk-live-aBc123XyZ999000111\n",
+        encoding="utf-8")
+    cfg_dir = tmp_wiki / ".synthadoc"
+    cfg_dir.mkdir(parents=True, exist_ok=True)
+    (cfg_dir / "config.toml").write_text(
+        "[security]\nsensitive_scan_enabled = true\n", encoding="utf-8")
+
+    with TestClient(create_app(wiki_root=tmp_wiki)) as client:
+        epoch_before = client.app.state.orch._wiki_epoch  # type: ignore
+        resp = client.post("/retract/apply", json={"slugs": ["leaky"]})
+        epoch_after = client.app.state.orch._wiki_epoch  # type: ignore
+    assert resp.status_code == 200, resp.json()
+    data = resp.json()
+    assert data["pages_masked"] == 1
+    assert "sk-live-aBc123XyZ999000111" not in (wiki_dir / "leaky.md").read_text(encoding="utf-8")
+    assert epoch_after > epoch_before
+
+
+def test_retract_apply_masks_frontmatter_only_secret(tmp_wiki):
+    """A secret that lives only in the frontmatter (not the body) must be masked
+    via the HTTP endpoint too, and unmodeled frontmatter keys must survive."""
+    from synthadoc.integration.http_server import create_app
+
+    wiki_dir = tmp_wiki / "wiki"
+    secret = "sk-live-aBc123XyZ999000111"
+    (wiki_dir / "leaky.md").write_text(
+        "---\nstatus: active\n"
+        f"resource: https://example.com/doc?api_key={secret}\n"
+        "my_custom_property: keep me\n"
+        "---\n# Leaky\n\nClean body.\n",
+        encoding="utf-8")
+    cfg_dir = tmp_wiki / ".synthadoc"
+    cfg_dir.mkdir(parents=True, exist_ok=True)
+    (cfg_dir / "config.toml").write_text(
+        "[security]\nsensitive_scan_enabled = true\n", encoding="utf-8")
+
+    with TestClient(create_app(wiki_root=tmp_wiki)) as client:
+        resp = client.post("/retract/apply", json={"slugs": ["leaky"]})
+    assert resp.status_code == 200, resp.json()
+    assert resp.json()["pages_masked"] == 1
+    text = (wiki_dir / "leaky.md").read_text(encoding="utf-8")
+    assert secret not in text
+    assert "api_key=[REDACTED]" in text
+    assert "my_custom_property: keep me" in text
+
+
+def test_retract_apply_no_pages_masked_does_not_invalidate(tmp_wiki):
+    """When nothing is masked (unknown slug, or a page with no sensitive data),
+    the cache must not be invalidated."""
+    from synthadoc.integration.http_server import create_app
+
+    wiki_dir = tmp_wiki / "wiki"
+    (wiki_dir / "clean.md").write_text(
+        "---\nstatus: active\n---\n# Clean\n\nNothing sensitive here.\n",
+        encoding="utf-8")
+    cfg_dir = tmp_wiki / ".synthadoc"
+    cfg_dir.mkdir(parents=True, exist_ok=True)
+    (cfg_dir / "config.toml").write_text(
+        "[security]\nsensitive_scan_enabled = true\n", encoding="utf-8")
+
+    with TestClient(create_app(wiki_root=tmp_wiki)) as client:
+        epoch_before = client.app.state.orch._wiki_epoch  # type: ignore
+        resp = client.post("/retract/apply", json={"slugs": ["clean", "does-not-exist"]})
+        epoch_after = client.app.state.orch._wiki_epoch  # type: ignore
+    assert resp.status_code == 200, resp.json()
+    data = resp.json()
+    assert data["pages_masked"] == 0
+    assert epoch_after == epoch_before
+
+
+def test_retract_apply_rejects_malformed_slug_before_masking_anything(tmp_wiki):
+    """A malformed slug anywhere in the batch must reject the whole request atomically,
+    before apply_retract() touches disk for any slug — including earlier, well-formed
+    slugs in the same batch. Otherwise a sequential per-slug loop can mask slug 1 to
+    disk, then raise on slug 2, aborting before the cache-invalidation check ever runs:
+    the live cache would keep serving the stale, pre-mask content for slug 1 even
+    though the secret was already stripped from disk.
+    """
+    from synthadoc.integration.http_server import create_app
+
+    wiki_dir = tmp_wiki / "wiki"
+    secret = "sk-live-aBc123XyZ999000111"
+    (wiki_dir / "leaky.md").write_text(
+        f"---\nstatus: active\n---\n# Leaky\n\napi_key: {secret}\n",
+        encoding="utf-8")
+    cfg_dir = tmp_wiki / ".synthadoc"
+    cfg_dir.mkdir(parents=True, exist_ok=True)
+    (cfg_dir / "config.toml").write_text(
+        "[security]\nsensitive_scan_enabled = true\n", encoding="utf-8")
+
+    with TestClient(create_app(wiki_root=tmp_wiki)) as client:
+        resp = client.post("/retract/apply", json={"slugs": ["leaky", "a/b"]})
+    assert resp.status_code == 404, resp.json()
+    assert secret in (wiki_dir / "leaky.md").read_text(encoding="utf-8")
+
+
+def test_retract_apply_requires_operate_scope(tmp_wiki):
+    """Confirm the route is registered in ROUTE_SCOPES — a request with no matching
+    scope must be refused, not silently allowed through an unlisted-route gap."""
+    from synthadoc.auth.scope_map import ROUTE_SCOPES
+    assert ROUTE_SCOPES.get(("POST", "/retract/apply")) == "operate"
+
+
+# ---------------------------------------------------------------------------
+# Startup: the one-time retract backfill (Task 7)
+# ---------------------------------------------------------------------------
+
+_BACKFILL_SECRET = "sk-live-aBc123XyZ999000111"
+
+
+def test_server_startup_runs_retract_backfill_once(tmp_wiki):
+    """A wiki with a page retracted under the pre-this-fix code (a `retract_scan`
+    audit event, but a historical snapshot that still holds the raw value) gets
+    that snapshot masked shortly after server startup, and the marker recorded —
+    with no manual `synthadoc retract backfill` needed."""
+    import time
+    from synthadoc.integration.http_server import create_app
+
+    audit_db = AuditDB(tmp_wiki / ".synthadoc" / "audit.db")
+
+    async def _seed():
+        await audit_db.init()
+        await audit_db.record_lifecycle_event(
+            "leaky", "draft", "active", "reviewed", "user",
+            content_snapshot=f"api_key: {_BACKFILL_SECRET}", force=True,
+        )
+        await audit_db.record_retract_event(
+            slug="leaky", matches_count=1, pattern_names=["api_key"], applied=True,
+        )
+
+    asyncio.run(_seed())
+
+    with TestClient(create_app(wiki_root=tmp_wiki)) as client:
+        client.get("/health")
+        time.sleep(0.5)  # let the detached backfill task run to completion
+
+    async def _check():
+        marker = await audit_db.has_retract_backfill_run()
+        snap = await audit_db.get_snapshot_by_index("leaky", 1)
+        return marker, snap
+
+    marker, snap = asyncio.run(_check())
+    assert marker is True
+    assert _BACKFILL_SECRET not in snap["content_snapshot"]
+    assert "[REDACTED]" in snap["content_snapshot"]
+
+
+def test_server_startup_skips_backfill_when_marker_already_set(tmp_wiki):
+    """A second server startup against a wiki that already completed the backfill
+    must not even call list_retracted_slugs() — has_retract_backfill_run() short-
+    circuits in the lifespan handler before _run_retract_backfill_once is invoked
+    at all."""
+    import time
+    from synthadoc.integration.http_server import create_app
+
+    audit_db = AuditDB(tmp_wiki / ".synthadoc" / "audit.db")
+
+    async def _seed():
+        await audit_db.init()
+        await audit_db.record_retract_backfill_completed()
+
+    asyncio.run(_seed())
+
+    with patch.object(AuditDB, "list_retracted_slugs", AsyncMock()) as mock_list:
+        with TestClient(create_app(wiki_root=tmp_wiki)) as client:
+            client.get("/health")
+            time.sleep(0.5)
+
+    mock_list.assert_not_called()
+
+
+def test_server_startup_checks_backfill_marker_before_worker_tasks(tmp_wiki):
+    """The marker-check-and-task-creation block must run BEFORE the worker/
+    scheduler/scan_loop tasks are created in the lifespan handler, so that a
+    raise from has_retract_backfill_run() (e.g. a DB error) leaves nothing
+    already-created to leak. Confirmed two ways: (1) the lifespan startup
+    exception propagates out of the TestClient context manager, exactly like
+    any other startup failure, rather than being swallowed; (2) _worker_loop
+    -- which is only reached once worker/scheduler/scan_loop creation lines
+    run -- is never invoked."""
+    from synthadoc.integration.http_server import create_app
+    import synthadoc.integration.http_server as http_server_mod
+
+    audit_db = AuditDB(tmp_wiki / ".synthadoc" / "audit.db")
+    asyncio.run(audit_db.init())
+
+    worker_called = False
+    orig_worker_loop = http_server_mod._worker_loop
+
+    async def _tracking_worker_loop(*args, **kwargs):
+        nonlocal worker_called
+        worker_called = True
+        return await orig_worker_loop(*args, **kwargs)
+
+    with patch.object(
+        AuditDB, "has_retract_backfill_run", AsyncMock(side_effect=RuntimeError("db boom")),
+    ), patch.object(http_server_mod, "_worker_loop", _tracking_worker_loop):
+        with pytest.raises(RuntimeError, match="db boom"):
+            with TestClient(create_app(wiki_root=tmp_wiki)):
+                pass
+
+    assert worker_called is False

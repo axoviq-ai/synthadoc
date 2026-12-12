@@ -719,3 +719,62 @@ async def test_record_retract_event_no_matches(tmp_path):
     meta = json.loads(events[0]["metadata"])
     assert meta["matches_count"] == 0
     assert meta["applied"] is False
+
+
+@pytest.mark.asyncio
+async def test_mask_content_snapshots_redacts_matching_rows(tmp_path):
+    from synthadoc.core.retract import SensitiveScanner
+    from synthadoc.config import SecurityConfig
+    db = AuditDB(tmp_path / "audit.db")
+    await db.init()
+    await db.record_lifecycle_event(
+        "my-page", "draft", "active", "reviewed", "user",
+        content_snapshot="api_key: sk-live-aBc123XyZ999000111\nNormal text.",
+        force=True,
+    )
+    scanner = SensitiveScanner(SecurityConfig())
+    masked_count = await db.mask_content_snapshots("my-page", scanner)
+    assert masked_count == 1
+    snap = await db.get_snapshot_by_index("my-page", 1)
+    assert "sk-live-aBc123XyZ999000111" not in snap["content_snapshot"]
+    assert "[REDACTED]" in snap["content_snapshot"]
+
+
+@pytest.mark.asyncio
+async def test_mask_claim_citations_redacts_matching_excerpts(tmp_path):
+    from synthadoc.core.retract import SensitiveScanner
+    from synthadoc.config import SecurityConfig
+    db = AuditDB(tmp_path / "audit.db")
+    await db.init()
+    await db.record_claim_citations("my-page", [
+        {"source_file": "src.txt", "line_start": 1, "line_end": 1,
+         "claim_excerpt": "api_key: sk-live-aBc123XyZ999000111"},
+    ])
+    scanner = SensitiveScanner(SecurityConfig())
+    masked_count = await db.mask_claim_citations("my-page", scanner)
+    assert masked_count == 1
+    rows = await db.list_citations(page_slug="my-page")
+    assert len(rows) == 1
+    assert "sk-live-aBc123XyZ999000111" not in rows[0]["claim_excerpt"]
+    assert "[REDACTED]" in rows[0]["claim_excerpt"]
+
+
+@pytest.mark.asyncio
+async def test_list_retracted_slugs_returns_distinct_applied_slugs(tmp_path):
+    db = AuditDB(tmp_path / "audit.db")
+    await db.init()
+    await db.record_retract_event(slug="a", matches_count=1, pattern_names=["api_key"], applied=True)
+    await db.record_retract_event(slug="a", matches_count=1, pattern_names=["api_key"], applied=True)
+    await db.record_retract_event(slug="b", matches_count=1, pattern_names=["email"], applied=True)
+    await db.record_retract_event(slug="c", matches_count=0, pattern_names=[], applied=False)
+    slugs = await db.list_retracted_slugs()
+    assert sorted(slugs) == ["a", "b"]
+
+
+@pytest.mark.asyncio
+async def test_retract_backfill_marker_starts_false_and_flips_true(tmp_path):
+    db = AuditDB(tmp_path / "audit.db")
+    await db.init()
+    assert await db.has_retract_backfill_run() is False
+    await db.record_retract_backfill_completed()
+    assert await db.has_retract_backfill_run() is True

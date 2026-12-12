@@ -64,12 +64,18 @@ def test_scan_dry_run_with_matches(tmp_path):
 
 def test_scan_apply_redacts_file(tmp_path):
     """scan --apply --yes writes [REDACTED] back to the file."""
+    import httpx
+    from synthadoc.cli._credentials import Target
     wiki_root = _make_wiki(tmp_path, {
         "pg": "# Page\n\nemail: user@example.com\n"
     })
+    fake_target = Target(url="http://127.0.0.1:9999")
+    fake_cfg = MagicMock(server=MagicMock(client_timeout_seconds=30))
     with patch("synthadoc.cli.retract._resolve_wiki_root", return_value=wiki_root), \
          patch("synthadoc.cli.retract._load_wiki_config") as mock_cfg, \
-         patch("synthadoc.cli.retract._get_audit_db") as mock_db:
+         patch("synthadoc.cli.retract._get_audit_db") as mock_db, \
+         patch("synthadoc.cli._http._call_target", return_value=(fake_target, fake_cfg)), \
+         patch("httpx.post", side_effect=httpx.ConnectError("connection refused")):
         from synthadoc.config import SecurityConfig
         mock_cfg.return_value = MagicMock(security=SecurityConfig(sensitive_scan_enabled=True))
         mock_db.return_value = MagicMock(
@@ -185,12 +191,18 @@ def test_scan_slug_nonexistent_warns(tmp_path):
 
 def test_scan_apply_confirm_yes(tmp_path):
     """scan --apply without --yes redacts when user answers 'y'."""
+    import httpx
+    from synthadoc.cli._credentials import Target
     wiki_root = _make_wiki(tmp_path, {
         "pg": "# Page\n\nemail: user@example.com\n"
     })
+    fake_target = Target(url="http://127.0.0.1:9999")
+    fake_cfg = MagicMock(server=MagicMock(client_timeout_seconds=30))
     with patch("synthadoc.cli.retract._resolve_wiki_root", return_value=wiki_root), \
          patch("synthadoc.cli.retract._load_wiki_config") as mock_cfg, \
-         patch("synthadoc.cli.retract._get_audit_db") as mock_db:
+         patch("synthadoc.cli.retract._get_audit_db") as mock_db, \
+         patch("synthadoc.cli._http._call_target", return_value=(fake_target, fake_cfg)), \
+         patch("httpx.post", side_effect=httpx.ConnectError("connection refused")):
         from synthadoc.config import SecurityConfig
         mock_cfg.return_value = MagicMock(security=SecurityConfig(sensitive_scan_enabled=True))
         mock_db.return_value = MagicMock(
@@ -222,12 +234,18 @@ def test_scan_apply_abort_on_no(tmp_path):
 
 def test_scan_apply_zero_lines_changed(tmp_path):
     """When mask_page reports 0 changed lines no file is written and no audit event logged."""
+    import httpx
+    from synthadoc.cli._credentials import Target
     wiki_root = _make_wiki(tmp_path, {
         "pg": "# Page\n\nemail: user@example.com\n"
     })
+    fake_target = Target(url="http://127.0.0.1:9999")
+    fake_cfg = MagicMock(server=MagicMock(client_timeout_seconds=30))
     with patch("synthadoc.cli.retract._resolve_wiki_root", return_value=wiki_root), \
          patch("synthadoc.cli.retract._load_wiki_config") as mock_cfg, \
          patch("synthadoc.cli.retract._get_audit_db") as mock_db, \
+         patch("synthadoc.cli._http._call_target", return_value=(fake_target, fake_cfg)), \
+         patch("httpx.post", side_effect=httpx.ConnectError("connection refused")), \
          patch("synthadoc.core.retract.SensitiveScanner.mask_page", return_value=("unchanged", 0)):
         from synthadoc.config import SecurityConfig
         mock_cfg.return_value = MagicMock(security=SecurityConfig(sensitive_scan_enabled=True))
@@ -236,6 +254,168 @@ def test_scan_apply_zero_lines_changed(tmp_path):
         result = runner.invoke(retract_app, ["scan", "-w", "wiki", "--apply", "--yes"])
     assert result.exit_code == 0
     mock_db_inst.record_retract_event.assert_not_called()
+
+
+def test_retract_apply_uses_server_when_reachable(tmp_path):
+    """scan --apply posts to a running server's /retract/apply and does not mask locally."""
+    import httpx
+    from synthadoc.cli._credentials import Target
+    wiki_root = _make_wiki(tmp_path, {
+        "pg": "# Page\n\nemail: user@example.com\n"
+    })
+    fake_target = Target(url="http://127.0.0.1:9999")
+    fake_cfg = MagicMock(server=MagicMock(client_timeout_seconds=30))
+    fake_response = MagicMock()
+    fake_response.raise_for_status = MagicMock()
+    fake_response.json.return_value = {
+        "pages_masked": 1, "lines_changed": 1,
+        "snapshots_masked": 0, "citations_masked": 0, "sidecars_masked": 0,
+    }
+    with patch("synthadoc.cli.retract._resolve_wiki_root", return_value=wiki_root), \
+         patch("synthadoc.cli.retract._load_wiki_config") as mock_cfg, \
+         patch("synthadoc.cli.retract._get_audit_db") as mock_db, \
+         patch("synthadoc.cli._http._call_target", return_value=(fake_target, fake_cfg)), \
+         patch("httpx.post", return_value=fake_response) as mock_post:
+        from synthadoc.config import SecurityConfig
+        mock_cfg.return_value = MagicMock(security=SecurityConfig(sensitive_scan_enabled=True))
+        mock_db_inst = MagicMock(init=AsyncMock(), record_retract_event=AsyncMock())
+        mock_db.return_value = mock_db_inst
+        result = runner.invoke(retract_app, ["scan", "-w", "wiki", "--apply", "--yes"])
+    assert result.exit_code == 0
+    mock_post.assert_called_once()
+    assert "Server-side" in result.output
+    assert "1 line(s) redacted across 1 page(s)" in result.output
+    # Masking happened server-side (mocked away) — the local file and audit log
+    # must be untouched, proving apply_retract did NOT run in-process.
+    content = (wiki_root / "wiki" / "pg.md").read_text(encoding="utf-8")
+    assert "user@example.com" in content
+    mock_db_inst.record_retract_event.assert_not_called()
+
+
+def test_retract_apply_falls_back_to_local_when_no_server(tmp_path):
+    """scan --apply falls back to local apply_retract() when no server is reachable."""
+    import httpx
+    from synthadoc.cli._credentials import Target
+    wiki_root = _make_wiki(tmp_path, {
+        "pg": "# Page\n\nemail: user@example.com\n"
+    })
+    fake_target = Target(url="http://127.0.0.1:9999")
+    fake_cfg = MagicMock(server=MagicMock(client_timeout_seconds=30))
+    with patch("synthadoc.cli.retract._resolve_wiki_root", return_value=wiki_root), \
+         patch("synthadoc.cli.retract._load_wiki_config") as mock_cfg, \
+         patch("synthadoc.cli.retract._get_audit_db") as mock_db, \
+         patch("synthadoc.cli._http._call_target", return_value=(fake_target, fake_cfg)), \
+         patch("httpx.post", side_effect=httpx.ConnectError("connection refused")) as mock_post:
+        from synthadoc.config import SecurityConfig
+        mock_cfg.return_value = MagicMock(security=SecurityConfig(sensitive_scan_enabled=True))
+        mock_db_inst = MagicMock(init=AsyncMock(), record_retract_event=AsyncMock())
+        mock_db.return_value = mock_db_inst
+        result = runner.invoke(retract_app, ["scan", "-w", "wiki", "--apply", "--yes"])
+    assert result.exit_code == 0
+    mock_post.assert_called_once()
+    assert "No server running for this wiki — applying locally." in result.output
+    content = (wiki_root / "wiki" / "pg.md").read_text(encoding="utf-8")
+    assert "user@example.com" not in content
+    assert "[REDACTED]" in content
+
+
+def test_scan_finds_and_apply_masks_frontmatter_only_secret(tmp_path):
+    """End-to-end for a secret that lives only in the page's frontmatter: the
+    dry-run scan reports it, and --apply (local fallback) actually masks it
+    rather than reporting '0 line(s) redacted'."""
+    import httpx
+    from synthadoc.cli._credentials import Target
+    secret = "sk-live-aBc123XyZ999000111"
+    original = (
+        "---\n"
+        "title: Leaky\n"
+        f"resource: https://example.com/doc?api_key={secret}\n"
+        "my_custom_property: keep me\n"
+        "---\n\n"
+        "# Leaky\n\nClean body.\n"
+    )
+    wiki_root = _make_wiki(tmp_path, {"leaky": original})
+    fake_target = Target(url="http://127.0.0.1:9999")
+    fake_cfg = MagicMock(server=MagicMock(client_timeout_seconds=30))
+    with patch("synthadoc.cli.retract._resolve_wiki_root", return_value=wiki_root), \
+         patch("synthadoc.cli.retract._load_wiki_config") as mock_cfg, \
+         patch("synthadoc.cli._http._call_target", return_value=(fake_target, fake_cfg)), \
+         patch("httpx.post", side_effect=httpx.ConnectError("connection refused")):
+        from synthadoc.config import SecurityConfig
+        mock_cfg.return_value = MagicMock(security=SecurityConfig(sensitive_scan_enabled=True))
+        dry = runner.invoke(retract_app, ["scan", "-w", "wiki"])
+        applied = runner.invoke(retract_app, ["scan", "-w", "wiki", "--apply", "--yes"])
+
+    assert dry.exit_code == 0, dry.output
+    assert "leaky" in dry.output
+    assert "api_key" in dry.output
+    assert secret not in dry.output
+
+    assert applied.exit_code == 0, applied.output
+    assert "1 line(s) redacted across 1 page(s)" in applied.output
+    content = (wiki_root / "wiki" / "leaky.md").read_text(encoding="utf-8")
+    assert content == original.replace(secret, "[REDACTED]")
+
+
+def test_retract_apply_server_read_timeout_exits_cleanly(tmp_path):
+    """A reachable server that times out on /retract/apply must exit cleanly, not crash."""
+    import httpx
+    from synthadoc.cli._credentials import Target
+    wiki_root = _make_wiki(tmp_path, {
+        "pg": "# Page\n\nemail: user@example.com\n"
+    })
+    fake_target = Target(url="http://127.0.0.1:9999")
+    fake_cfg = MagicMock(server=MagicMock(client_timeout_seconds=30))
+    with patch("synthadoc.cli.retract._resolve_wiki_root", return_value=wiki_root), \
+         patch("synthadoc.cli.retract._load_wiki_config") as mock_cfg, \
+         patch("synthadoc.cli.retract._get_audit_db") as mock_db, \
+         patch("synthadoc.cli._http._call_target", return_value=(fake_target, fake_cfg)), \
+         patch("httpx.post", side_effect=httpx.ReadTimeout("timed out")):
+        from synthadoc.config import SecurityConfig
+        mock_cfg.return_value = MagicMock(security=SecurityConfig(sensitive_scan_enabled=True))
+        mock_db.return_value = MagicMock(init=AsyncMock(), record_retract_event=AsyncMock())
+        result = runner.invoke(retract_app, ["scan", "-w", "wiki", "--apply", "--yes"])
+    assert result.exit_code != 0
+    assert "Traceback" not in result.output
+    assert "timed out" in result.output.lower()
+    # The file must be untouched — no local fallback should run on a timeout.
+    content = (wiki_root / "wiki" / "pg.md").read_text(encoding="utf-8")
+    assert "user@example.com" in content
+
+
+def test_retract_apply_server_http_status_error_exits_cleanly(tmp_path):
+    """A reachable server that returns an error status on /retract/apply must exit cleanly."""
+    import httpx
+    from synthadoc.cli._credentials import Target
+    wiki_root = _make_wiki(tmp_path, {
+        "pg": "# Page\n\nemail: user@example.com\n"
+    })
+    fake_target = Target(url="http://127.0.0.1:9999")
+    fake_cfg = MagicMock(server=MagicMock(client_timeout_seconds=30))
+
+    req = httpx.Request("POST", "http://127.0.0.1:9999/retract/apply")
+    fake_resp = MagicMock(spec=httpx.Response)
+    fake_resp.status_code = 400
+    fake_resp.json.return_value = {"detail": "invalid slug"}
+    fake_resp.text = "invalid slug"
+    status_error = httpx.HTTPStatusError("400", request=req, response=fake_resp)
+    fake_resp.raise_for_status = MagicMock(side_effect=status_error)
+
+    with patch("synthadoc.cli.retract._resolve_wiki_root", return_value=wiki_root), \
+         patch("synthadoc.cli.retract._load_wiki_config") as mock_cfg, \
+         patch("synthadoc.cli.retract._get_audit_db") as mock_db, \
+         patch("synthadoc.cli._http._call_target", return_value=(fake_target, fake_cfg)), \
+         patch("httpx.post", return_value=fake_resp):
+        from synthadoc.config import SecurityConfig
+        mock_cfg.return_value = MagicMock(security=SecurityConfig(sensitive_scan_enabled=True))
+        mock_db.return_value = MagicMock(init=AsyncMock(), record_retract_event=AsyncMock())
+        result = runner.invoke(retract_app, ["scan", "-w", "wiki", "--apply", "--yes"])
+    assert result.exit_code != 0
+    assert "Traceback" not in result.output
+    assert "400" in result.output
+    # The file must be untouched — no local fallback should run on an HTTP error.
+    content = (wiki_root / "wiki" / "pg.md").read_text(encoding="utf-8")
+    assert "user@example.com" in content
 
 
 def test_status_table_with_events(tmp_path):
@@ -353,3 +533,139 @@ def test_scan_changed_only_scans_recent_files(tmp_path):
     assert result.exit_code == 0
     # Page is newer than 2000 cutoff — should appear in results
     assert "recent-page" in result.output
+
+
+# ---------------------------------------------------------------------------
+# retract backfill
+# ---------------------------------------------------------------------------
+
+_BACKFILL_SECRET = "sk-live-aBc123XyZ999000111"
+
+
+def test_retract_backfill_masks_slugs_from_list_retracted_slugs(tmp_path):
+    """backfill --yes re-masks historical artifacts for every slug that
+    list_retracted_slugs() reports, even though the current page body
+    (already redacted under the old code) has no live match."""
+    import asyncio
+    from synthadoc.storage.log import AuditDB
+
+    wiki_root = _make_wiki(tmp_path, {
+        "leaky": "# Leaky\n\napi_key: [REDACTED]\n",
+    })
+    db = AuditDB(wiki_root / ".synthadoc" / "audit.db")
+
+    async def _seed():
+        await db.init()
+        await db.record_lifecycle_event(
+            "leaky", "draft", "active", "reviewed", "user",
+            content_snapshot=f"api_key: {_BACKFILL_SECRET}", force=True,
+        )
+        await db.record_retract_event(
+            slug="leaky", matches_count=1, pattern_names=["api_key"], applied=True,
+        )
+
+    asyncio.run(_seed())
+
+    with patch("synthadoc.cli.retract._resolve_wiki_root", return_value=wiki_root), \
+         patch("synthadoc.cli.retract._load_wiki_config") as mock_cfg:
+        from synthadoc.config import SecurityConfig
+        mock_cfg.return_value = MagicMock(security=SecurityConfig(sensitive_scan_enabled=True))
+        result = runner.invoke(retract_app, ["backfill", "-w", "wiki", "--yes"])
+
+    assert result.exit_code == 0, result.output
+    assert "1 snapshot(s)" in result.output
+
+    async def _check():
+        return await db.get_snapshot_by_index("leaky", 1)
+
+    snap = asyncio.run(_check())
+    assert _BACKFILL_SECRET not in snap["content_snapshot"]
+    # Current page body (already masked by the original --apply) is untouched.
+    content = (wiki_root / "wiki" / "leaky.md").read_text(encoding="utf-8")
+    assert "[REDACTED]" in content
+
+
+def test_retract_backfill_no_slugs_reports_nothing_to_do(tmp_path):
+    """backfill with no previously-retracted slugs prints a no-op message and exits 0."""
+    wiki_root = _make_wiki(tmp_path, {})
+    with patch("synthadoc.cli.retract._resolve_wiki_root", return_value=wiki_root), \
+         patch("synthadoc.cli.retract._load_wiki_config") as mock_cfg:
+        from synthadoc.config import SecurityConfig
+        mock_cfg.return_value = MagicMock(security=SecurityConfig(sensitive_scan_enabled=True))
+        result = runner.invoke(retract_app, ["backfill", "-w", "wiki", "--yes"])
+    assert result.exit_code == 0
+    assert "nothing to backfill" in result.output.lower()
+
+
+def test_retract_backfill_abort_on_no(tmp_path):
+    """backfill without --yes aborts when the user declines the confirmation prompt."""
+    import asyncio
+    from synthadoc.storage.log import AuditDB
+
+    wiki_root = _make_wiki(tmp_path, {
+        "leaky": "# Leaky\n\napi_key: [REDACTED]\n",
+    })
+    db = AuditDB(wiki_root / ".synthadoc" / "audit.db")
+
+    async def _seed():
+        await db.init()
+        await db.record_retract_event(
+            slug="leaky", matches_count=1, pattern_names=["api_key"], applied=True,
+        )
+
+    asyncio.run(_seed())
+
+    with patch("synthadoc.cli.retract._resolve_wiki_root", return_value=wiki_root), \
+         patch("synthadoc.cli.retract._load_wiki_config") as mock_cfg:
+        from synthadoc.config import SecurityConfig
+        mock_cfg.return_value = MagicMock(security=SecurityConfig(sensitive_scan_enabled=True))
+        result = runner.invoke(retract_app, ["backfill", "-w", "wiki"], input="n\n")
+    assert result.exit_code == 0
+    assert "Aborted" in result.output
+
+
+def test_retract_backfill_continues_after_one_slug_fails(tmp_path):
+    """One slug's masking raising must not abort the whole backfill batch —
+    the other slug's counts still show up in the final summary, and the
+    output flags that something failed (mirrors apply_retract()'s own
+    per-slug failure isolation)."""
+    import asyncio
+    from synthadoc.storage.log import AuditDB
+
+    wiki_root = _make_wiki(tmp_path, {
+        "bad": "# Bad\n\napi_key: [REDACTED]\n",
+        "good": "# Good\n\napi_key: [REDACTED]\n",
+    })
+    db = AuditDB(wiki_root / ".synthadoc" / "audit.db")
+
+    async def _seed():
+        await db.init()
+        for slug in ("bad", "good"):
+            await db.record_retract_event(
+                slug=slug, matches_count=1, pattern_names=["api_key"], applied=True,
+            )
+
+    asyncio.run(_seed())
+
+    async def _fake_mask(store, audit_db, wiki_root_arg, scanner, slug):
+        if slug == "bad":
+            raise RuntimeError("boom")
+        return (1, 2, 3)
+
+    with patch("synthadoc.cli.retract._resolve_wiki_root", return_value=wiki_root), \
+         patch("synthadoc.cli.retract._load_wiki_config") as mock_cfg, \
+         patch(
+             "synthadoc.core.retract._mask_historical_artifacts",
+             new=AsyncMock(side_effect=_fake_mask),
+         ):
+        from synthadoc.config import SecurityConfig
+        mock_cfg.return_value = MagicMock(security=SecurityConfig(sensitive_scan_enabled=True))
+        result = runner.invoke(retract_app, ["backfill", "-w", "wiki", "--yes"])
+
+    assert result.exit_code == 0, result.output
+    # "good" slug's counts still reflected in the final summary.
+    assert "1 snapshot(s)" in result.output
+    assert "2 citation(s)" in result.output
+    assert "3 sidecar(s)" in result.output
+    # Output flags that one slug failed.
+    assert "fail" in result.output.lower()
