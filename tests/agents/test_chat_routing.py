@@ -99,3 +99,13 @@ def test_a_contributor_is_not_sent_to_an_operator_to_ingest_again():
     note = agent._build_synthesis_system("How do I re-ingest?")
     assert "ingest <source> --force" in note
     assert "re-ingest, lint" not in note          # the old, blanket wording
+
+
+def test_a_long_run_of_spaces_does_not_stall_the_re_ingest_check(wiki):
+    """The pattern reads request text, so its time must not grow with the square of the length."""
+    from time import perf_counter
+
+    from synthadoc.agents.action_agent import reingest_page
+    started = perf_counter()
+    assert reingest_page("re-ingest x" + " " * 20_000 + "y", wiki) is None
+    assert perf_counter() - started < 0.5

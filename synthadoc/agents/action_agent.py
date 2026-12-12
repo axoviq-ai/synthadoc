@@ -359,7 +359,7 @@ _REINGEST_CMD_RE = re.compile(
     r"^\s*(?:please\s+|(?:can|could|would)\s+you\s+(?:please\s+)?)?re[\s-]?ingest\s+"
     r"(?:the\s+)?(?:(?:page|source)\s+)?"
     r"[\"'\[]*(?P<target>[\w-]+(?:\.[A-Za-z0-9]{1,8})?)[\"'\]]*"
-    r"(?:\s+page)?\s*[.!?]?\s*$",
+    r"(?:\s+page)?\s*(?:[.!?]\s*)?$",
     re.IGNORECASE,
 )
 
