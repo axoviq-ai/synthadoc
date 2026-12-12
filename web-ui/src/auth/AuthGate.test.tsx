@@ -306,6 +306,8 @@ describe("another tab changed the session", () => {
         expect((screen.getByLabelText("Current password") as HTMLInputElement).value).toBe("half typed");
         await otherTabChanged();                      // someone else now: their form starts empty
         expect(screen.queryByDisplayValue("half typed")).toBeNull();
+        expect(screen.getByText("app for bob")).toBeDefined();
+        expect(screen.queryByText("app for ann")).toBeNull();   // nothing of the old user stays
     });
 
     it("remounts for another user", async () => {
