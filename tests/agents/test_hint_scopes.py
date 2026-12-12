@@ -91,3 +91,12 @@ def test_visible_hints_drops_and_refills():
 def test_visible_hints_with_all_scopes_is_unchanged():
     hints = ["Re-ingest stale pages", "Show wiki status", "Schedule a daily ingest at 6 AM"]
     assert visible_hints(hints, ADMIN, "POWER_USER") == hints
+
+
+def test_replacements_rotate_instead_of_repeating():
+    """A reader would otherwise be offered the same replacement after every answer."""
+    hints = ["Re-ingest stale pages", "Run lint now", "Run orphan resolver"]
+    seen = {tuple(visible_hints(hints, VIEWER, "HEALTH_CHECK", start=start))
+            for start in (0, 3, 6, 9)}
+    assert len(seen) > 2
+    assert all(len(set(shown)) == 3 and all(hint_scope(h) is None for h in shown) for shown in seen)

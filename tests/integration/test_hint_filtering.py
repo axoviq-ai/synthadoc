@@ -91,3 +91,22 @@ def test_nothing_is_filtered_with_enforcement_off(tmp_wiki, home):
         assert client.get("/hints").json()["hints"] == PATCHED
         done = _done(client, {})
         assert done["next_hints"] == PATCHED and done["pre_prompt"] == PRE_PROMPT
+
+
+def test_a_readers_replacements_move_with_the_conversation(setup, monkeypatch):
+    wiki, _store, _key = setup
+    turns = iter((3, 6, 9, 12))
+    monkeypatch.setattr(HintEngine, "after_response_windowed",
+                        staticmethod(lambda *a, **k: (["Re-ingest stale pages"] * 3, next(turns))))
+    calls: list[str] = []
+    with _client(wiki) as client:
+        client.app.state.orch.query_stream = _fake_stream(calls)
+        headers, csrf = _signed_in(client, "dan", OTHER)
+        session = client.post("/sessions", headers=_write(headers, csrf)).json()["session_id"]
+        shown = []
+        for question in ("one", "two"):
+            response = client.get("/query/stream", params={"q": question, "session_id": session},
+                                  headers={**headers, **SAME})
+            block = [b for b in response.text.split("\n\n") if b.startswith("event: done")][0]
+            shown.append(json.loads(block.split("data: ", 1)[1])["next_hints"])
+        assert shown[0] != shown[1]

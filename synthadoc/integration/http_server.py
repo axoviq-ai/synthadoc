@@ -1413,10 +1413,10 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
         return {"scopes": principal.scopes, "show_server_paths": principal.has_scope("admin"),
                 "owner": principal.subject}
 
-    def _offered(hints: list[str], scopes: frozenset[str], mode: str) -> list[str]:
+    def _offered(hints: list[str], scopes: frozenset[str], mode: str, start: int = 0) -> list[str]:
         """The suggestions this caller may run (step 11). Chat refuses the rest anyway."""
         from synthadoc.agents.hint_scopes import visible_hints
-        return visible_hints(hints, scopes, mode)
+        return visible_hints(hints, scopes, mode, start)
 
     def _caller_scopes(request: Request) -> frozenset[str]:
         principal = principal_of(request.scope)
@@ -1779,7 +1779,7 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
                     except _asyncio.CancelledError:
                         return  # server shutdown or client disconnect — stop cleanly
                     events.append({"event": "done", "data": {
-                        "next_hints": _offered(next_hints, rights["scopes"], session_mode)}})
+                        "next_hints": _offered(next_hints, rights["scopes"], session_mode, new_cursor)}})
                     for evt in events:
                         yield f"event: {evt['event']}\ndata: {_json.dumps(evt['data'])}\n\n"
                 return StreamingResponse(_cached_stream(), media_type="text/event-stream")
@@ -1873,7 +1873,7 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
                                     gap_suggestions=_suggested_searches if _knowledge_gap else None,
                                 )
                             done_payload = {**evt["data"], "next_hints": _offered(
-                                next_hints, rights["scopes"], session_mode)}
+                                next_hints, rights["scopes"], session_mode, new_cursor)}
                             # Always a maintenance step, and every workflow needs operate.
                             if "operate" not in rights["scopes"]:
                                 done_payload.pop("pre_prompt", None)
