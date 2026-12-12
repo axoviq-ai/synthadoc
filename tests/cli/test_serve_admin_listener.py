@@ -428,3 +428,11 @@ def test_a_missing_plugin_or_a_broken_data_file_never_blocks_startup(tmp_path):
     data_json = _plugin(tmp_path, {})
     data_json.write_text("{ not json")
     _sync_plugin(tmp_path, _cfg(False), 7070, None)
+
+
+def test_uvicorn_does_not_rewrite_the_client_address_itself(home):
+    """Only ``client_address`` decides who a request is from; uvicorn's own proxy handling
+    would trust ``X-Forwarded-For`` from any 127.0.0.1 peer whatever the Host."""
+    listeners = _make_listeners(object(), _cfg(True, port=7070), 7070)
+    assert listeners.public.config.proxy_headers is False
+    assert listeners.admin.config.proxy_headers is False

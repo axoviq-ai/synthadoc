@@ -123,6 +123,79 @@ def test_the_extended_length_prefix_does_not_make_an_inside_path_look_outside(tm
     assert not confined_path(page, root).startswith("\\\\?\\")
 
 
+# A lock file is deleted by ``filelock`` when it is released. While that delete is pending,
+# Windows answers ``realpath`` with the hidden ``C:\\$Extend\\$Deleted\\<id>`` location, which is
+# not under any wiki folder, so a thread asking for the same lock at that instant was refused as
+# "outside the wiki" (seen as a rare failure of test_write_lock_serialises_writes under load).
+# The name is already gone from its folder, so it means what a not-yet-existing file means: the
+# folder's real path plus the name.
+_DELETE_PENDING = "\\\\?\\C:\\$Extend\\$Deleted\\009600000006CC78623F6BCD"
+
+
+def _pending(monkeypatch, name):
+    real_realpath = os.path.realpath
+
+    def fake(p, *a, **k):
+        return _DELETE_PENDING if str(p).endswith(name) else real_realpath(p, *a, **k)
+
+    monkeypatch.setattr(os.path, "realpath", fake)
+
+
+def test_a_file_whose_delete_is_pending_is_judged_by_the_folder_it_was_in(tmp_path, monkeypatch):
+    from synthadoc.utils import confined_path
+    root = tmp_path / "wiki"
+    root.mkdir()
+    _pending(monkeypatch, ".shared.lock")
+    monkeypatch.setattr(os.path, "normcase", lambda p: p)    # as on POSIX: no lowercasing
+    got = confined_path(root / ".shared.lock", root)
+    assert os.path.normcase(got) == os.path.normcase(
+        os.path.join(os.path.realpath(root), ".shared.lock"))
+
+
+def test_a_delete_pending_file_outside_the_folder_is_still_refused(tmp_path, monkeypatch):
+    from synthadoc.utils import confined_path
+    root, elsewhere = tmp_path / "wiki", tmp_path / "other"
+    root.mkdir()
+    elsewhere.mkdir()
+    _pending(monkeypatch, ".shared.lock")
+    with pytest.raises(PermissionError):
+        confined_path(elsewhere / ".shared.lock", root)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="the delete-pending form is a Windows one")
+def test_a_lock_is_never_refused_while_other_threads_take_and_release_it(tmp_path):
+    import threading
+    import time
+    from filelock import FileLock
+    from synthadoc.utils import confined_path
+    root = tmp_path / "wiki"
+    root.mkdir()
+    lock_path = root / ".shared.lock"
+    refused: list[str] = []
+    stop = time.time() + 1.5
+
+    def holder():
+        lock = FileLock(str(lock_path))
+        while time.time() < stop:
+            with lock:
+                pass
+
+    def prober():
+        while time.time() < stop:
+            try:
+                confined_path(lock_path, root)
+            except PermissionError as exc:
+                refused.append(str(exc))
+
+    threads = [threading.Thread(target=holder) for _ in range(4)]
+    threads += [threading.Thread(target=prober) for _ in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert refused == []
+
+
 @pytest.mark.parametrize("slug", ["../victim", "a/b", "a\\b", "..\\..\\victim"])
 def test_a_slug_with_a_path_separator_is_still_refused_before_any_path_is_built(tmp_path, slug):
     store = WikiStorage(tmp_path / "wiki")

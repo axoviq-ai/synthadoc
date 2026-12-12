@@ -13,8 +13,9 @@
 from __future__ import annotations
 
 import json
+import asyncio
 import logging
-from typing import Iterable, Optional
+from typing import Awaitable, Callable, Iterable, Optional
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
@@ -26,8 +27,10 @@ from synthadoc.auth.middleware import _Quiet
 from synthadoc.auth.password_policy import PolicyError
 from synthadoc.auth.principal import principal_of
 from synthadoc.auth.session_token import cookie_name, csrf_token, parse_session_token
+from synthadoc.auth.audit_mirror import SignInAuditGate
 from synthadoc.auth.throttle import SignInThrottle
-from synthadoc.auth.transport import request_is_https, sign_in_transport_ok
+from synthadoc.auth.transport import (bounded_text, client_address, request_is_https,
+                                      sign_in_transport_ok)
 
 logger = logging.getLogger(__name__)
 
@@ -102,17 +105,43 @@ def _shown(username: str) -> str:
         return "<invalid>"
 
 
+async def _wait(seconds: float) -> None:
+    await asyncio.sleep(seconds)
+
+
 def register_auth_routes(app: FastAPI, *, enforce: bool, session_auth: Optional[SessionAuthenticator],
                          throttle: SignInThrottle, password_rules: str,
-                         proxy_names: Iterable[str] = (), allow_plain_http: bool = False) -> None:
+                         proxy_names: Iterable[str] = (), allow_plain_http: bool = False,
+                         audit: Optional[Callable[[str, dict, Optional[str]], Awaitable[None]]] = None
+                         ) -> None:
+    """*audit(event, metadata, actor)* writes a row to the wiki audit log; it may fail
+    silently. Passwords are never sent to it."""
     proxy_names = tuple(proxy_names)
     failed = _Quiet(logging.INFO)
+    failure_gate = SignInAuditGate()
+    closers: set = set()                              # tasks that write an hour's total when it ends
+
+    async def close_hour_later() -> None:
+        """Write how many failures the hour left out once it is over, even if no failure
+        follows to trigger it."""
+        await _wait(failure_gate.seconds_left())
+        count = failure_gate.close_if_over()
+        if count:
+            await record("signin_failed_suppressed", {"count": count, "final": True}, None)
+
+    async def record(event: str, metadata: dict, actor: Optional[str]) -> None:
+        if audit is None:
+            return
+        try:
+            await audit(event, metadata, actor)
+        except Exception as exc:                      # noqa: BLE001 - an audit row never fails a sign-in
+            logger.warning("could not write the %s audit row: %s", event, exc)
 
     def disabled() -> bool:
         return not enforce or session_auth is None
 
     def address_of(request: Request) -> Optional[str]:
-        return request.client.host if request.client else None
+        return client_address(request.scope, proxy_names=proxy_names)
 
     def session_response(request: Request, user, token: str, wiki_id: str) -> JSONResponse:
         parsed = parse_session_token(token)
@@ -140,7 +169,8 @@ def register_auth_routes(app: FastAPI, *, enforce: bool, session_auth: Optional[
                                     allow_plain_http=allow_plain_http):
             return _json(403, NEEDS_HTTPS)
         if public_post_refusal(request.scope, proxy_names=proxy_names) is not None:
-            failed("sign-in refused: request from another origin (%s)", address_of(request))
+            failed("sign-in refused: request from another origin (%s)",
+                   bounded_text(address_of(request)))
             return _json(403, FORBIDDEN)
         if not request.headers.get("content-type", "").split(";")[0].strip().lower() == "application/json":
             return _json(415, {"detail": "Content-Type must be application/json"})
@@ -182,9 +212,24 @@ def register_auth_routes(app: FastAPI, *, enforce: bool, session_auth: Optional[
             return _json(503, UNAVAILABLE)
         if outcome != "ok":
             failed("sign-in failed for %s from %s (%d failures for this name)", _shown(username),
-                   address, throttle.account_failures(username))
+                   bounded_text(address), throttle.account_failures(username))
+            verdict = failure_gate.allow(bounded_text(address), _shown(username))
+            carried = failure_gate.take_carried()
+            if carried:                                # the real total of the hour that ended
+                await record("signin_failed_suppressed", {"count": carried, "final": True}, None)
+            if verdict == "row":
+                await record("signin_failed",
+                             {"name": _shown(username), "address": bounded_text(address)}, None)
+            elif verdict == "suppressed":
+                closer = asyncio.create_task(close_hour_later())
+                closers.add(closer)
+                closer.add_done_callback(closers.discard)
+                await record("signin_failed_suppressed",
+                             {"note": "further failed sign-ins this hour are counted, not recorded"},
+                             None)
             return _json(401, INVALID_LOGIN)
         throttle.release(username, address)
+        await record("signin_ok", {"address": bounded_text(address)}, f"user:{user.user_id}")
         return session_response(request, user, token, wiki_id)
 
     @app.post("/auth/logout", include_in_schema=False)
@@ -200,6 +245,7 @@ def register_auth_routes(app: FastAPI, *, enforce: bool, session_auth: Optional[
             return current[1].end_session(principal.session_id) if current else False
 
         await session_auth.run_blocking(work)
+        await record("signout", {}, f"user:{principal.id}")
         response = _json(200, {"ok": True})
         name = session_auth.cookie_name_now()
         if name:

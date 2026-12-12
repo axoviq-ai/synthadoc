@@ -12,7 +12,7 @@ Two counters decide whether an attempt is made to wait:
 
 A third count, failures per account across all addresses, is **recorded but never
 enforced**: refusing on it would let anyone lock the real user out by failing as them from
-somewhere else. Step 9 (rate limits) decides what to do with it.
+somewhere else. Step 9 decided it stays that way.
 
 State is in memory, per process, pruned, and bounded; it starts empty after a restart. A
 counter is forgotten after 15 minutes without a failure. The CLI does not use this, so a

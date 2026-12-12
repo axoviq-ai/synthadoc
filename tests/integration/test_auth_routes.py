@@ -370,3 +370,31 @@ def test_with_the_plain_http_opt_out_sign_in_works_from_another_machine_and_the_
     assert response.status_code == 200
     cookie = response.headers["set-cookie"].lower()
     assert "secure" not in cookie and "httponly" in cookie
+
+
+def _proxied(client, forwarded, name, password, host="wiki.example.com"):
+    response = client.post("/auth/login", json={"username": name, "password": password},
+                           headers={"Host": host, "X-Forwarded-For": forwarded,
+                                    "X-Forwarded-Proto": "https"})
+    client.cookies.clear()
+    return response
+
+
+def test_sign_ins_behind_a_same_host_proxy_are_counted_per_forwarded_client(setup):
+    wiki, _, _ = setup
+    config = wiki / ".synthadoc" / "config.toml"
+    config.write_text(config.read_text() + '\n[server]\nallowed_hosts = ["wiki.example.com"]\n')
+    with _client(wiki) as client:
+        for n in range(11):                                  # the 11th failure starts the wait
+            assert _proxied(client, "198.51.100.7", f"nobody{n}", "x").status_code == 401
+        assert _proxied(client, "198.51.100.7", "alice", GOOD).status_code == 429
+        # a different client behind the same proxy is not slowed by that one
+        assert _proxied(client, "203.0.113.50", "alice", GOOD).status_code == 200
+
+
+def test_the_address_throttle_still_slows_a_plain_loopback_sign_in(setup):
+    wiki, _, _ = setup
+    with _client(wiki) as client:
+        for n in range(11):
+            assert _login(client, f"nobody{n}", "x").status_code == 401
+        assert _login(client, "alice", GOOD).status_code == 429

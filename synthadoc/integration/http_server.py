@@ -14,6 +14,7 @@ from fastapi import BackgroundTasks, FastAPI, HTTPException, Query, Request, Res
 from synthadoc.auth import peers
 from synthadoc.auth.authenticator import ApiKeyAuthenticator, SessionAuthenticator
 from synthadoc.auth.jobs import job_or_404, visible_jobs
+from synthadoc.auth.limiter import BadKeyLimiter
 from synthadoc.auth.middleware import AuthMiddleware
 from synthadoc.auth.path_view import hide_server_paths
 from synthadoc.auth.principal import principal_of
@@ -1181,6 +1182,12 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
             )
         )
 
+        # Warns at start and then daily about keys with 14 days or less left.
+        key_watch = None
+        if cfg.auth.enforce:
+            from synthadoc.auth import key_age
+            key_watch = asyncio.create_task(key_age.watch_expiring_keys(wiki_root))
+
         try:
             yield
         finally:
@@ -1189,9 +1196,13 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
             scan_loop.cancel()
             if retract_backfill:
                 retract_backfill.cancel()
+            if key_watch is not None:
+                key_watch.cancel()
             tasks_to_await = [worker, scheduler, scan_loop]
             if retract_backfill:
                 tasks_to_await.append(retract_backfill)
+            if key_watch is not None:
+                tasks_to_await.append(key_watch)
             try:
                 await asyncio.wait_for(
                     asyncio.gather(*tasks_to_await, return_exceptions=True),
@@ -1224,18 +1235,25 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
         AuthMiddleware, authenticator=authenticator, enforce=cfg.auth.enforce,
         session_authenticator=session_authenticator,
         cookie_name=session_authenticator.cookie_name_now if session_authenticator else None,
-        proxy_names=cfg.server.allowed_hosts, admin_authenticator=admin_authenticator)
+        proxy_names=cfg.server.allowed_hosts, admin_authenticator=admin_authenticator,
+        limiter=BadKeyLimiter())
 
     # Per-session state: mode + hint rotation cursor
     _session_state: dict[str, dict] = {}  # session_id -> {"mode": str, "cursor": int}
 
     from fastapi.middleware.cors import CORSMiddleware
     _port = cfg.server.port  # use the configured port, not a hardcoded default
+    # With authentication on, only the Obsidian plugin, this server's own names and what the
+    # operator listed; the usual dev-server ports stay open only while it is off.
     _origins = [
         "app://obsidian.md",
-        "http://localhost", "http://localhost:3000", "http://localhost:5173", f"http://localhost:{_port}",
-        "http://127.0.0.1", "http://127.0.0.1:3000", "http://127.0.0.1:5173", f"http://127.0.0.1:{_port}",
+        "http://localhost", f"http://localhost:{_port}",
+        "http://127.0.0.1", f"http://127.0.0.1:{_port}",
     ]
+    if not cfg.auth.enforce:
+        _origins += ["http://localhost:3000", "http://localhost:5173",
+                     "http://127.0.0.1:3000", "http://127.0.0.1:5173"]
+    _origins += [o for o in cfg.server.cors_origins if o not in _origins]
     # Outside authentication, inside CORS: applies with enforcement off too, and a refused
     # request never reaches a key check or a route.
     app.add_middleware(RequestGuard, allowed_origins=_origins,
@@ -1255,10 +1273,14 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
 
     from synthadoc.auth.throttle import SignInThrottle
     from synthadoc.integration.auth_routes import register_auth_routes
+    async def _audit_event(event: str, metadata: dict, actor: Optional[str]) -> None:
+        """An auth event for the wiki audit log. Callers treat a failure as a skipped row."""
+        await app.state.orch._audit.write_event(event, metadata=metadata, actor=actor)
+
     register_auth_routes(app, enforce=cfg.auth.enforce, session_auth=session_authenticator,
                          throttle=SignInThrottle(), password_rules=cfg.auth.password_rules,
                          proxy_names=cfg.server.allowed_hosts,
-                         allow_plain_http=cfg.server.allow_plain_http)
+                         allow_plain_http=cfg.server.allow_plain_http, audit=_audit_event)
 
     if enable_mcp:
         from synthadoc.integration.mcp_server import create_mcp_server
@@ -1952,6 +1974,11 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
         _, owner = await audit.get_session_owner(session_id)
         if principal.type != "local" and owner != principal.subject:
             audit_admin_read(principal, session_id)
+            try:
+                await _audit_event("session_admin_read",
+                                   {"session_id": session_id, "owner": owner}, principal.subject)
+            except Exception as exc:                  # noqa: BLE001 - a missing row never blocks the read
+                logger.warning("could not record the admin read of a session: %s", exc)
             return mask_messages(messages)
         return messages
 

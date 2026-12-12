@@ -134,6 +134,22 @@ def _sign_in_and_use_the_session(public, client) -> dict:
             "issued CSRF token": csrf}
 
 
+def _secret_part(key: str) -> str:
+    """The secret of a key, without its prefix and id: ``sd_<id>_<secret>`` or ``sda_<secret>``.
+
+    Not "after the last underscore": an admin key's body is url-safe base64, which can contain
+    ``_`` itself, and a one-character "secret" is found in every log line.
+    """
+    return key.split("_", 2)[2] if key.startswith("sd_") else key.split("_", 1)[1]
+
+
+def test_the_secret_part_of_a_key_is_all_of_it_whatever_characters_it_has():
+    admin = "sda_lXQGExMZAfTY4-WgtNQIXHyTKTnlcS3WEocqYpYew_I"
+    assert _secret_part(admin) == "lXQGExMZAfTY4-WgtNQIXHyTKTnlcS3WEocqYpYew_I"
+    assert _secret_part("sda__a_b_") == "_a_b_"
+    assert _secret_part("sd_" + "ab" * 6 + "_" + "cd" * 32) == "cd" * 32
+
+
 @pytest.mark.parametrize("listener", ["public", "admin"])
 def test_no_credential_reaches_any_log_record(served, everything, listener):
     client, real_key = served[listener]
@@ -142,7 +158,8 @@ def test_no_credential_reaches_any_log_record(served, everything, listener):
 
     assert everything.records, "nothing was captured, so the test would prove nothing"
     logged = "\n".join(everything.records)
-    secret = real_key.rsplit("_", 1)[-1]             # the secret part, without the key id
+    secret = _secret_part(real_key)
+    assert len(secret) >= 40, "a short secret would match ordinary log text"
     # Issued values come back from sign-in by design, so only the log is searched for them.
     for name, value in issued.items():
         assert value not in logged, f"the {name} is in a log record"
