@@ -5,4 +5,4 @@
 # .github/codeql/extensions/path-sanitizers.yml for why this exists.
 packs:
   python:
-    - synthadoc/codeql-model-extensions
+    - ./.github/codeql/extensions
