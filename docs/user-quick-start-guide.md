@@ -3514,6 +3514,8 @@ synthadoc retract scan --apply
 
 Prompts for confirmation, then writes `[REDACTED]` substitutions to each affected page. Run without `--yes` to review the list before committing.
 
+If a server is running for this wiki, `--apply` sends the redaction to it over HTTP so its in-memory cache stays in sync with the file on disk; if no server is running, it redacts the files directly instead. Either way the result is the same files masked — only whether the live server's cache needs a separate restart differs.
+
 **Option 3: Incremental scan (changed pages only)**
 
 ```bash

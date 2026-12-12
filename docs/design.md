@@ -4635,6 +4635,8 @@ synthadoc retract status
 synthadoc retract status --json
 ```
 
+`--apply` first tries the wiki's own running server over HTTP (`POST /retract/apply`), so the server's in-memory cache is invalidated in the same request; if no server is reachable for this wiki, it falls back to masking the files directly in-process, with no cache to invalidate.
+
 #### `--changed-only` flag
 
 When `--changed-only` is passed, the CLI reads the last completed scan

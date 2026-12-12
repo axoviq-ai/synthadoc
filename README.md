@@ -1016,7 +1016,7 @@ The orphan resolver finds pages with no inbound wikilinks and searches for the b
 
 ### Sensitive data retraction
 
-Scan wiki pages for API keys, emails, SSNs, credit card numbers, and custom patterns. Apply `[REDACTED]` in place after confirmation. The server also scans pages automatically after each ingest job.
+Scan wiki pages for API keys, emails, SSNs, credit card numbers, and custom patterns. Apply `[REDACTED]` in place after confirmation. The server also scans pages automatically after each ingest job. `--apply` uses a running server when one is reachable (so its cache stays in sync), otherwise it redacts the files directly.
 
 ```bash
 # Dry-run — show pattern matches without making changes
