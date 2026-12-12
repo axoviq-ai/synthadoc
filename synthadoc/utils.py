@@ -127,6 +127,14 @@ def _plain_windows_path(p: str) -> str:
     return p
 
 
+def _is_delete_pending(real: str) -> bool:
+    """``real`` is Windows' hidden holding place for a file whose delete is pending
+    (``C:\\$Extend\\$Deleted\\<id>``): the name is already gone from its folder."""
+    # lower(), not normcase(): the form is a Windows one wherever the code runs, and normcase
+    # does nothing on POSIX.
+    return real.lower()[1:].startswith(":\\$extend\\$deleted\\")
+
+
 def confined_path(path: Path | str, root: Path | str) -> str:
     """The real path of *path*, which must be inside the real path of *root*, else PermissionError.
 
@@ -142,8 +150,17 @@ def confined_path(path: Path | str, root: Path | str) -> str:
     folder it is in. That is not a difference in where the file is, so the prefix is dropped
     before the two are compared; without that a page was refused as "outside" exactly while
     another thread was writing it.
+
+    A file whose delete is pending (``filelock`` deletes a lock file when it is released) gets a
+    third answer: the hidden ``C:\\$Extend\\$Deleted\\<id>`` folder, outside every wiki, so a
+    thread asking for the same lock at that instant was refused. The name is already gone, so it
+    means what a file that does not exist yet means: its folder's real path plus the name. The
+    folder is still resolved and still has to be inside *root*.
     """
     real = _plain_windows_path(os.path.realpath(str(path)))
+    if _is_delete_pending(real):
+        folder, name = os.path.split(str(path))
+        real = os.path.join(_plain_windows_path(os.path.realpath(folder or ".")), name)
     real_root = _plain_windows_path(os.path.realpath(str(root)))
     if not real.startswith(real_root + os.sep):
         raise PermissionError(f"{path} is outside {root}")
