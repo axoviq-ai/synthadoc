@@ -349,7 +349,7 @@ _CANDIDATE_CMD_RE = re.compile(
     r"(?:(?:all\s+)?(?:the\s+)?candidates?(?:\s+pages?)?"
     r"|candidate\s+[\w-]+"
     r"|[\"'\[]*(?P<name>[\w-]+)(?:\.md)?[\"'\]]*)"
-    r"\s*[.!?]?\s*$",
+    r"\s*(?:[.!?]\s*)?$",            # one way to match a run of spaces: no backtracking
     re.IGNORECASE,
 )
 
