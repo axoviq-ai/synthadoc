@@ -13,7 +13,8 @@ from pathlib import Path
 # Tests create keys, users and registry entries: give them a Synthadoc home of their own,
 # set before any synthadoc module is imported, and delete it when the run ends. Downloaded
 # embedding models stay where they are.
-_real_home = Path(os.environ.get("SYNTHADOC_HOME") or Path.home() / ".synthadoc")
+USERS_HOME_ENV = os.environ.get("SYNTHADOC_HOME")  # tests/live/conftest.py puts it back
+_real_home = Path(USERS_HOME_ENV or Path.home() / ".synthadoc")
 os.environ.setdefault("FASTEMBED_CACHE_PATH", str(_real_home / "models"))
 _test_home = tempfile.mkdtemp(prefix="synthadoc-test-home-")
 os.environ["SYNTHADOC_HOME"] = _test_home
