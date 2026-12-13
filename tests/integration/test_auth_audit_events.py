@@ -79,9 +79,9 @@ def test_a_throttled_sign_in_writes_no_row(served):
 def test_many_failures_write_at_most_sixty_rows_and_one_summary(served):
     client, wiki, _, _ = served
     app_gate_clients = [(f"198.51.100.{n}", 50000) for n in range(1, 100)]
-    for peer in app_gate_clients:
-        with TestClient(client.app, base_url="https://localhost:7070", client=peer) as other:
-            other.post("/auth/login", json={"username": "ghost", "password": "x"})
+    for peer in app_gate_clients:                 # not entered: the app is already running
+        other = TestClient(client.app, base_url="https://localhost:7070", client=peer)
+        other.post("/auth/login", json={"username": "ghost", "password": "x"})
     assert len(rows(wiki, "signin_failed")) == 60
     assert len(rows(wiki, "signin_failed_suppressed")) == 1
 
@@ -126,11 +126,14 @@ def test_the_hour_summary_row_carries_the_real_count(tmp_wiki, tmp_path_factory,
                         lambda: SignInAuditGate(clock=lambda: now[0]))
 
     def fail_from(address, name):
-        with TestClient(app, base_url="https://localhost:7070", client=(address, 50000)) as other:
-            other.post("/auth/login", json={"username": name, "password": "x"})
+        # Not entered as a context: only the address differs, and starting the app for each
+        # of a hundred of them took the test past the time limit on a slow runner.
+        other = TestClient(app, base_url="https://localhost:7070", client=(address, 50000))
+        other.post("/auth/login", json={"username": name, "password": "x"})
 
     app = create_app(wiki_root=tmp_wiki)
-    with patch("synthadoc.core.orchestrator._make_query_provider", return_value=MagicMock()):
+    with patch("synthadoc.core.orchestrator._make_query_provider", return_value=MagicMock()), \
+            TestClient(app, base_url="https://localhost:7070"):
         for n in range(1, 100):
             fail_from(f"198.51.100.{n}", "ghost")           # 60 rows, then 39 left out
         now[0] += 3601
