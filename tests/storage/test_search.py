@@ -511,6 +511,7 @@ def test_get_embed_model_creates_and_caches_model(tmp_wiki, monkeypatch):
 def test_embed_model_is_cached_under_synthadoc_home_unless_overridden(tmp_wiki, monkeypatch):
     from synthadoc.storage.search import embed_model_cache_dir, embed_model_dir
     monkeypatch.delenv("FASTEMBED_CACHE_PATH", raising=False)
+    monkeypatch.delenv("SYNTHADOC_HOME", raising=False)         # the suite sets a temporary one
     assert embed_model_cache_dir() == Path.home() / ".synthadoc" / "models"
     monkeypatch.setenv("FASTEMBED_CACHE_PATH", str(tmp_wiki / "models"))
     assert embed_model_cache_dir() == tmp_wiki / "models"
