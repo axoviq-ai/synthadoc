@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import hashlib
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -247,3 +248,20 @@ def test_promote_accepts_a_page_whose_front_matter_is_malformed(client, tmp_wiki
     assert client.get("/candidates/odd-page").status_code == 200
     assert client.post("/candidates/odd-page/promote").status_code == 200
     assert (tmp_wiki / "wiki" / "odd-page.md").is_file()
+
+
+def test_a_page_decided_on_while_the_list_is_read_is_left_out(client, tmp_wiki, monkeypatch):
+    """The list is read off the event loop, so a promotion can happen meanwhile."""
+    _stage(tmp_wiki, "staying")
+    _stage(tmp_wiki, "leaving")
+    real = Path.read_text
+
+    def read_text(self, *args, **kwargs):
+        if self.name == "leaving.md":
+            raise FileNotFoundError(self)
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", read_text)
+    listed = client.get("/candidates")
+    assert listed.status_code == 200
+    assert [p["slug"] for p in listed.json()] == ["staying"]

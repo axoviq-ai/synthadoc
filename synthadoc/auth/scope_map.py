@@ -23,6 +23,7 @@ _BY_SCOPE: dict[str, tuple[str, ...]] = {
         "GET /jobs", "GET /jobs/{job_id}",
         "GET /provenance/citations",
         "GET /lifecycle/pages", "GET /lifecycle/status", "GET /lifecycle/events",
+        "GET /lifecycle/drafts",
         "GET /snapshots", "POST /context/build",
         # Every role holds read; none of these changes anything but the caller's own session.
         "GET /auth/me", "POST /auth/logout", "POST /auth/password",

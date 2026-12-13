@@ -365,11 +365,16 @@ async def tool_poll_job(
         attempt += 1
 
 
-async def tool_run_lint(ctx: "WorkflowContext", scope: str = "all") -> dict:
+async def tool_run_lint(ctx: "WorkflowContext", scope: str = "all",
+                        adversarial: bool = False) -> dict:
     """Enqueue a lint job, poll until it completes, and return the final status.
 
     Mirrors ``tool_ingest_source``: the caller gets a single blocking call
     rather than a job_id that needs a separate ``poll_job`` follow-up.
+
+    The adversarial review is off unless asked for, to keep a closing lint cheap.
+    Skipping it never removes existing warnings: only ``lint run --no-adversarial``
+    does that.
 
     Returns::
 
@@ -386,7 +391,8 @@ async def tool_run_lint(ctx: "WorkflowContext", scope: str = "all") -> dict:
             {
                 "scope": scope,
                 "auto_resolve": False,
-                "adversarial": False,
+                "adversarial": adversarial,
+                "keep_warnings": True,
                 "lifecycle": True,
             },
             submitter=ctx.submitter,
@@ -410,6 +416,7 @@ async def tool_get_lint_report(ctx: "WorkflowContext") -> dict:
             "contradictions_resolved": int, "contradictions_flagged": int
           },
           "contradicted_pages": [{"slug": str, "since": str, "unresolved_note": str | None}],
+          "held_pages": [{"slug": str, "since": str, "warning_count": int}],
           "adversarial_warnings": [{"slug": str, "count": int}],
           "orphan_slugs": [str],
           "broken_citations": int,
@@ -425,6 +432,8 @@ async def tool_get_lint_report(ctx: "WorkflowContext") -> dict:
     scanner's description (heading, word count and minimum); the
     content-health resolver cannot fix them (they need new prose).
     """
+    from synthadoc.agents.lint_agent import is_adversarial_hold  # avoid circular import
+
     await ctx.send_sse_event(
         "tool_progress",
         {"tool": "get_lint_report", "message": "Reading lint report..."},
@@ -435,11 +444,17 @@ async def tool_get_lint_report(ctx: "WorkflowContext") -> dict:
     all_states = await ctx.audit_db.get_live_page_states(ctx.store.page_exists) \
         if ctx.audit_db else []
     contradicted = []
+    held: list[dict] = []
     for p in all_states:
         if p.get("state") != "contradicted":
             continue
         slug = p["slug"]
         cpage = ctx.store.read_page(slug)
+        if cpage and is_adversarial_hold(cpage.status, cpage.contradiction_note,
+                                         bool(cpage.lint_warnings)):
+            held.append({"slug": slug, "since": (p.get("updated_at") or "")[:10],
+                         "warning_count": len(cpage.lint_warnings or [])})
+            continue
         contradicted.append({
             "slug": slug,
             "since": (p.get("updated_at") or "")[:10],
@@ -477,6 +492,7 @@ async def tool_get_lint_report(ctx: "WorkflowContext") -> dict:
     return {
         "last_run": summary or {},
         "contradicted_pages": contradicted,
+        "held_pages": held,
         "adversarial_warnings": warned,
         "orphan_slugs": orphan_slugs,
         "broken_citations": broken_citation_count,

@@ -30,6 +30,12 @@ _THIN_SECTIONS_ADVICE = (
     "`thin_section_min_words` under `[content_health]` in the config."
 )
 
+# Shown under the held pages: they have no source conflict, so the fix is different.
+_HELD_ADVICE = (
+    "No source conflict is recorded for these. Fix the flagged claims and run lint "
+    "again, or run the contradiction resolver on them if you prefer."
+)
+
 _SYSTEM_PROMPT = """\
 You are a wiki maintenance agent. Your task is to run a full lint pass and
 show the user a complete lint report when it finishes.
@@ -51,6 +57,7 @@ Output: {
     "contradictions_resolved": int, "contradictions_flagged": int
   },
   "contradicted_pages": [{"slug": str, "since": str, "unresolved_note": str|null}],
+  "held_pages": [{"slug": str, "since": str, "warning_count": int}],
   "adversarial_warnings": [{"slug": str, "count": int}],
   "orphan_slugs": [str],
   "broken_citations": int,
@@ -79,6 +86,7 @@ When you have a final message for the user, respond with plain text only (no JSO
    - Dangling links removed: N  (omit this line if dangling_removed == 0)
    - Orphan pages: N
    - Contradictions: N resolved, N flagged
+   - Held by the adversarial check: N  (omit this line if held_pages is empty)
    - Broken citations: N  (omit this line if broken_citations == 0)
 
    **Contradicted Pages**
@@ -86,6 +94,11 @@ When you have a final message for the user, respond with plain text only (no JSO
    an indented sub-bullet with it verbatim ("  - <unresolved_note>") so the
    user knows WHY it's still contradicted instead of just that it is.
    If none: "(none)"
+
+   **Held by the Adversarial Check**  (omit this whole section if held_pages is empty)
+   List each as "- [[slug]]  (N warnings)", using warning_count. These are not
+   contradictions: never list them under Contradicted Pages. After the list, add
+   this paragraph verbatim: "{held_advice}"
 
    **Adversarial Warnings**
    List each as "- [[slug]]  (N warning(s))".
@@ -110,6 +123,7 @@ When you have a final message for the user, respond with plain text only (no JSO
 Plain text ends the workflow. Use it ONLY in step 3 or on error. All
 intermediate steps must be tool calls, not prose.
 """.replace("{shown}", str(_THIN_SECTIONS_SHOWN)).replace("{advice}", _THIN_SECTIONS_ADVICE)
+_SYSTEM_PROMPT = _SYSTEM_PROMPT.replace("{held_advice}", _HELD_ADVICE)
 
 
 class LintReportWorkflow(AgenticWorkflow):
@@ -144,7 +158,8 @@ class LintReportWorkflow(AgenticWorkflow):
 
     def get_tool_fns(self, ctx: WorkflowContext) -> dict[str, Callable[..., Awaitable[dict]]]:
         return {
-            "run_lint":        functools.partial(tool_run_lint, ctx),
+            # "Run lint and report" means the whole lint, as the CLI runs it.
+            "run_lint":        functools.partial(tool_run_lint, ctx, adversarial=True),
             "get_lint_report": functools.partial(tool_get_lint_report, ctx),
         }
 
@@ -184,7 +199,7 @@ class LintReportWorkflow(AgenticWorkflow):
         import datetime
 
         # ── Step 1: run lint ──────────────────────────────────────────────────
-        lint_result = await tool_run_lint(ctx)
+        lint_result = await tool_run_lint(ctx, adversarial=True)
         lint_error = lint_result.get("error")
         lint_status = lint_result.get("status", "")
         if lint_error or lint_status in ("failed", "timeout"):
@@ -224,6 +239,9 @@ class LintReportWorkflow(AgenticWorkflow):
             f"- Contradictions: {contradictions_resolved} resolved, "
             f"{contradictions_flagged} flagged"
         )
+        held: list[dict] = report.get("held_pages", [])
+        if held:
+            summary_lines.append(f"- Held by the adversarial check: {len(held)}")
         if broken_citations:
             summary_lines.append(f"- Broken citations: {broken_citations}")
         parts.append("\n".join(summary_lines))
@@ -241,6 +259,16 @@ class LintReportWorkflow(AgenticWorkflow):
         else:
             contra_lines.append("(none)")
         parts.append("\n".join(contra_lines))
+
+        # Held pages — only when there are any
+        if held:
+            held_lines = ["**Held by the Adversarial Check**"]
+            for item in held:
+                n = item.get("warning_count", 0)
+                label = "warning" if n == 1 else "warnings"
+                held_lines.append(f"- [[{item['slug']}]]  ({n} {label})")
+            held_lines += ["", _HELD_ADVICE]
+            parts.append("\n".join(held_lines))
 
         # Adversarial warnings
         warned: list[dict] = report.get("adversarial_warnings", [])

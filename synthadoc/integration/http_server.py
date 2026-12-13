@@ -794,6 +794,7 @@ async def _worker_loop(orch, session_state: dict, audit_db) -> None:
                         auto_resolve=auto_resolve, adversarial=adversarial,
                         lifecycle=lifecycle,
                         check_url_availability=check_url_availability,
+                        keep_warnings=job.payload.get("keep_warnings", False),
                     )
                 elif job.operation == "scaffold":
                     domain = job.payload.get("domain", "")
@@ -2726,8 +2727,18 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
     @app.get("/candidates")
     async def candidates_list():
         cd = _cand_dir()
-        pages = sorted(cd.glob("*.md")) if cd.exists() else []
-        return [_cand_summary(p, _cand_front(p)[0]) for p in pages]
+
+        def _list() -> list[dict]:
+            found = []
+            for p in sorted(cd.glob("*.md")) if cd.exists() else []:
+                try:
+                    found.append(_cand_summary(p, _cand_front(p)[0]))
+                except FileNotFoundError:
+                    continue                    # decided on since the listing
+            return found
+
+        # Every page is read, and the console asks often: keep it off the event loop.
+        return await asyncio.to_thread(_list)
 
     @app.get("/candidates/{slug}")
     async def candidates_read(slug: str, request: Request):
@@ -2963,6 +2974,14 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
 
         counts.update(await asyncio.to_thread(_page_health_counts))
         return counts
+
+    @app.get("/lifecycle/drafts")
+    async def lifecycle_drafts():
+        """Pages waiting for lint to publish them. Separate from /lifecycle/status
+        because the console asks often, and this reads only what changed."""
+        from synthadoc.agents.lint_agent import LINT_SKIP_SLUGS
+        count = await asyncio.to_thread(app.state.orch._store.count_draft_pages, LINT_SKIP_SLUGS)
+        return JSONResponse(content={"count": count}, headers=_NO_STORE)
 
     @app.get("/lifecycle/events")
     async def lifecycle_events(

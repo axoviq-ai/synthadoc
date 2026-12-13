@@ -603,7 +603,8 @@ async def test_tool_run_lint_enqueues_job():
     assert result["status"] == "success"
     queue.enqueue.assert_called_once_with(
         "lint",
-        {"scope": "all", "auto_resolve": False, "adversarial": False, "lifecycle": True},
+        {"scope": "all", "auto_resolve": False, "adversarial": False,
+         "keep_warnings": True, "lifecycle": True},
         submitter=None,
     )
 
@@ -620,7 +621,8 @@ async def test_tool_run_lint_custom_scope():
     assert result["status"] == "success"
     queue.enqueue.assert_called_once_with(
         "lint",
-        {"scope": "page-a", "auto_resolve": False, "adversarial": False, "lifecycle": True},
+        {"scope": "page-a", "auto_resolve": False, "adversarial": False,
+         "keep_warnings": True, "lifecycle": True},
         submitter=None,
     )
 
@@ -1119,6 +1121,7 @@ async def test_tool_get_lint_report_returns_full_structure():
     orphan_page.content = "Another clean page."
     orphan_page.sources = []
     orphan_page.status = "contradicted"
+    orphan_page.contradiction_note = None
 
     def _read(slug):
         return warned_page if slug == "page-a" else orphan_page
@@ -1157,6 +1160,7 @@ async def test_tool_get_lint_report_surfaces_unresolved_note():
     page.content = "Disputed content."
     page.sources = []
     page.status = "contradicted"
+    page.contradiction_note = "A newer source disagrees."   # a source conflict, not a hold
     page.unresolved_note = (
         "Auto-resolve skipped: the adversarial check flagged 3 claim(s) on "
         "this page (threshold 2). Fix them, then run lint again."

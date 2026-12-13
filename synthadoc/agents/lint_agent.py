@@ -863,6 +863,23 @@ class LintAgent(BaseAgent):
             thin_min = int(getattr(getattr(self._cfg, "content_health", None), "thin_section_min_words", 50))
         refresh_wiki_health_issues(self._store, slugs=slugs, thin_section_min_words=thin_min, skip_slugs=LINT_SKIP_SLUGS)
 
+    def _clear_warnings(self, slugs: list[str]) -> None:
+        """Remove every page's adversarial warnings, and forget that those pages were
+        reviewed. Without the second step an unchanged page is never looked at again,
+        so its warnings, and any hold that rests on them, could not come back or lift."""
+        adv_cache = _load_adv_hash_cache(self._wiki_root)
+        forgotten = False
+        for slug in slugs:
+            if slug in LINT_SKIP_SLUGS:
+                continue
+            page = self._store.read_page(slug)
+            if page and page.lint_warnings:
+                page.lint_warnings = []
+                self._store.write_page(slug, page)
+                forgotten = adv_cache.pop(slug, None) is not None or forgotten
+        if forgotten:
+            _save_adv_hash_cache(self._wiki_root, adv_cache)
+
     async def _run_adversarial_pass(self, slugs: list[str]) -> tuple[list[dict], int, int]:
         """Concurrent adversarial review of all non-skip pages.
 
@@ -1352,6 +1369,7 @@ class LintAgent(BaseAgent):
         lifecycle: bool = True,
         check_url_availability: Optional[bool] = None,
         job_id: str = "system",
+        keep_warnings: bool = False,
     ) -> LintReport:
         """Public entry point.
 
@@ -1363,6 +1381,7 @@ class LintAgent(BaseAgent):
             scope=scope, slug=slug, auto_resolve=auto_resolve,
             adversarial=adversarial, lifecycle=lifecycle,
             check_url_availability=check_url_availability, job_id=job_id,
+            keep_warnings=keep_warnings,
         )
 
     def _safe_default(self) -> None:  # type: ignore[override]
@@ -1378,6 +1397,7 @@ class LintAgent(BaseAgent):
         lifecycle: bool = True,
         check_url_availability: Optional[bool] = None,
         job_id: str = "system",
+        keep_warnings: bool = False,
     ) -> LintReport:
         report = LintReport()
 
@@ -1586,13 +1606,9 @@ class LintAgent(BaseAgent):
                 report.adversarial_warnings = adv_warnings
                 report.tokens_used += adv_tokens
                 report.adversarial_demotions = adv_demotions
-            else:
+            elif not keep_warnings:
                 # --no-adversarial: clear stale lint_warnings from all pages
-                for slug in [s for s in slugs if s not in LINT_SKIP_SLUGS]:
-                    page = self._store.read_page(slug)
-                    if page and page.lint_warnings:
-                        page.lint_warnings = []
-                        self._store.write_page(slug, page)
+                self._clear_warnings(slugs)
 
         if scope == "all":
             await self._emit_progress({"phase": "content_health", "message": "Scanning content health..."})

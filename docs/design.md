@@ -854,6 +854,7 @@ Note: BM25 IDF requires a minimum of 3 documents in the corpus for non-zero scor
 | `GET`    | `/health`                                    | —                                                                                 | `{status: "ok"}`                                                                                                                                                  |
 | `GET`    | `/provenance/citations` _(v0.5.0)_           | `?page=<slug>&source=<file>&broken=<bool>&limit=N&offset=N&sort=<col>&order=<dir>` | `{total: int, citations: [CitationRow]}`                                                                                                                          |
 | `GET`    | `/lifecycle/status` _(v0.6.0)_               | —                                                                                 | `{draft: int, active: int, contradicted: int, stale: int, archived: int}`                                                                                         |
+| `GET`    | `/lifecycle/drafts`                          | —                                                                                 | `{count: int}`: draft pages in `wiki/`, staged candidates not included                                                                                           |
 | `GET`    | `/lifecycle/events` _(v0.6.0)_               | `?slug=<slug>&to_state=<state>&limit=N&offset=N`                                   | `{total: int, events: [LifecycleEvent]}`                                                                                                                          |
 | `POST`   | `/lifecycle/transition` _(v0.6.0)_           | `{slug: str, to_state: str, reason?: str}`                                         | `{slug, from_state, to_state, timestamp, cascade_links_removed_from: [str]}` _(cascade field added v1.0.2)_                                                       |
 | `GET`    | `/query/stream` _(v0.7.0)_                   | `?q=<question>&no_cache=<bool>&timeout_seconds=N` _(timeout added v0.8.0)_         | SSE stream of`data: <token>\n\n` events, terminated by `data: [DONE]\n\n`                                                                                         |
@@ -1133,6 +1134,7 @@ A user signs in with a name and password and stays signed in by cookie. API keys
 - **Plain HTTP.** Sign-in is refused unless the connection is HTTPS or comes from this machine; behind a proxy only HTTPS counts.
 - **Web console.** With authentication on, the console shows a sign-in screen, lets the user change the password and sign out, and keeps every tab of a browser on one user. It offers only the controls and suggestions the role can run; the server is what enforces it.
 - **Reviewing staged pages.** The console has a Review view for pages waiting in `wiki/candidates/`: whoever may ingest can read them; promoting and discarding need `operate`, apply to the text that was read, and are recorded in the audit log when they go through the server (the CLI's `candidates discard` deletes the file directly and is not recorded).
+- **Draft reminder.** A promoted page stays a draft until lint publishes it, and drafts are left out of queries and the graph. For roles that may run lint, the console shows how many drafts `wiki/` holds, and after a promotion suggests "run lint and report". In the suggested next step, drafts rank after contradicted, stale and orphan pages.
 - **Routes.** `/auth/login` (public), `/auth/logout`, `/auth/me`, `/auth/password`. Passwords, tokens and CSRF tokens never reach a log, error or URL.
 - **Known limits.** No cap on a user's live sessions, and the failure counters are in memory; both are revisited with rate limits.
 
@@ -2589,7 +2591,9 @@ The adversarial review runs as the final phase of every `synthadoc lint run`. Af
 
 Each `_adversarial_single` call prompts the adversarial model to act as a skeptical editor and return a JSON array of `{claim, concern}` objects. Results are capped at `adversarial_max_per_page` (default 3) per page. Failures are caught per-page — rate-limit errors and parse failures are stored as non-fatal warning entries and never abort the lint job.
 
-When `--no-adversarial` is passed to `lint run`, the adversarial phase is skipped entirely and any existing `lint_warnings` are cleared from all page frontmatter.
+When `--no-adversarial` is passed to `lint run`, the adversarial phase is skipped entirely and any existing `lint_warnings` are cleared from all page frontmatter. Pages whose warnings were cleared are reviewed again at the next full run.
+
+Only that flag clears warnings. From chat, "run lint and report" runs the full lint, adversarial review included; the lint that closes other maintenance workflows skips the review and leaves existing warnings in place. The chat report lists pages the adversarial gate holds under their own heading, not as contradictions.
 
 When `--no-lifecycle` is passed to `lint run`, all four lifecycle checks are skipped. Existing `page_states` and `lifecycle_events` records are not modified.
 
@@ -3990,7 +3994,7 @@ Triggered by phrases such as "run lint and show me the report" or "lint run". A 
 1. `run_lint` — enqueues a full lint pass; returns `{job_id}`
 2. `poll_job(job_id, timeout_seconds=300)` — waits for the lint job to reach a terminal state
 3. `get_lint_report` — reads the last recorded lint summary from the audit DB plus per-page frontmatter (contradicted state, adversarial warnings, orphan flag)
-4. Plain-text report: dangling links removed, orphan pages, contradictions, contradicted pages (with state-change date), adversarial warnings (slug + count), orphan slugs
+4. Plain-text report: dangling links removed, orphan pages, contradictions, contradicted pages (with state-change date), pages held by the adversarial check (listed apart), adversarial warnings (slug + count), orphan slugs
 
 ### Scaffold and report
 
@@ -4038,7 +4042,7 @@ Triggered by phrases such as "run scaffold" or "regenerate scaffold". A pre-LLM 
 | ----------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
 | `run_lint`        | Enqueues a full lint pass; returns`{job_id}`                                                                                       |
 | `poll_job`        | Waits for the lint job to reach a terminal state                                                                                   |
-| `get_lint_report` | Reads last lint summary from audit DB and per-page frontmatter; returns contradicted pages, adversarial warnings, and orphan slugs |
+| `get_lint_report` | Reads last lint summary from audit DB and per-page frontmatter; returns contradicted pages, held pages, adversarial warnings, and orphan slugs |
 
 **ScaffoldWorkflow** (scaffold and report):
 
