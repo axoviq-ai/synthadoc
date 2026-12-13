@@ -162,8 +162,17 @@ def test_a_delete_pending_file_outside_the_folder_is_still_refused(tmp_path, mon
         confined_path(elsewhere / ".shared.lock", root)
 
 
-@pytest.mark.skipif(os.name != "nt", reason="the delete-pending form is a Windows one")
 def test_a_lock_is_never_refused_while_other_threads_take_and_release_it(tmp_path):
+    """Real, unmocked race: filelock unlinks the lock file on release on every
+    platform (``UnixFileLock._release()`` and the Windows lock both do), so a
+    prober can observe the path transiently missing while another thread holds
+    or re-creates it. On Windows ``os.path.realpath()`` answers with the
+    hidden delete-pending form at that instant, which ``confined_path``'s
+    folder-based fallback must resolve correctly. On POSIX, ``realpath()``
+    already resolves a momentarily-missing path as the parent's real path plus
+    the name, with no special case needed — so this same stress run is a real
+    test of that default behaviour there too, not a skip-worthy Windows-only
+    concern."""
     import threading
     import time
     from filelock import FileLock
