@@ -2589,7 +2589,9 @@ The adversarial review runs as the final phase of every `synthadoc lint run`. Af
 
 Each `_adversarial_single` call prompts the adversarial model to act as a skeptical editor and return a JSON array of `{claim, concern}` objects. Results are capped at `adversarial_max_per_page` (default 3) per page. Failures are caught per-page — rate-limit errors and parse failures are stored as non-fatal warning entries and never abort the lint job.
 
-When `--no-adversarial` is passed to `lint run`, the adversarial phase is skipped entirely and any existing `lint_warnings` are cleared from all page frontmatter.
+When `--no-adversarial` is passed to `lint run`, the adversarial phase is skipped entirely and any existing `lint_warnings` are cleared from all page frontmatter. Pages whose warnings were cleared are reviewed again at the next full run.
+
+Only that flag clears warnings. From chat, "run lint and report" runs the full lint, adversarial review included; the lint that closes other maintenance workflows skips the review and leaves existing warnings in place. The chat report lists pages the adversarial gate holds under their own heading, not as contradictions.
 
 When `--no-lifecycle` is passed to `lint run`, all four lifecycle checks are skipped. Existing `page_states` and `lifecycle_events` records are not modified.
 
@@ -3990,7 +3992,7 @@ Triggered by phrases such as "run lint and show me the report" or "lint run". A 
 1. `run_lint` — enqueues a full lint pass; returns `{job_id}`
 2. `poll_job(job_id, timeout_seconds=300)` — waits for the lint job to reach a terminal state
 3. `get_lint_report` — reads the last recorded lint summary from the audit DB plus per-page frontmatter (contradicted state, adversarial warnings, orphan flag)
-4. Plain-text report: dangling links removed, orphan pages, contradictions, contradicted pages (with state-change date), adversarial warnings (slug + count), orphan slugs
+4. Plain-text report: dangling links removed, orphan pages, contradictions, contradicted pages (with state-change date), pages held by the adversarial check (listed apart), adversarial warnings (slug + count), orphan slugs
 
 ### Scaffold and report
 
@@ -4038,7 +4040,7 @@ Triggered by phrases such as "run scaffold" or "regenerate scaffold". A pre-LLM 
 | ----------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
 | `run_lint`        | Enqueues a full lint pass; returns`{job_id}`                                                                                       |
 | `poll_job`        | Waits for the lint job to reach a terminal state                                                                                   |
-| `get_lint_report` | Reads last lint summary from audit DB and per-page frontmatter; returns contradicted pages, adversarial warnings, and orphan slugs |
+| `get_lint_report` | Reads last lint summary from audit DB and per-page frontmatter; returns contradicted pages, held pages, adversarial warnings, and orphan slugs |
 
 **ScaffoldWorkflow** (scaffold and report):
 

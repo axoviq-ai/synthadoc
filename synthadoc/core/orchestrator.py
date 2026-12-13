@@ -828,7 +828,8 @@ class Orchestrator:
     async def _run_lint(self, job_id: str, scope: str = "all", slug: Optional[str] = None,
                         auto_resolve: bool = False,
                         adversarial: bool = True, lifecycle: bool = True,
-                        check_url_availability: Optional[bool] = None) -> None:
+                        check_url_availability: Optional[bool] = None,
+                        keep_warnings: bool = False) -> None:
         from synthadoc.agents.lint_agent import LintAgent
         try:
             adv_provider = make_provider("adversarial", self._cfg) if adversarial else None

@@ -794,6 +794,7 @@ async def _worker_loop(orch, session_state: dict, audit_db) -> None:
                         auto_resolve=auto_resolve, adversarial=adversarial,
                         lifecycle=lifecycle,
                         check_url_availability=check_url_availability,
+                        keep_warnings=job.payload.get("keep_warnings", False),
                     )
                 elif job.operation == "scaffold":
                     domain = job.payload.get("domain", "")
