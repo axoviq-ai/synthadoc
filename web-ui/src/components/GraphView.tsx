@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, useCallback } from "react";
 import * as d3 from "d3";
 import { GraphSidebar } from "./GraphSidebar";
+import { apiFetch } from "../auth/apiFetch";
 
 const CLUSTER_COLORS = [
     "#4e79a7","#f28e2b","#e15759","#76b7b2","#59a14f",
@@ -270,7 +271,7 @@ export function GraphView({ onAskQuery }: { onAskQuery: (q: string, hints: strin
     const filteredCountRef = useRef(0);  // node count after filter; read by highlight effect
 
     const loadPages = useCallback(async (url: string) => {
-        const r = await fetch(url, { cache: "no-store" });
+        const r = await apiFetch(url, { cache: "no-store" });
         if (!r.ok) { setStatus("error"); return; }
         const data = await r.json();
         setNodes(data.nodes);
@@ -283,7 +284,7 @@ export function GraphView({ onAskQuery }: { onAskQuery: (q: string, hints: strin
     // large ones open on the cluster overview.
     const fetchGraph = useCallback(async () => {
         try {
-            const r = await fetch("/graph?view=clusters", { cache: "no-store" });
+            const r = await apiFetch("/graph?view=clusters", { cache: "no-store" });
             if (!r.ok) { setStatus("error"); return; }
             const data = await r.json();
             if (data.status === "computing") {

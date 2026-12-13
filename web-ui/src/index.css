@@ -1174,3 +1174,49 @@ text.node-label { fill: var(--graph-label-fill); stroke: var(--graph-label-strok
     80%  { opacity: 1; }
     100% { opacity: 0; }
 }
+
+/* Sign-in (step 11) */
+.auth-app { display: contents; }
+.auth-screen {
+    position: fixed; inset: 0; z-index: 100;
+    display: flex; align-items: center; justify-content: center;
+    padding: 16px; overflow: auto;
+    background: var(--bg-page); color: var(--text-primary);
+}
+.auth-overlay { background: var(--sidebar-overlay); }
+.auth-card {
+    display: flex; flex-direction: column; gap: 12px;
+    width: min(360px, 100%); margin: auto; padding: 24px;
+    background: var(--bg-card); border: 1px solid var(--border-color); border-radius: 12px;
+}
+.auth-card h1 { margin: 0; font-size: 1.2rem; }
+.auth-card p { margin: 0; }
+.auth-card label { display: flex; flex-direction: column; gap: 4px; font-size: 0.85rem; }
+.auth-card input {
+    padding: 8px 10px; font: inherit; color: var(--text-primary);
+    background: var(--bg-secondary); border: 1px solid var(--border-strong); border-radius: 8px;
+}
+.auth-card button {
+    padding: 8px 12px; font: inherit; cursor: pointer; color: var(--text-primary);
+    background: transparent; border: 1px solid var(--border-strong); border-radius: 8px;
+}
+.auth-card button.auth-primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.auth-card button:disabled { opacity: 0.5; cursor: default; }
+/* Fixed: #root is a row, so a banner in the flow would become a column beside the app. */
+.auth-notice {
+    position: fixed; top: 0; left: 0; right: 0; z-index: 99;
+    text-align: center; background: var(--bg-card); border-bottom: 1px solid var(--border-color);
+}
+.auth-hint { color: var(--text-muted); font-size: 0.8rem; }
+.auth-error { color: #ef4444; }
+.account-menu {
+    display: flex; flex-wrap: wrap; gap: 6px; align-items: center;
+    padding: 0.6rem 1rem; border-top: 1px solid var(--border-subtle);
+}
+.account-who { display: flex; flex: 1 0 100%; gap: 8px; align-items: baseline; min-width: 0; }
+.account-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.account-role { color: var(--text-muted); font-size: 0.75rem; }
+.account-menu button {
+    padding: 3px 8px; font: inherit; font-size: 0.75rem; cursor: pointer; color: var(--text-secondary);
+    background: transparent; border: 1px solid var(--border-strong); border-radius: 6px;
+}

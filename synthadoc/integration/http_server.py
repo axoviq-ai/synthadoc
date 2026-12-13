@@ -1413,6 +1413,15 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
         return {"scopes": principal.scopes, "show_server_paths": principal.has_scope("admin"),
                 "owner": principal.subject}
 
+    def _offered(hints: list[str], scopes: frozenset[str], mode: str, start: int = 0) -> list[str]:
+        """The suggestions this caller may run (step 11). Chat refuses the rest anyway."""
+        from synthadoc.agents.hint_scopes import visible_hints
+        return visible_hints(hints, scopes, mode, start)
+
+    def _caller_scopes(request: Request) -> frozenset[str]:
+        principal = principal_of(request.scope)
+        return principal.scopes if principal else frozenset()
+
     def _cache_model(model: str, rights: dict) -> str:
         """An answer that may name server paths must not be served from the cache to a
         caller who may not see them."""
@@ -1769,7 +1778,8 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
                             )
                     except _asyncio.CancelledError:
                         return  # server shutdown or client disconnect — stop cleanly
-                    events.append({"event": "done", "data": {"next_hints": next_hints}})
+                    events.append({"event": "done", "data": {
+                        "next_hints": _offered(next_hints, rights["scopes"], session_mode, new_cursor)}})
                     for evt in events:
                         yield f"event: {evt['event']}\ndata: {_json.dumps(evt['data'])}\n\n"
                 return StreamingResponse(_cached_stream(), media_type="text/event-stream")
@@ -1862,7 +1872,11 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
                                     citations=citations or None,
                                     gap_suggestions=_suggested_searches if _knowledge_gap else None,
                                 )
-                            done_payload = {**evt["data"], "next_hints": next_hints}
+                            done_payload = {**evt["data"], "next_hints": _offered(
+                                next_hints, rights["scopes"], session_mode, new_cursor)}
+                            # Always a maintenance step, and every workflow needs operate.
+                            if "operate" not in rights["scopes"]:
+                                done_payload.pop("pre_prompt", None)
                             yield f"event: done\ndata: {_json.dumps(done_payload)}\n\n"
                             continue
                         yield f"event: {evt['event']}\ndata: {_json.dumps(evt['data'])}\n\n"
@@ -1949,7 +1963,8 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
         return {
             "session_id": session_id,
             "mode": mode,
-            "initial_hints": HintEngine.initial_hints(mode, context=summary),
+            "initial_hints": _offered(HintEngine.initial_hints(mode, context=summary),
+                                      _creator.scopes, mode),
             "wiki_name": wiki_root.name,
             "display_name": resolve_display_name(orch._cfg, wiki_root),
         }
@@ -1983,9 +1998,9 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
         return messages
 
     @app.get("/hints")
-    async def get_hints(mode: str = "POWER_USER"):
+    async def get_hints(request: Request, mode: str = "POWER_USER"):
         from synthadoc.agents.hint_engine import HintEngine
-        return {"hints": HintEngine.initial_hints(mode)}
+        return {"hints": _offered(HintEngine.initial_hints(mode), _caller_scopes(request), mode)}
 
     @app.get("/graph")
     async def get_graph(view: Optional[str] = None, cluster: Optional[int] = None):

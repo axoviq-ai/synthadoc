@@ -1,0 +1,86 @@
+// @vitest-environment happy-dom
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 Peter White / axoviq.com
+import { describe, it, expect, vi, afterEach } from "vitest";
+import { render, screen, cleanup, fireEvent, waitFor } from "@testing-library/react";
+import type { ReactNode } from "react";
+import { AuthContext, type Auth } from "./authContext";
+import { AccountMenu } from "./AccountMenu";
+import { GraphSidebar } from "../components/GraphSidebar";
+import { MessageBubble } from "../components/MessageBubble";
+import App from "../App";
+import type { Me } from "./authApi";
+
+const SCOPES: Record<string, string[]> = {
+    viewer: ["read"], contributor: ["read", "write"], operator: ["operate", "read", "write"],
+};
+const user = (role: string): Me => ({ name: "ann", role, scopes: SCOPES[role], mustChangePassword: false });
+
+function within(me: Me | null, node: ReactNode, extra: Partial<Auth> = {}) {
+    const auth: Auth = { me, signOut: async () => {}, openPasswordForm: () => {}, ...extra };
+    return render(<AuthContext.Provider value={auth}>{node}</AuthContext.Provider>);
+}
+
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+
+// who, may they ingest, may they run maintenance
+const ROWS: [string, Me | null, boolean, boolean][] = [
+    ["viewer", user("viewer"), false, false],
+    ["contributor", user("contributor"), true, false],
+    ["operator", user("operator"), true, true],
+    ["no enforcement", null, true, true],
+];
+
+describe.each(ROWS)("%s", (_name, me, mayIngest, mayMaintain) => {
+    it("graph sidebar: the maintenance block", () => {
+        within(me, <GraphSidebar node={{ slug: "a", title: "A", type: "concept", state: "active", cluster_id: 0 }}
+                                 clusterColor="#000" clusterName="c" edges={[]} totalNodes={1}
+                                 onAsk={vi.fn()} onClose={vi.fn()} />);
+        expect(screen.queryByText("↻ Re-ingest this page") !== null).toBe(mayMaintain);
+        expect(screen.queryByText("⚑ Scan for broken wikilinks") !== null).toBe(mayMaintain);
+        expect(screen.queryByText("Maintenance:") !== null).toBe(mayMaintain);
+        expect(screen.getByText("Ask about this →")).toBeDefined();
+    });
+
+    it("knowledge gap: the suggestions stay, the button needs write", () => {
+        within(me, <MessageBubble msg={{ id: "1", role: "assistant", text: "t",
+                                         gapSuggestions: ["https://example.com/x"] }} />);
+        expect(screen.getByTitle("https://example.com/x")).toBeDefined();
+        expect(document.querySelector(".gap-enrich-btn") !== null).toBe(mayIngest);
+        expect(screen.queryByText(/Click to ingest/) !== null).toBe(mayIngest);
+    });
+
+    it("the maintenance pre-fill is only asked for with operate", async () => {
+        const urls: string[] = [];
+        vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+            urls.push(url);
+            const body = url === "/sessions"
+                ? { session_id: "s", mode: "POWER_USER", initial_hints: [] }
+                : url.startsWith("/sessions?") ? [] : {};
+            return new Response(JSON.stringify(body));
+        }));
+        within(me, <App />);
+        await waitFor(() => expect(urls).toContain("/sessions"));
+        await new Promise((r) => setTimeout(r, 20));
+        expect(urls.includes("/lifecycle/status")).toBe(mayMaintain);
+    });
+});
+
+describe("account menu", () => {
+    it("is absent without a user", () => {
+        const { container } = within(null, <AccountMenu />);
+        expect(container.textContent).toBe("");
+    });
+
+    it("names the user and role, and offers password and sign out", () => {
+        const signOut = vi.fn(async () => {});
+        const openPasswordForm = vi.fn();
+        within(user("viewer"), <AccountMenu />, { signOut, openPasswordForm });
+        expect(screen.getByText("ann")).toBeDefined();
+        expect(screen.getByText("viewer")).toBeDefined();
+        fireEvent.click(screen.getByRole("button", { name: "Change password" }));
+        fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+        expect(openPasswordForm).toHaveBeenCalledTimes(1);
+        expect(signOut).toHaveBeenCalledTimes(1);
+    });
+});

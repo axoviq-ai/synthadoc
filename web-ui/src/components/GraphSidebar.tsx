@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 William Johnason / axoviq.com
 import { useState } from "react";
+import { useCan } from "../auth/authContext";
 
 interface GraphNode { slug: string; title: string; type: string; state: string; cluster_id: number; degree?: number; }
 interface GraphEdge { from: string; to: string; weight: number; }
@@ -67,6 +68,7 @@ function generateHints(node: GraphNode): string[] {
 
 export function GraphSidebar({ node, clusterColor, clusterName, edges, totalNodes, onAsk, onClose }: Props) {
     const [showInfo, setShowInfo] = useState(false);
+    const mayMaintain = useCan("operate");          // each of these runs a workflow
 
     if (!node) return null;
 
@@ -138,30 +140,32 @@ export function GraphSidebar({ node, clusterColor, clusterName, edges, totalNode
                 ))}
             </div>
 
-            <div className="graph-sidebar-maintenance">
-                <p className="graph-sidebar-hint-label">Maintenance:</p>
-                <button
-                    className="graph-hint-chip graph-hint-chip--maintenance"
-                    onClick={() => onAsk(`scan for broken wikilinks --slug ${node.slug}`, [])}
-                    title="Check this page for dead [[wikilinks]] pointing to non-existent pages"
-                >
-                    ⚑ Scan for broken wikilinks
-                </button>
-                <button
-                    className="graph-hint-chip graph-hint-chip--maintenance"
-                    onClick={() => onAsk(`run orphan resolver --slug ${node.slug}`, [])}
-                    title="Check whether this page has any incoming wikilinks from other active pages"
-                >
-                    ◎ Check orphan status
-                </button>
-                <button
-                    className="graph-hint-chip graph-hint-chip--maintenance"
-                    onClick={() => onAsk(`Re-ingest the ${node.slug} page`, [])}
-                    title="Re-fetch and re-process this page's source document"
-                >
-                    ↻ Re-ingest this page
-                </button>
-            </div>
+            {mayMaintain && (
+                <div className="graph-sidebar-maintenance">
+                    <p className="graph-sidebar-hint-label">Maintenance:</p>
+                    <button
+                        className="graph-hint-chip graph-hint-chip--maintenance"
+                        onClick={() => onAsk(`scan for broken wikilinks --slug ${node.slug}`, [])}
+                        title="Check this page for dead [[wikilinks]] pointing to non-existent pages"
+                    >
+                        ⚑ Scan for broken wikilinks
+                    </button>
+                    <button
+                        className="graph-hint-chip graph-hint-chip--maintenance"
+                        onClick={() => onAsk(`run orphan resolver --slug ${node.slug}`, [])}
+                        title="Check whether this page has any incoming wikilinks from other active pages"
+                    >
+                        ◎ Check orphan status
+                    </button>
+                    <button
+                        className="graph-hint-chip graph-hint-chip--maintenance"
+                        onClick={() => onAsk(`Re-ingest the ${node.slug} page`, [])}
+                        title="Re-fetch and re-process this page's source document"
+                    >
+                        ↻ Re-ingest this page
+                    </button>
+                </div>
+            )}
 
             <button
                 className="graph-sidebar-ask-btn"

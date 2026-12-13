@@ -19,6 +19,16 @@ EXPLORER: SessionMode = "EXPLORER"
 HEALTH_CHECK: SessionMode = "HEALTH_CHECK"
 POWER_USER: SessionMode = "POWER_USER"
 
+# Chips for a wiki that needs attention, by the health count that raises them, most urgent first.
+HEALTH_HINTS: dict[str, str] = {
+    "contradicted": "Run contradiction resolver",
+    "stale": "Re-ingest stale pages",
+    "orphan": "Run orphan resolver",
+    "broken_wikilinks": "Scan for broken wikilinks",
+    "broken_citations": "Fix broken citations",
+    "content_health": "Run content health resolver",
+}
+
 # ── bundled defaults (hints.json shipped alongside this module) ───────────────
 
 _BUNDLED_HINTS = Path(__file__).parent / "hints.json"
@@ -299,19 +309,7 @@ class HintEngine:
         """
         pool = HintEngine.build_pool(mode)
         if context:
-            priority: list[str] = []
-            if context.get("contradicted", 0) > 0:
-                priority.append("Run contradiction resolver")
-            if context.get("stale", 0) > 0:
-                priority.append("Re-ingest stale pages")
-            if context.get("orphan", 0) > 0:
-                priority.append("Run orphan resolver")
-            if context.get("broken_wikilinks", 0) > 0:
-                priority.append("Scan for broken wikilinks")
-            if context.get("broken_citations", 0) > 0:
-                priority.append("Fix broken citations")
-            if context.get("content_health", 0) > 0:
-                priority.append("Run content health resolver")
+            priority = [hint for key, hint in HEALTH_HINTS.items() if context.get(key, 0) > 0]
             if priority:
                 seen = set(priority)
                 extras = [h for h in pool if h not in seen]

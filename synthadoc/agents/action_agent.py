@@ -66,6 +66,18 @@ _ROUTED_PAT = "|".join(
     if wf.MATCH_RE is not None
 )
 
+# Offered after a workflow ran out of tokens, under the advice to raise the limit.
+TOKEN_LIMIT_HINTS = ("Run lint and report", "Run orphan resolver")
+
+
+def routed_workflow_name(text: str) -> str | None:
+    """The workflow chat runs for *text* without asking the model, or ``None``."""
+    for wf_cls in ROUTED_WORKFLOWS:
+        if wf_cls.MATCH_RE and wf_cls.MATCH_RE.search(text):
+            return wf_cls.NAME
+    return "ingest-lint" if _SLUG_REINGEST_RE.search(text) else None
+
+
 _SCHEDULE_CRON_PROMPT = (
     "What schedule should this run on? (e.g. 'every night at 9 PM', 'daily at 6 AM')"
 )
@@ -325,7 +337,7 @@ def _refusal(needed: str | None) -> str:
     """Why chat will not run this. Names the missing scope; never cached."""
     if needed is None:
         return "**Not permitted.** This action is not available through chat."
-    return (f"**Not permitted.** Your key cannot run this action; it needs the {needed} scope. "
+    return (f"**Not permitted.** Your role cannot run this action; it needs the {needed} scope. "
             "Ask someone whose role includes it.")
 
 
@@ -775,8 +787,7 @@ class ActionAgent(BaseAgent):
                         _recommended = _workflow_max_tokens * 2
                         _done_data["next_hints"] = [
                             f"Increase workflow_max_tokens to {_recommended}",
-                            "Run lint and report",
-                            "Run orphan resolver",
+                            *TOKEN_LIMIT_HINTS,
                         ]
                     # When the workflow hit its tool-call budget or ended with
                     # incomplete work (skipped / unresolved items), inject the

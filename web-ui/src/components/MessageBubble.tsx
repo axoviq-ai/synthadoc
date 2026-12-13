@@ -7,6 +7,8 @@ import { markdownPlugins } from "../markdownPlugins";
 import { markdownComponents } from "../markdownComponents";
 import type { Message } from "../useQueryStream";
 import { JOB, ENRICH, ENRICH_LABEL, type EnrichState } from "../jobStatus";
+import { apiFetch, errorText } from "../auth/apiFetch";
+import { useCan } from "../auth/authContext";
 
 interface Props { msg: Message; wikiName?: string; maxResults?: number; onChipClick?: (value: string) => void; }
 
@@ -27,6 +29,7 @@ type ChildProgress = { done: number; total: number };
 
 function GapCallout({ suggestions, wikiName, maxResults }: { suggestions: string[]; wikiName?: string; maxResults?: number }) {
     const [copied, setCopied] = useState(false);
+    const mayIngest = useCan("write");
     const [enrichStates, setEnrichStates] = useState<EnrichState[]>(() => suggestions.map(() => ENRICH.IDLE));
     const [jobIds, setJobIds] = useState<(string | null)[]>(() => suggestions.map(() => null));
     const [jobReasons, setJobReasons] = useState<(string | null)[]>(() => suggestions.map(() => null));
@@ -63,7 +66,7 @@ function GapCallout({ suggestions, wikiName, maxResults }: { suggestions: string
         setChildProgress(prev => { const next = [...prev]; next[idx] = { done: 0, total: childIds.length }; return next; });
         const id = setInterval(async () => {
             try {
-                const r = await fetch("/jobs", { cache: "no-store" });
+                const r = await apiFetch("/jobs", { cache: "no-store" });
                 if (!r.ok) return;
                 const allJobs: Array<{ id: string; status: string; error?: string | null; result?: Record<string, string[]> }> = await r.json();
                 const children = allJobs.filter(j => childSet.has(j.id));
@@ -100,7 +103,7 @@ function GapCallout({ suggestions, wikiName, maxResults }: { suggestions: string
     const startPolling = (jobId: string, idx: number) => {
         const id = setInterval(async () => {
             try {
-                const r = await fetch(`/jobs/${jobId}`, { cache: "no-store" });
+                const r = await apiFetch(`/jobs/${jobId}`, { cache: "no-store" });
                 if (!r.ok) return;
                 const job = await r.json();
                 if (job.status === JOB.COMPLETED) {
@@ -144,13 +147,13 @@ function GapCallout({ suggestions, wikiName, maxResults }: { suggestions: string
         try {
             const body: Record<string, unknown> = { source, force };
             if (!_IS_URL.test(s) && maxResults !== undefined) body.max_results = maxResults;
-            const resp = await fetch("/jobs/ingest", {
+            const resp = await apiFetch("/jobs/ingest", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify(body),
             });
             if (!resp.ok) {
-                setTerminal(idx, ENRICH.ERROR, `HTTP ${resp.status}`);
+                setTerminal(idx, ENRICH.ERROR, errorText(resp));
                 return;
             }
             const { job_id } = await resp.json();
@@ -165,7 +168,7 @@ function GapCallout({ suggestions, wikiName, maxResults }: { suggestions: string
         <div className="bubble-gap-callout">
             <p className="gap-title">💡 Knowledge Gap Detected</p>
             <p className="gap-text">
-                Your wiki doesn't have enough on this topic yet. Click to ingest:
+                Your wiki doesn't have enough on this topic yet. {mayIngest ? "Click to ingest:" : "Suggested sources:"}
             </p>
             <ul className="gap-suggestions">
                 {suggestions.map((s, i) => {
@@ -193,18 +196,20 @@ function GapCallout({ suggestions, wikiName, maxResults }: { suggestions: string
                                 <code className="gap-suggestion-cmd" title={s}>
                                     {isUrl ? shortUrl(s) : s}
                                 </code>
-                                <button
-                                    className={`gap-enrich-btn gap-enrich-${state}`}
-                                    onClick={() => handleEnrich(s, i)}
-                                    disabled={state !== ENRICH.IDLE}
-                                    title={state === ENRICH.LOADING ? loadingTip : undefined}
-                                >
-                                    {state === ENRICH.IDLE    ? (isUrl ? ENRICH_LABEL.BTN_IDLE_URL : ENRICH_LABEL.BTN_IDLE_SEARCH) :
-                                     state === ENRICH.LOADING ? loadingLabel :
-                                     state === ENRICH.DONE    ? doneLabel :
-                                     state === ENRICH.SKIPPED ? (isPermBlocked(reason) ? ENRICH_LABEL.BTN_BLOCKED : ENRICH_LABEL.BTN_SKIPPED)
-                                                              : ENRICH_LABEL.BTN_ERROR}
-                                </button>
+                                {mayIngest && (
+                                    <button
+                                        className={`gap-enrich-btn gap-enrich-${state}`}
+                                        onClick={() => handleEnrich(s, i)}
+                                        disabled={state !== ENRICH.IDLE}
+                                        title={state === ENRICH.LOADING ? loadingTip : undefined}
+                                    >
+                                        {state === ENRICH.IDLE    ? (isUrl ? ENRICH_LABEL.BTN_IDLE_URL : ENRICH_LABEL.BTN_IDLE_SEARCH) :
+                                         state === ENRICH.LOADING ? loadingLabel :
+                                         state === ENRICH.DONE    ? doneLabel :
+                                         state === ENRICH.SKIPPED ? (isPermBlocked(reason) ? ENRICH_LABEL.BTN_BLOCKED : ENRICH_LABEL.BTN_SKIPPED)
+                                                                  : ENRICH_LABEL.BTN_ERROR}
+                                    </button>
+                                )}
                             </div>
                             {jobIds[i] && (
                                 <div className="gap-job-id-row">

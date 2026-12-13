@@ -3815,3 +3815,13 @@ async def test_wiki_status_lists_adversarial_holds_apart(tmp_path):
         result = await agent.run("show wiki status")
     assert "| contradicted | 1 |" in result.message
     assert "held (adversarial check) | 1 |" in result.message
+
+
+def test_scope_refusal_speaks_of_the_role_not_a_key():
+    # Signed-in users see this too, and they hold no key.
+    from synthadoc.agents.action_agent import _refusal
+
+    assert _refusal("operate") == (
+        "**Not permitted.** Your role cannot run this action; it needs the operate scope. "
+        "Ask someone whose role includes it."
+    )

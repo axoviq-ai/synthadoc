@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 William Johnason / axoviq.com
 
+import { apiFetch, errorText } from "./auth/apiFetch";
+
 const BASE = "";  // same-origin; FastAPI serves at /query/stream etc.
 
 export interface SessionInfo {
@@ -88,25 +90,25 @@ export interface SessionMessage {
 }
 
 export async function createSession(): Promise<SessionInfo> {
-    const resp = await fetch(`${BASE}/sessions`, { method: "POST" });
-    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    const resp = await apiFetch(`${BASE}/sessions`, { method: "POST" });
+    if (!resp.ok) throw new Error(errorText(resp));
     return resp.json();
 }
 
 export async function listSessions(limit = 20): Promise<SessionSummary[]> {
-    const resp = await fetch(`${BASE}/sessions?limit=${limit}`, { cache: "no-store" });
-    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    const resp = await apiFetch(`${BASE}/sessions?limit=${limit}`, { cache: "no-store" });
+    if (!resp.ok) throw new Error(errorText(resp));
     return resp.json();
 }
 
 export async function getSessionMessages(sessionId: string): Promise<SessionMessage[]> {
-    const resp = await fetch(`${BASE}/sessions/${encodeURIComponent(sessionId)}/messages`);
-    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    const resp = await apiFetch(`${BASE}/sessions/${encodeURIComponent(sessionId)}/messages`);
+    if (!resp.ok) throw new Error(errorText(resp));
     return resp.json();
 }
 
 export async function getHints(mode: string): Promise<string[]> {
-    const resp = await fetch(`${BASE}/hints?mode=${encodeURIComponent(mode)}`);
+    const resp = await apiFetch(`${BASE}/hints?mode=${encodeURIComponent(mode)}`);
     if (!resp.ok) return [];
     const data = await resp.json();
     return data.hints ?? [];
@@ -127,8 +129,8 @@ export interface LifecycleStatus {
 }
 
 export async function getLifecycleStatus(): Promise<LifecycleStatus> {
-    const resp = await fetch(`${BASE}/lifecycle/status`, { cache: "no-store" });
-    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    const resp = await apiFetch(`${BASE}/lifecycle/status`, { cache: "no-store" });
+    if (!resp.ok) throw new Error(errorText(resp));
     return resp.json();
 }
 
@@ -143,12 +145,12 @@ export async function streamQuery(
     const params = new URLSearchParams({ q: question, session_id: sessionId });
     if (noCache) params.set("no_cache", "true");
     if (timeoutSeconds != null) params.set("timeout_seconds", String(timeoutSeconds));
-    const resp = await fetch(`${BASE}/query/stream?${params}`, {
+    const resp = await apiFetch(`${BASE}/query/stream?${params}`, {
         headers: { Accept: "text/event-stream" },
         signal,
     });
     if (!resp.ok || !resp.body) {
-        callbacks.onError(`HTTP ${resp.status}`);
+        callbacks.onError(errorText(resp));
         return;
     }
     const reader = resp.body.getReader();
@@ -284,8 +286,8 @@ export interface RegistryData {
 }
 
 export async function getRegistry(): Promise<RegistryData> {
-    const resp = await fetch("/registry", { cache: "no-store" });
-    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    const resp = await apiFetch("/registry", { cache: "no-store" });
+    if (!resp.ok) throw new Error(errorText(resp));
     return resp.json();
 }
 
@@ -306,12 +308,12 @@ export async function streamCrossWikiQuery(
     const params = new URLSearchParams({ q: question, session_id: sessionId });
     if (noCache) params.set("no_cache", "true");
     if (timeoutSeconds != null) params.set("timeout_seconds", String(timeoutSeconds));
-    const resp = await fetch(`/cross-wiki/query/stream?${params}`, {
+    const resp = await apiFetch(`/cross-wiki/query/stream?${params}`, {
         headers: { Accept: "text/event-stream" },
         signal,
     });
     if (!resp.ok || !resp.body) {
-        callbacks.onError(`HTTP ${resp.status}`);
+        callbacks.onError(errorText(resp));
         return;
     }
     const reader = resp.body.getReader();

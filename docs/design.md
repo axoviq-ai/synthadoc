@@ -1123,7 +1123,7 @@ People who will sign in to the web console are **users**, kept in `auth.db` besi
 
 > 🚧 **In progress (v1.6.0):** not yet available; may change before release.
 
-A user signs in with a name and password and stays signed in by cookie. API keys keep working unchanged, and `/mcp` stays bearer-only. The sign-in page is a later step; this is the server side.
+A user signs in with a name and password and stays signed in by cookie. API keys keep working unchanged, and `/mcp` stays bearer-only.
 
 - **Session.** `POST /auth/login` checks the password and starts a session: a random token whose hash only is kept in `auth.db`. A session ends after 12 hours without a request or 7 days in all, and at once when the user is disabled or the password changes, from the CLI too. The role is read on every request, so a role change applies on the next one.
 - **Cookie.** One cookie per wiki, `HttpOnly`, `SameSite=Strict`, host-only, `Secure` over HTTPS, ended when the browser closes. An `Authorization` header means keys only; the cookie never counts on `/mcp`.
@@ -1131,6 +1131,7 @@ A user signs in with a name and password and stays signed in by cookie. API keys
 - **Failures.** One `401` and one body for every sign-in failure. Repeated failures slow sign-in down (`429` with `Retry-After`) without ever locking an account, so nobody can lock the real user out.
 - **Temporary passwords.** A session whose user must change the password can reach only `/auth/me`, `/auth/password` and `/auth/logout`.
 - **Plain HTTP.** Sign-in is refused unless the connection is HTTPS or comes from this machine; behind a proxy only HTTPS counts.
+- **Web console.** With authentication on, the console shows a sign-in screen, lets the user change the password and sign out, and keeps every tab of a browser on one user. It offers only the controls and suggestions the role can run; the server is what enforces it.
 - **Routes.** `/auth/login` (public), `/auth/logout`, `/auth/me`, `/auth/password`. Passwords, tokens and CSRF tokens never reach a log, error or URL.
 - **Known limits.** No cap on a user's live sessions, and the failure counters are in memory; both are revisited with rate limits.
 

@@ -1,0 +1,341 @@
+// @vitest-environment happy-dom
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 Peter White / axoviq.com
+import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
+import { render, screen, cleanup, fireEvent, waitFor, act } from "@testing-library/react";
+import { useEffect } from "react";
+import { AuthGate } from "./AuthGate";
+import { useAuth } from "./authContext";
+import { apiFetch, setAuthSession } from "./apiFetch";
+
+const reply = (status: number, body: unknown = {}, headers: Record<string, string> = {}) =>
+    new Response(JSON.stringify(body), { status, headers });
+const me = (name = "ann", mustChange = false, csrf = "t") => reply(200, {
+    name, role: "viewer", scopes: ["read"], must_change_password: mustChange, csrf_token: csrf,
+});
+
+class FakeChannel {
+    static open: FakeChannel[] = [];
+    static posted: unknown[] = [];
+    onmessage: ((e: { data: unknown }) => void) | null = null;
+    constructor() { FakeChannel.open.push(this); }
+    postMessage(data: unknown) { FakeChannel.posted.push(data); }
+    close() { FakeChannel.open = FakeChannel.open.filter((c) => c !== this); }
+}
+const otherTabChanged = () => act(async () => { FakeChannel.open.at(-1)!.onmessage!({ data: "changed" }); });
+
+let calls: { url: string; init?: RequestInit }[] = [];
+type Answer = Response | Promise<Response>;
+function stubFetch(answers: Record<string, Answer[]>) {
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+        calls.push({ url, init });
+        const next = answers[url]?.shift();
+        if (!next) throw new Error(`offline: ${url}`);
+        return next;
+    }));
+}
+
+let mounts = 0;
+let unmounts = 0;
+function FakeApp() {
+    const { me: user, signOut, openPasswordForm } = useAuth();
+    useEffect(() => { mounts++; return () => { unmounts++; }; }, []);
+    return (
+        <div>
+            <p>app for {user?.name ?? "anyone"}</p>
+            <button onClick={() => { apiFetch("/status").catch(() => {}); }}>request</button>
+            <button onClick={() => { signOut(); }}>leave</button>
+            <button onClick={openPasswordForm}>password</button>
+        </div>
+    );
+}
+
+const show = () => render(<AuthGate><FakeApp /></AuthGate>);
+const type = (label: string, value: string) =>
+    fireEvent.change(screen.getByLabelText(label), { target: { value } });
+const changeTo = (current: string, next: string, again = next) => {
+    type("Current password", current);
+    type("New password", next);
+    type("New password again", again);
+    fireEvent.click(screen.getByRole("button", { name: "Change password" }));
+};
+const covered = () => screen.queryByRole("status", { name: "Checking your sign-in" });
+const appHidden = () => screen.getByText(/app for/).closest("[inert]") !== null;
+
+beforeEach(() => {
+    calls = []; mounts = 0; unmounts = 0; FakeChannel.open = []; FakeChannel.posted = [];
+    vi.stubGlobal("BroadcastChannel", FakeChannel);
+});
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.useRealTimers(); setAuthSession(null); });
+
+describe("what /auth/me answers", () => {
+    it("shows nothing of the app and asks nothing else until it answers", async () => {
+        let answer!: (r: Response) => void;
+        stubFetch({ "/auth/me": [new Promise<Response>((r) => { answer = r; })] });
+        show();
+        expect(screen.queryByText(/app for/)).toBeNull();
+        expect(calls.map((c) => c.url)).toEqual(["/auth/me"]);
+        await act(async () => answer(me()));
+        expect(screen.getByText("app for ann")).toBeDefined();
+    });
+
+    it("409: the app as it is, enforcement off", async () => {
+        stubFetch({ "/auth/me": [reply(409)] });
+        show();
+        expect(await screen.findByText("app for anyone")).toBeDefined();
+    });
+
+    it("401: sign-in, no app", async () => {
+        stubFetch({ "/auth/me": [reply(401)] });
+        show();
+        expect(await screen.findByRole("button", { name: "Sign in" })).toBeDefined();
+        expect(screen.queryByText(/app for/)).toBeNull();
+    });
+
+    it("429: the wait, and no retry before it ends", async () => {
+        vi.useFakeTimers();
+        stubFetch({ "/auth/me": [reply(429, {}, { "Retry-After": "7" }), me()] });
+        show();
+        await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+        const retry = screen.getByRole("button", { name: "Retry" }) as HTMLButtonElement;
+        expect(screen.getByText(/try again in 7 s/)).toBeDefined();
+        expect(retry.disabled).toBe(true);
+        await act(async () => { await vi.advanceTimersByTimeAsync(7000); });
+        expect(retry.disabled).toBe(false);
+        await act(async () => { fireEvent.click(retry); });
+        expect(screen.getByText("app for ann")).toBeDefined();
+    });
+
+    it("429 again: the second wait is kept too", async () => {
+        vi.useFakeTimers();
+        const limited = () => reply(429, {}, { "Retry-After": "7" });
+        stubFetch({ "/auth/me": [limited(), limited(), me()] });
+        show();
+        const retry = () => screen.getByRole("button", { name: "Retry" }) as HTMLButtonElement;
+        await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+        await act(async () => { await vi.advanceTimersByTimeAsync(7000); });
+        await act(async () => { fireEvent.click(retry()); });
+        expect(calls.filter((c) => c.url === "/auth/me").length).toBe(2);
+        expect(retry().disabled).toBe(true);
+        await act(async () => { await vi.advanceTimersByTimeAsync(7000); });
+        expect(retry().disabled).toBe(false);
+    });
+
+    it("anything else: an error with a retry, never the app", async () => {
+        stubFetch({ "/auth/me": [reply(500), me()] });
+        show();
+        fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
+        expect(await screen.findByText("app for ann")).toBeDefined();
+    });
+});
+
+describe("signing in", () => {
+    it("says what Synthadoc is, under the heading", async () => {
+        stubFetch({ "/auth/me": [reply(401)] });
+        show();
+        await screen.findByRole("button", { name: "Sign in" });
+        const heading = screen.getByRole("heading", { name: "Sign in to Synthadoc" });
+        expect(heading.nextElementSibling?.textContent).toBe(
+            "An open-source LLM knowledge compilation engine that turns raw documents into "
+            + "structured, local-first wikis.");
+    });
+
+    it("shows the failure, keeps the name, and sends one request per submit", async () => {
+        stubFetch({ "/auth/me": [reply(401)],
+                    "/auth/login": [reply(401, { detail: "Invalid user name or password" })] });
+        show();
+        await screen.findByRole("button", { name: "Sign in" });
+        type("User name", "zoë");
+        type("Password", "pässwörd 长");
+        const button = screen.getByRole("button", { name: "Sign in" });
+        await act(async () => { fireEvent.click(button); fireEvent.click(button); });
+        expect(screen.getByRole("alert").textContent).toBe("Invalid user name or password");
+        expect((screen.getByLabelText("User name") as HTMLInputElement).value).toBe("zoë");
+        const posts = calls.filter((c) => c.url === "/auth/login");
+        expect(posts.length).toBe(1);
+        expect(JSON.parse(String(posts[0].init?.body))).toEqual({ username: "zoë", password: "pässwörd 长" });
+    });
+
+    it("mounts the app and tells the other tabs", async () => {
+        stubFetch({ "/auth/me": [reply(401), me()], "/auth/login": [reply(200)] });
+        show();
+        await screen.findByRole("button", { name: "Sign in" });
+        type("User name", "ann");
+        type("Password", "secret words here");
+        fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+        expect(await screen.findByText("app for ann")).toBeDefined();
+        expect(FakeChannel.posted).toEqual(["changed"]);
+    });
+});
+
+describe("passwords and signing out", () => {
+    it("holds a temporary password at the change screen until it is changed", async () => {
+        stubFetch({ "/auth/me": [me("ann", true), me("ann", false, "t2")], "/auth/password": [reply(200)] });
+        show();
+        await screen.findByRole("button", { name: "Change password" });
+        expect(screen.queryByText(/app for/)).toBeNull();
+        expect(screen.getByRole("button", { name: "Sign out" })).toBeDefined();
+        changeTo("old words here", "new words here");
+        expect(await screen.findByText("app for ann")).toBeDefined();
+    });
+
+    it("checks the repeat and shows the server's refusal", async () => {
+        stubFetch({ "/auth/me": [me("ann", true)],
+                    "/auth/password": [reply(400, { detail: "Too common" })] });
+        show();
+        await screen.findByRole("button", { name: "Change password" });
+        changeTo("old words here", "new words here", "different");
+        expect(screen.getByRole("alert").textContent).toBe("The two new passwords are not the same");
+        expect(calls.some((c) => c.url === "/auth/password")).toBe(false);
+        changeTo("old words here", "new words here");
+        await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("Too common"));
+    });
+
+    it("changes it from inside the app without remounting", async () => {
+        stubFetch({ "/auth/me": [me(), me("ann", false, "t2")], "/auth/password": [reply(200)] });
+        show();
+        fireEvent.click(await screen.findByRole("button", { name: "password" }));
+        changeTo("old words here", "new words here");
+        await waitFor(() => expect(screen.queryByLabelText("Current password")).toBeNull());
+        expect([mounts, unmounts]).toEqual([1, 0]);
+    });
+
+    it("signs out, unmounting the app", async () => {
+        stubFetch({ "/auth/me": [me()], "/auth/logout": [reply(200)] });
+        show();
+        fireEvent.click(await screen.findByRole("button", { name: "leave" }));
+        expect(await screen.findByRole("button", { name: "Sign in" })).toBeDefined();
+        await waitFor(() => expect(unmounts).toBe(1));
+        expect(FakeChannel.posted).toEqual(["changed"]);
+    });
+
+    it("shows no failure for a double click on Sign out, and sends it once", async () => {
+        stubFetch({ "/auth/me": [me(), me()], "/auth/logout": [reply(200), reply(401)],
+                    "/auth/login": [reply(200)] });
+        show();
+        const button = await screen.findByRole("button", { name: "leave" });
+        await act(async () => { fireEvent.click(button); fireEvent.click(button); });
+        expect(calls.filter((c) => c.url === "/auth/logout").length).toBe(1);
+        expect(screen.queryByRole("alert")).toBeNull();
+    });
+
+    it("shows no failure when the session had already ended", async () => {
+        stubFetch({ "/auth/me": [me(), reply(401)], "/auth/logout": [reply(401)] });
+        show();
+        const button = await screen.findByRole("button", { name: "leave" });
+        await act(async () => { fireEvent.click(button); });
+        expect(screen.getByRole("button", { name: "Sign in" })).toBeDefined();
+        expect(screen.queryByRole("alert")).toBeNull();
+    });
+
+    it("says when signing out failed, above the app, and drops it at the next sign-in", async () => {
+        stubFetch({ "/auth/me": [me(), reply(401), me()], "/auth/logout": [reply(500, { detail: "Server error" })],
+                    "/status": [reply(401)], "/auth/login": [reply(200)] });
+        show();
+        const button = await screen.findByRole("button", { name: "leave" });
+        await act(async () => { fireEvent.click(button); });
+        const alert = screen.getByRole("alert");
+        expect(alert.textContent).toBe("Sign out failed: Server error");
+        expect(alert.closest(".auth-notice")).not.toBeNull();
+        await act(async () => { fireEvent.click(screen.getByRole("button", { name: "request" })); });
+        type("User name", "ann");
+        type("Password", "secret words here");
+        await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Sign in" })); });
+        expect(screen.queryByRole("alert")).toBeNull();
+    });
+
+    it("goes back to the open console when enforcement was turned off before Sign out", async () => {
+        stubFetch({ "/auth/me": [me(), reply(409)], "/auth/logout": [reply(409, { detail: "not enabled" })] });
+        show();
+        const button = await screen.findByRole("button", { name: "leave" });
+        await act(async () => { fireEvent.click(button); });
+        expect(await screen.findByText("app for anyone")).toBeDefined();
+        expect(screen.queryByRole("alert")).toBeNull();
+    });
+
+    it("shows sign-in when enforcement was turned on under an open page", async () => {
+        stubFetch({ "/auth/me": [reply(409), reply(401)], "/status": [reply(401)] });
+        show();
+        const button = await screen.findByRole("button", { name: "request" });
+        await act(async () => { fireEvent.click(button); });
+        expect(await screen.findByRole("button", { name: "Sign in" })).toBeDefined();
+        await waitFor(() => expect(unmounts).toBe(1));
+    });
+
+    it("returns to sign-in when a request is refused with 401", async () => {
+        stubFetch({ "/auth/me": [me(), reply(401)], "/status": [reply(401)] });
+        show();
+        fireEvent.click(await screen.findByRole("button", { name: "request" }));
+        expect(await screen.findByRole("button", { name: "Sign in" })).toBeDefined();
+        await waitFor(() => expect(unmounts).toBe(1));
+    });
+
+    it("keeps the app when a request fails on the network", async () => {
+        stubFetch({ "/auth/me": [me()] });
+        show();
+        const button = await screen.findByRole("button", { name: "request" });
+        await act(async () => { fireEvent.click(button); });
+        expect(screen.getByText("app for ann")).toBeDefined();
+    });
+});
+
+describe("another tab changed the session", () => {
+    async function mounted(...answers: Answer[]) {
+        stubFetch({ "/auth/me": [me(), ...answers] });
+        show();
+        await screen.findByText("app for ann");
+    }
+
+    it("covers the app until /auth/me confirms the same user, without remounting", async () => {
+        let answer!: (r: Response) => void;
+        await mounted(new Promise<Response>((r) => { answer = r; }));
+        await otherTabChanged();
+        expect(covered()).not.toBeNull();
+        expect(appHidden()).toBe(true);
+        await act(async () => answer(me("ann", false, "t2")));
+        expect(covered()).toBeNull();
+        expect(appHidden()).toBe(false);
+        expect([mounts, unmounts]).toEqual([1, 0]);
+    });
+
+    it("keeps a half-filled password form through another tab's change", async () => {
+        await mounted(me("ann", false, "t2"), me("bob", false, "t3"));
+        fireEvent.click(screen.getByRole("button", { name: "password" }));
+        type("Current password", "half typed");
+        await otherTabChanged();
+        expect((screen.getByLabelText("Current password") as HTMLInputElement).value).toBe("half typed");
+        await otherTabChanged();                      // someone else now: their form starts empty
+        expect(screen.queryByDisplayValue("half typed")).toBeNull();
+        expect(screen.getByText("app for bob")).toBeDefined();
+        expect(screen.queryByText("app for ann")).toBeNull();   // nothing of the old user stays
+    });
+
+    it("remounts for another user", async () => {
+        await mounted(me("bob", false, "t2"));
+        await otherTabChanged();
+        expect(screen.getByText("app for bob")).toBeDefined();
+        expect([mounts, unmounts]).toEqual([2, 1]);
+    });
+
+    it.each([[429], [500]])("stays covered when the re-check fails with %i", async (status) => {
+        await mounted(reply(status, {}, { "Retry-After": "5" }), me());
+        await otherTabChanged();
+        expect(covered()).not.toBeNull();
+        expect(appHidden()).toBe(true);
+        expect(screen.getByRole("button", { name: "Retry" })).toBeDefined();
+    });
+
+    it("shows sign-in when there is no session any more", async () => {
+        await mounted(reply(401));
+        await otherTabChanged();
+        expect(screen.getByRole("button", { name: "Sign in" })).toBeDefined();
+    });
+
+    it("leaves the forced-change screen when the password was changed there", async () => {
+        stubFetch({ "/auth/me": [me("ann", true), me("ann", false, "t2")] });
+        show();
+        await screen.findByRole("button", { name: "Change password" });
+        await otherTabChanged();
+        expect(screen.getByText("app for ann")).toBeDefined();
+    });
+});

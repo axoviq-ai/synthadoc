@@ -3,6 +3,7 @@
 import { useState, useEffect } from "react";
 import sidebarBg from "../assets/sidebar-bg.png";
 import type { SessionSummary } from "../useSessions";
+import { AccountMenu } from "../auth/AccountMenu";
 
 function formatRelativeTime(ts: string): string {
     const ms = new Date(ts.includes("T") ? ts : ts + "Z").getTime();
@@ -122,6 +123,8 @@ export function Sidebar({ wikiName, connected, sessions, activeSessionId, onSele
                     })}
                 </ul>
             </section>
+
+            <AccountMenu />
 
             <div className="sidebar-footer">
                 <a
