@@ -198,6 +198,8 @@ class WikiStorage:
         self._root.mkdir(parents=True, exist_ok=True)
         self._locks: dict[str, threading.Lock] = {}
         self._locks_meta = threading.Lock()
+        # slug -> (mtime_ns, size, is a draft), so polling only re-reads changed pages
+        self._draft_cache: dict[str, tuple[int, int, bool]] = {}
 
     @staticmethod
     def _check_slug(slug: str) -> None:
@@ -377,6 +379,30 @@ class WikiStorage:
             page = self.read_page(slug)
             if page is not None and page.status == LifecycleState.ACTIVE and page.orphan:
                 count += 1
+        return count
+
+    def count_draft_pages(self, skip: frozenset[str] = frozenset()) -> int:
+        """Count pages in wiki/ whose status is draft. Staged pages in
+        wiki/candidates/ are not included, nor are slugs in *skip*.
+
+        The page's own status is what lint reads, so it is what counts here: a
+        page promoted from candidates may have no lifecycle record yet.
+        """
+        count = 0
+        for slug in self.list_pages():
+            if slug in skip:
+                continue
+            try:
+                stat = (self._root / f"{slug}.md").stat()
+                seen = self._draft_cache.get(slug)
+                if seen is None or seen[:2] != (stat.st_mtime_ns, stat.st_size):
+                    page = self.read_page(slug)
+                    seen = (stat.st_mtime_ns, stat.st_size,
+                            page is not None and page.status == LifecycleState.DRAFT)
+                    self._draft_cache[slug] = seen
+            except OSError:
+                continue                        # moved or deleted since the listing
+            count += seen[2]
         return count
 
     def count_content_health_issues(self, exclude_types: frozenset[str] = frozenset()) -> int:

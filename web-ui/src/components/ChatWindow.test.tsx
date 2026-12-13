@@ -84,6 +84,26 @@ describe("ChatWindow: pages waiting for review", () => {
     });
 });
 
+describe("ChatWindow: draft pages", () => {
+    const show = (draftPages: number) => render(
+        <ChatWindow sessionId="s1" mode="POWER_USER" hints={[]} onHints={vi.fn()} wikiName="w"
+                    injectedQuery={null} onInjected={vi.fn()} onQuerySent={vi.fn()} showTip={false}
+                    resolvedDark={false} draftPages={draftPages} />);
+
+    it.each([[1, "1 draft page: run lint and report"], [4, "4 draft pages: run lint and report"]])(
+        "offers %i as a chip that fills in the command", (count, label) => {
+            show(count);
+            fireEvent.click(screen.getByRole("button", { name: label }));
+            expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("Run lint and report");
+            expect(send).not.toHaveBeenCalled();
+        });
+
+    it("shows nothing without drafts", () => {
+        show(0);
+        expect(screen.queryByText(/draft page/)).toBeNull();
+    });
+});
+
 describe("ChatWindow: a question from the graph page", () => {
     // It can arrive while an answer is streaming, now that the chat stays mounted on other tabs.
     it("waits for the answer in progress instead of being dropped", () => {

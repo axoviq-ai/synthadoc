@@ -134,6 +134,13 @@ export async function getLifecycleStatus(): Promise<LifecycleStatus> {
     return resp.json();
 }
 
+/** Pages in wiki/ that lint has not published yet. */
+export async function getDraftCount(): Promise<number> {
+    const resp = await apiFetch(`${BASE}/lifecycle/drafts`, { cache: "no-store" });
+    if (!resp.ok) throw new Error(errorText(resp));
+    return (await resp.json()).count ?? 0;
+}
+
 export async function streamQuery(
     question: string,
     sessionId: string,

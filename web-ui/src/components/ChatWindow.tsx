@@ -5,6 +5,7 @@ import { useRef, useEffect, useLayoutEffect, useState, useCallback } from "react
 import { MessageBubble } from "./MessageBubble";
 import { HintChips } from "./HintChips";
 import { Hero } from "./Hero";
+import { LINT_COMMAND } from "../maintenancePrompt";
 import { useQueryStream } from "../useQueryStream";
 import type { Message } from "../useQueryStream";
 import { SettingsPopover, readTimeoutSetting, readMaxResultsSetting } from "./SettingsPopover";
@@ -44,6 +45,7 @@ interface Props {
     waitingForReview?: number;          // staged pages; 0 for those who may not see them
     onOpenReview?: () => void;
     visible?: boolean;                  // false while another tab is shown
+    draftPages?: number;                // waiting for lint; 0 for those who may not run it
 }
 
 export function ChatWindow({
@@ -53,7 +55,7 @@ export function ChatWindow({
     pendingPrompt, onPendingPromptConsumed, onConfirmDecision,
     onScopedEditConfirmDecision,
     resolvedDark,
-    waitingForReview = 0, onOpenReview, visible = true,
+    waitingForReview = 0, onOpenReview, visible = true, draftPages = 0,
 }: Props) {
     // Cross-wiki state — must be declared before useQueryStream so setters are available
     const [crossWikiEnabled, setCrossWikiEnabled] = useState(() => {
@@ -161,6 +163,13 @@ export function ChatWindow({
             setTimeout(() => inputRef.current?.focus(), 0);
         }
     }, [pendingPrompt]);
+
+    /** A suggestion goes into the box for the user to send. */
+    const pickHint = (hint: string) => {
+        chipText.current = hint;
+        setInput(hint);
+        setTimeout(() => inputRef.current?.focus(), 0);
+    };
 
     const submit = () => {
         const q = input.trim();
@@ -290,15 +299,22 @@ export function ChatWindow({
                 </div>
             )}
             <div className="input-dock">
-                {waitingForReview > 0 && (
+                {(waitingForReview > 0 || draftPages > 0) && (
                     <div className="hint-chips">
-                        <button className="hint-chip review-chip" onClick={onOpenReview}>
-                            {waitingForReview === 1
-                                ? "1 page waiting for review" : `${waitingForReview} pages waiting for review`}
-                        </button>
+                        {waitingForReview > 0 && (
+                            <button className="hint-chip review-chip" onClick={onOpenReview}>
+                                {waitingForReview === 1
+                                    ? "1 page waiting for review" : `${waitingForReview} pages waiting for review`}
+                            </button>
+                        )}
+                        {draftPages > 0 && (
+                            <button className="hint-chip review-chip" onClick={() => pickHint(LINT_COMMAND)}>
+                                {draftPages === 1 ? "1 draft page" : `${draftPages} draft pages`}: run lint and report
+                            </button>
+                        )}
                     </div>
                 )}
-                <HintChips hints={hints} onSelect={(h) => { chipText.current = h; setInput(h); setTimeout(() => inputRef.current?.focus(), 0); }} />
+                <HintChips hints={hints} onSelect={pickHint} />
                 <div className="input-options">
                     <label className="bypass-cache-label">
                         <input

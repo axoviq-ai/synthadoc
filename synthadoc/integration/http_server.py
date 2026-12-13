@@ -2965,6 +2965,14 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
         counts.update(await asyncio.to_thread(_page_health_counts))
         return counts
 
+    @app.get("/lifecycle/drafts")
+    async def lifecycle_drafts():
+        """Pages waiting for lint to publish them. Separate from /lifecycle/status
+        because the console asks often, and this reads only what changed."""
+        from synthadoc.agents.lint_agent import LINT_SKIP_SLUGS
+        count = await asyncio.to_thread(app.state.orch._store.count_draft_pages, LINT_SKIP_SLUGS)
+        return JSONResponse(content={"count": count}, headers=_NO_STORE)
+
     @app.get("/lifecycle/events")
     async def lifecycle_events(
         slug: str = "",

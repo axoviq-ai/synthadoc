@@ -4,7 +4,7 @@
 import { useState, useCallback, useEffect, useRef } from "react";
 import { useSession } from "./useSession";
 import { useSessions } from "./useSessions";
-import { getSessionMessages, getHints, getLifecycleStatus } from "./api";
+import { getSessionMessages, getHints, getLifecycleStatus, getDraftCount } from "./api";
 import { Sidebar } from "./components/Sidebar";
 import { ChatWindow } from "./components/ChatWindow";
 import { GraphView } from "./components/GraphView";
@@ -16,6 +16,8 @@ import { apiFetch } from "./auth/apiFetch";
 import { useCan } from "./auth/authContext";
 import { ReviewView } from "./review/ReviewView";
 import { useCandidates } from "./review/useCandidates";
+import { usePolled } from "./usePolled";
+import { maintenancePrompt } from "./maintenancePrompt";
 
 // How many chat responses to keep graph-sourced hint chips before replacing them,
 // unless the user types a question of their own first.
@@ -39,6 +41,8 @@ export default function App() {
     const mayMaintain = useCan("operate");
     const mayReview = useCan("write");
     const { candidates, refresh: refreshCandidates } = useCandidates(mayReview);
+    // Only for those who can run lint, which is what publishes a draft.
+    const { value: draftPages, refresh: refreshDrafts } = usePolled(mayMaintain, getDraftCount, 0);
 
     // Guard: only auto-fill the Ask field once per page load (not on every session reset).
     const initialPromptSetRef = useRef(false);
@@ -46,45 +50,23 @@ export default function App() {
     // Displayed hints: graph-sourced (pinned) hints take priority while the lock is active
     const displayHints = hintLockLeft > 0 ? graphHints : hints;
 
-    // On initial session load: fetch lifecycle status and pre-fill the Ask field with
-    // the most urgent maintenance action (priority: contradicted > stale > orphan).
-    // Mirrors the same priority as _build_pre_prompt in query_agent.py.
+    // Puts the most urgent maintenance step in the Ask box.
+    const suggestMaintenance = useCallback(async () => {
+        try {
+            const [status, drafts] = await Promise.all([getLifecycleStatus(), getDraftCount()]);
+            const prompt = maintenancePrompt(status, drafts);
+            if (prompt) setPendingPrompt(prompt);
+        } catch {
+            // The suggestion is optional.
+        }
+    }, []);
+
     useEffect(() => {
         // Every one of these prompts is a maintenance step.
         if (!mayMaintain || !session?.session_id || initialPromptSetRef.current) return;
         initialPromptSetRef.current = true;
-        getLifecycleStatus().then((status) => {
-            const contradicted = status.contradicted ?? 0;
-            const stale = status.stale ?? 0;
-            const orphan = status.orphan ?? 0;
-            const broken = status.broken_wikilinks ?? 0;
-            const brokenCitations = status.broken_citations ?? 0;
-            const contentHealth = status.content_health ?? 0;
-            if (contradicted > 0) {
-                const pageWord = contradicted === 1 ? "page" : "pages";
-                setPendingPrompt(
-                    `${contradicted} ${pageWord} marked contradicted — run the contradiction resolver to fix them interactively?`
-                );
-            } else if (stale > 0) {
-                const pageWord = stale === 1 ? "page" : "pages";
-                setPendingPrompt(`Re-ingest ${stale} stale ${pageWord}`);
-            } else if (orphan > 0) {
-                const pageWord = orphan === 1 ? "page" : "pages";
-                setPendingPrompt(`Run orphan resolver for ${orphan} active orphan ${pageWord}`);
-            } else if (broken > 0) {
-                const linkWord = broken === 1 ? "broken wikilink" : "broken wikilinks";
-                setPendingPrompt(`${broken} ${linkWord} detected — scan and fix them?`);
-            } else if (brokenCitations > 0) {
-                const word = brokenCitations === 1 ? "broken citation" : "broken citations";
-                setPendingPrompt(`${brokenCitations} ${word} detected — run the citation resolver to fix them?`);
-            } else if (contentHealth > 0) {
-                const pageWord = contentHealth === 1 ? "page" : "pages";
-                setPendingPrompt(`${contentHealth} ${pageWord} with content health issues — run the content health resolver?`);
-            }
-        }).catch(() => {
-            // Silently ignore — pre-fill is optional, not critical
-        });
-    }, [session?.session_id, mayMaintain]);
+        void suggestMaintenance();
+    }, [session?.session_id, mayMaintain, suggestMaintenance]);
 
     // Called from ChatWindow after each streamed response.
     // newHints === undefined means "leave the hint chips as they are" (a
@@ -92,6 +74,7 @@ export default function App() {
     // its own — see useQueryStream).
     const handleChatHints = useCallback((newHints: string[] | undefined, prePrompt?: string) => {
         refreshCandidates();                        // the answer may have staged or removed a page
+        refreshDrafts();                            // or written or published one
         if (newHints !== undefined) {
             setHintLockLeft(prev => {
                 const next = Math.max(0, prev - 1);
@@ -103,7 +86,7 @@ export default function App() {
             setPendingPrompt(prePrompt);
             setInjectedQuery(null);  // mutually exclusive
         }
-    }, [updateHints, refreshCandidates]);
+    }, [updateHints, refreshCandidates, refreshDrafts]);
 
     // Keep the active highlight in sync with the current session (including the initial session on load)
     useEffect(() => {
@@ -249,11 +232,15 @@ export default function App() {
                         onScopedEditConfirmDecision={handleScopedConfirmDecision}
                         resolvedDark={resolvedDark}
                         waitingForReview={candidates.length}
+                        draftPages={draftPages}
                         onOpenReview={() => { refreshCandidates(); setActiveTab("review"); }}
                     />
                 </div>
                 {activeTab === "review" && mayReview && (
-                    <ReviewView candidates={candidates} onChanged={refreshCandidates} />
+                    <ReviewView candidates={candidates}
+                                onChanged={() => { refreshCandidates(); refreshDrafts(); }}
+                                // A promoted page is a draft until lint runs: say so now.
+                                onPromoted={mayMaintain ? () => void suggestMaintenance() : undefined} />
                 )}
                 {activeTab === "graph" && (
                     <GraphView

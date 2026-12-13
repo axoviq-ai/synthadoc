@@ -240,3 +240,17 @@ describe("switching pages", () => {
         expect(onChanged).toHaveBeenCalledTimes(1);
     });
 });
+
+describe("after a promotion", () => {
+    it.each([["Promote", "promote", 1], ["Discard", "discard", 0]])(
+        "%s reports promotions only", async (button, action, times) => {
+            const onPromoted = vi.fn();
+            stub({ "/candidates/edvac": [json(PAGE)], [`/candidates/edvac/${action}`]: [json({})] });
+            render(<ReviewView candidates={[ITEM]} onChanged={onChanged} onPromoted={onPromoted} />);
+            await press(/The EDVAC Report/);
+            await press(button);
+            if (action === "discard") await press("Confirm");
+            expect(onChanged).toHaveBeenCalledTimes(1);
+            expect(onPromoted).toHaveBeenCalledTimes(times);
+        });
+});

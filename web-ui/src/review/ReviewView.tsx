@@ -13,7 +13,8 @@ const isWebAddress = (text: string) => /^https?:\/\//i.test(text);
 const when = (created: string) => created.slice(0, 10);
 
 /** Staged pages: read one, then promote or discard it. */
-export function ReviewView({ candidates, onChanged }: { candidates: Candidate[]; onChanged(): void }) {
+export function ReviewView({ candidates, onChanged, onPromoted }:
+                           { candidates: Candidate[]; onChanged(): void; onPromoted?(): void }) {
     const mayDecide = useCan("operate");
     const [page, setPage] = useState<CandidatePage | null>(null);
     const [confirming, setConfirming] = useState<Decision | null>(null);
@@ -60,6 +61,7 @@ export function ReviewView({ candidates, onChanged }: { candidates: Candidate[];
         const result = await decideCandidate(slug, action, page.version);
         busy.current = false;
         setDeciding(false);
+        if (result.ok && action === "promote") onPromoted?.();
         if (wanted.current !== slug) {
             // The reader has moved on: leave their page alone, and say which one this was about.
             if (!result.ok) setMessage(`${title}: ${result.gone ? HANDLED : result.message}`);

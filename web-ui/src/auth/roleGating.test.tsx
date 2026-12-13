@@ -84,3 +84,26 @@ describe("account menu", () => {
         expect(signOut).toHaveBeenCalledTimes(1);
     });
 });
+
+describe.each(ROWS)("%s: draft pages", (_name, me, _mayIngest, mayMaintain) => {
+    it("the reminder to run lint needs operate", async () => {
+        const urls: string[] = [];
+        vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+            urls.push(url);
+            const body = url === "/sessions" ? { session_id: "s", mode: "POWER_USER", initial_hints: [] }
+                : url.startsWith("/sessions?") || url.startsWith("/candidates") ? []
+                : url === "/lifecycle/drafts" ? { count: 2 } : {};
+            return new Response(JSON.stringify(body));
+        }));
+        within(me, <App />);
+        await waitFor(() => expect(urls).toContain("/sessions"));
+        if (mayMaintain) {
+            expect(await screen.findByRole("button", { name: "2 draft pages: run lint and report" })).toBeDefined();
+            await waitFor(() => expect((screen.getByRole("textbox") as HTMLTextAreaElement).value)
+                .toBe("Run lint and report — 2 draft pages to publish"));
+        } else {
+            expect(screen.queryByText(/draft page/)).toBeNull();
+            expect(urls).not.toContain("/lifecycle/drafts");
+        }
+    });
+});
