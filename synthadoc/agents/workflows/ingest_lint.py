@@ -114,7 +114,10 @@ class IngestLintWorkflow(AgenticWorkflow):
     CLI_ARGS = "[--slug SLUG]  (omit to re-ingest all stale pages)"
 
     MATCH_RE = re.compile(
-        r"\bstale\s+pages?\b"
+        # An order about stale pages. A question ("what are the stale pages?") is for the lint
+        # report, so naming them is not enough.
+        r"^\s*(?:please\s+|(?:can|could|would)\s+you\s+(?:please\s+)?)?"
+        r"(?:fix|refresh|update|repair|resolve)\b.{0,40}\bstale\b"
         r"|\borchestrat"
         r"|\b(guided|agentic)\s+(maintenance\s+)?workflow\b"
         r"|\bre.?ingest\b.{0,60}\bstale\b|\bstale\b.{0,60}\bre.?ingest\b"

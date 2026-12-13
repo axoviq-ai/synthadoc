@@ -18,6 +18,7 @@ ADMIN = frozenset({"read", "write", "operate", "admin"})
 OPEN_HINTS = {
     "How do I ingest my first document?", "What sources can Synthadoc ingest?",
     "How do I set up a scheduled ingest?", "Run Synthadoc status",
+    "What are the stale pages in my wiki?", "What are these stale pages?",
     "What topics does this wiki cover?", "What are the key topics in this wiki?",
     "Show wiki status", "What pages are orphan pages?", "Show my lint report",
     "Which pages are marked stale?", "List contradicted pages",
@@ -53,7 +54,7 @@ def _every_suggestion() -> set[str]:
 
 
 @pytest.mark.parametrize("hint", [
-    "Re-ingest stale pages", "What are the stale pages in my wiki?", "Run lint now",
+    "Re-ingest stale pages", "Run lint now",
     "Re-ingest the alan-turing page"])
 def test_workflow_sentences_need_operate(hint):
     assert hint_scope(hint) == "operate"
@@ -62,14 +63,16 @@ def test_workflow_sentences_need_operate(hint):
 @pytest.mark.parametrize("hint,scope", [
     ("Ingest a URL into my wiki", "write"), ("Ingest a new source into the wiki", "write"),
     ("Show my scheduled tasks", "operate"), ("Activate a draft page", "operate"),
-    ("Restore an archived page to draft", "operate"), ("Schedule a daily ingest at 6 AM", "admin"),
+    ("Restore an archived page to draft", "operate"), ("Archive a stale page", "operate"),
+    ("Schedule a daily ingest at 6 AM", "admin"),
     ("Schedule scaffold every Sunday at 11 PM", "admin"),
     ("Schedule lint run every night at 9 PM", "admin")])
 def test_model_routed_actions(hint, scope):
     assert hint_scope(hint) == scope
 
 
-@pytest.mark.parametrize("hint", ["Show wiki status", "What topics does this wiki cover?"])
+@pytest.mark.parametrize("hint", ["Show wiki status", "What topics does this wiki cover?",
+                                  "What are the stale pages in my wiki?"])
 def test_questions_need_nothing(hint):
     assert hint_scope(hint) is None
 

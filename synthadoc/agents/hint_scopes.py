@@ -22,6 +22,7 @@ _MODEL_ROUTED: dict[str, str] = {
     "Ingest a new source into the wiki": "ingest",
     "Show my scheduled tasks": "schedule_list",
     "Activate a draft page": "lifecycle_activate",
+    "Archive a stale page": "lifecycle_archive",
     "Restore an archived page to draft": "lifecycle_restore",
     "Schedule a daily ingest at 6 AM": "schedule_add",
     "Schedule scaffold every Sunday at 11 PM": "schedule_add",

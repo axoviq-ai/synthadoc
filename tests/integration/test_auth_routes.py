@@ -195,6 +195,7 @@ def test_a_temporary_password_can_only_be_changed(setup):
         assert client.get("/status", headers={"Cookie": _cookie(changed), **SAME}).status_code == 200
 
 
+@pytest.mark.usefixtures("still_throttle_clock")
 def test_failures_are_throttled_without_checking_the_password(setup):
     wiki, _, _ = setup
     with _client(wiki) as client:
@@ -380,6 +381,7 @@ def _proxied(client, forwarded, name, password, host="wiki.example.com"):
     return response
 
 
+@pytest.mark.usefixtures("still_throttle_clock")
 def test_sign_ins_behind_a_same_host_proxy_are_counted_per_forwarded_client(setup):
     wiki, _, _ = setup
     config = wiki / ".synthadoc" / "config.toml"
@@ -392,6 +394,7 @@ def test_sign_ins_behind_a_same_host_proxy_are_counted_per_forwarded_client(setu
         assert _proxied(client, "203.0.113.50", "alice", GOOD).status_code == 200
 
 
+@pytest.mark.usefixtures("still_throttle_clock")
 def test_the_address_throttle_still_slows_a_plain_loopback_sign_in(setup):
     wiki, _, _ = setup
     with _client(wiki) as client:

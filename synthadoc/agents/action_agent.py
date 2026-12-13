@@ -14,6 +14,7 @@ from synthadoc.auth.path_view import hide_server_paths
 from synthadoc.auth.scope_map import action_scope, workflow_scope
 from synthadoc.agents.chat_schedule import NOT_SCHEDULED, is_chat_schedulable
 from synthadoc.agents._base import BaseAgent
+from synthadoc.utils import load_yaml, split_frontmatter
 from synthadoc.agents.hint_engine import HintEngine
 from synthadoc.agents.workflows._base import AgenticWorkflow
 from synthadoc.agents.workflows._registry import ROUTED_WORKFLOWS
@@ -216,7 +217,7 @@ _ACTION_RE = re.compile(
     r"|\b(activate|archive|restore)\s+\w"
     r"|\borphan\s+page"
     r"|\bpage\w*.{0,20}\borphan"
-    r"|\b(list|show|what|which|find|are there).{0,60}\b(orphan|contradict|adversarial).{0,40}\bpage"
+    r"|\b(list|show|what|which|find|are there).{0,60}\b(orphan|contradict|adversarial|stale).{0,40}\bpage"
     r"|\blint\s+(report|state|status|result|summary)"
     r"|\b(show|display|view|get)\b.{0,30}\blint\s+report"
     r"|\bwhat.{0,30}\b(orphan|contradict|adversarial)"
@@ -353,6 +354,16 @@ _CANDIDATE_CMD_RE = re.compile(
 )
 
 
+# An order to re-ingest one page: the verb, the page (or its source file), and nothing else.
+_REINGEST_CMD_RE = re.compile(
+    r"^\s*(?:please\s+|(?:can|could|would)\s+you\s+(?:please\s+)?)?re[\s-]?ingest\s+"
+    r"(?:the\s+)?(?:(?:page|source)\s+)?"
+    r"[\"'\[]*(?P<target>[\w-]+(?:\.[A-Za-z0-9]{1,8})?)[\"'\]]*"
+    r"(?:\s+page)?\s*(?:[.!?]\s*)?$",
+    re.IGNORECASE,
+)
+
+
 def _page_named(folder: Path, name: str) -> Optional[str]:
     """The slug of the page in *folder* called *name*, ignoring case, or ``None``.
 
@@ -374,6 +385,33 @@ def is_candidate_command(question: str, wiki_root: Path) -> bool:
     name = match.group("name")
     return name is None or any(
         _page_named(wiki_root / "wiki" / folder, name) for folder in ("candidates", ""))
+
+
+def reingest_page(question: str, wiki_root: Path) -> Optional[str]:
+    """The slug of the page *question* orders re-ingested, or ``None``.
+
+    Only a page that exists counts, named by its slug or by one of its source files, so
+    "re-ingest everything" and "re-ingest with --force" are left alone."""
+    match = _REINGEST_CMD_RE.match(question)
+    if match is None:
+        return None
+    target = match.group("target")
+    pages = wiki_root / "wiki"
+    if "." not in target:
+        return _page_named(pages, target)
+    wanted = target.casefold()
+    for path in sorted(pages.glob("*.md")):
+        split = split_frontmatter(path.read_text(encoding="utf-8", errors="replace"))
+        if split is None:
+            continue
+        try:
+            sources = (load_yaml(split[0]) or {}).get("sources") or []
+            names = [str(s.get("file", "")) for s in sources]
+        except Exception:
+            continue                              # unreadable front matter names no source
+        if any(n.replace("\\", "/").rsplit("/", 1)[-1].casefold() == wanted for n in names):
+            return path.stem
+    return None
 
 
 class ActionAgent(BaseAgent):
@@ -417,7 +455,8 @@ class ActionAgent(BaseAgent):
         CLARIFY_STORE_PREFIX), so chip replies route back to the action agent
         even after one or more answers have been appended to the history.
         """
-        if _ACTION_RE.search(question) or is_candidate_command(question, self._wiki_root):
+        if (_ACTION_RE.search(question) or is_candidate_command(question, self._wiki_root)
+                or reingest_page(question, self._wiki_root)):
             return True
         if history and _REPEAT_RE.search(question):
             # "run it again" / "repeat" / "again" — route to action agent so the
@@ -525,6 +564,11 @@ class ActionAgent(BaseAgent):
             if match is not None:
                 wf_cls, hint = match
                 return wf_cls(), hint
+
+        # A named page first, rewritten to the one form every later reader understands.
+        slug = reingest_page(question, self._wiki_root)
+        if slug is not None:
+            return None, f"re-ingest the {slug} page"
 
         # 2. Workflow MATCH_RE on the question itself.
         for wf_cls in ROUTED_WORKFLOWS:

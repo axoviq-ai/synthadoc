@@ -1429,9 +1429,13 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
         return principal.scopes if principal else frozenset()
 
     def _cache_model(model: str, rights: dict) -> str:
-        """An answer that may name server paths must not be served from the cache to a
-        caller who may not see them."""
-        return model if rights["show_server_paths"] else f"{model}|no-paths"
+        """An answer that may name server paths, or was written for another role, must not be
+        served from the cache to this caller."""
+        if not rights["show_server_paths"]:
+            model = f"{model}|no-paths"
+        if "operate" not in rights["scopes"]:
+            model += "|add-only" if "write" in rights["scopes"] else "|read-only"
+        return model
 
     async def _run_query(question: str, rights: dict, timeout_seconds: int = 60) -> dict:
         try:
@@ -1867,6 +1871,8 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
                                 question=q,
                                 previous_hints=prev_hints,
                             )
+                            # An action brings its own (run it again, token limit).
+                            next_hints = evt["data"].get("next_hints") or next_hints
                             if session_id and session_id in _session_state:
                                 _session_state[session_id]["cursor"] = new_cursor
                                 _session_state[session_id]["last_hints"] = next_hints

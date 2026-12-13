@@ -3275,7 +3275,7 @@ cache_key = hash(
 | server restart                            | epoch = saved + 1 |
 | `cache clear`                             | epoch unchanged (cached rows deleted) |
 
-Because the epoch is part of the cache key, any structural change to the wiki automatically invalidates all cached query answers — there is no explicit expiry TTL. Answers cached before an ingest are never served after it.
+Because the epoch is part of the cache key, any structural change to the wiki automatically invalidates all cached query answers — there is no explicit expiry TTL. Answers cached before an ingest are never served after it. With authentication enforced, the key also separates answers by what the caller may do (and whether they may see server paths), because how-to text is written for the asker's role.
 
 **`--no-cache` flag:** bypasses `cache.get()` and `cache.set()` for the current call. The existing cache entry (if any) is left intact; it will be served on subsequent calls without `--no-cache`.
 
@@ -3919,7 +3919,7 @@ The web chat UI and `synthadoc workflow` CLI are the primary surfaces for agenti
 
 ### Stale-pages bulk reingest
 
-Triggered by phrases such as "re-ingest stale pages" or "fix stale pages". The action agent routes the intent to the `IngestLintWorkflow` orchestrator:
+Triggered by orders such as "re-ingest stale pages" or "fix stale pages", or "re-ingest" naming one existing page or its source file. Questions about stale pages go to the lint report instead. The action agent routes the order to the `IngestLintWorkflow` orchestrator:
 
 1. `find_stale_pages` — returns all stale pages with their local source paths and the wiki root
 2. `confirm` — sends a `confirm_request` SSE event; the UI renders a Yes/No card; the user must approve before any page is touched
@@ -4094,7 +4094,7 @@ Fast-path routing uses a **workflow registry** (`synthadoc/agents/workflows/_reg
 
 The LLM-extraction gate (`_ACTION_RE` in `action_agent.py`) is a separate, more conservative pattern set used to decide whether to invoke the LLM at all. `_ROUTED_PAT` — a union of every registered workflow's `MATCH_RE` pattern, built dynamically at import time from `ROUTED_WORKFLOWS` — is included in `_ACTION_RE` automatically. Adding a workflow to `ROUTED_WORKFLOWS` therefore extends `_ACTION_RE` coverage with no manual edit required.
 
-One constraint applies to `MATCH_RE` patterns that use generic imperative verbs (e.g. `\brun\b`): these must be anchored with `^` so they do not match how-to questions ("How do I run lint?") that share the same verb. Domain-specific phrases (e.g. `\bbroken\s+wikilinks\b`, `\bstale\s+pages\b`) are specific enough that anchoring is not required.
+One constraint applies to `MATCH_RE` patterns that use generic imperative verbs (e.g. `\brun\b`): these must be anchored with `^` so they do not match how-to questions ("How do I run lint?") that share the same verb. Domain-specific phrases (e.g. `\bbroken\s+wikilinks\b`) are specific enough that anchoring is not required.
 
 - Phrases matching `MATCH_RE` of any registered workflow → routed directly, no LLM extraction
 - Phrases matching `re-ingest the <slug> page` → routed to `IngestLintWorkflow` via a separate slug-specific fast-path (this workflow has no `MATCH_RE` because the slug is captured at routing time)
