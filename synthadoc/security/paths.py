@@ -390,6 +390,39 @@ def _check_binding(directory: Path, wiki_id: str, wiki_root: Path) -> None:
 
 # ------------------------------------------------------------------- public API
 
+def secret_dirs_of(wiki_root: Path) -> tuple[list[Path], list[Path], list[Path]]:
+    """The secret folders connected with *wiki_root*, for removing a wiki. Read-only.
+
+    ``(own, elsewhere, earlier)``: folders for this wiki's id that are bound to this
+    folder; folders for its id bound to another one (the wiki is a copy, and they are the
+    original's); and folders bound to this folder under another id (left by an earlier
+    wiki here, or by one that was moved away, so not for the caller to delete).
+    """
+    wiki_id = read_wiki_id(wiki_root)
+    root_real = os.path.realpath(str(wiki_root))
+    home = synthadoc_home()
+    own: list[Path] = []
+    elsewhere: list[Path] = []
+    earlier: list[Path] = []
+    for area in sorted(AREAS):
+        base = home / area
+        if not base.is_dir() or _is_link(base):
+            continue
+        for directory in sorted(base.iterdir()):
+            if not _valid_id(directory.name) or _is_link(directory) or not directory.is_dir():
+                continue
+            try:
+                data = json.loads((directory / "binding.json").read_text(encoding="utf-8"))
+                here = _same_folder(data["last_path"], root_real)
+            except (OSError, ValueError, KeyError, TypeError):
+                continue                    # not provably anyone's: leave it
+            if directory.name == wiki_id:
+                (own if here else elsewhere).append(directory)
+            elif here:
+                earlier.append(directory)
+    return own, elsewhere, earlier
+
+
 def check_home(wiki_root: Path, home: Optional[Path] = None) -> Path:
     """The secret home to use (*home*, else :func:`synthadoc_home`), refused unless it is
     absolute and outside the wiki folder and any git work tree. Creates nothing."""
