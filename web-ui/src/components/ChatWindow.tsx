@@ -43,6 +43,7 @@ interface Props {
     resolvedDark: boolean;
     waitingForReview?: number;          // staged pages; 0 for those who may not see them
     onOpenReview?: () => void;
+    visible?: boolean;                  // false while another tab is shown
 }
 
 export function ChatWindow({
@@ -52,7 +53,7 @@ export function ChatWindow({
     pendingPrompt, onPendingPromptConsumed, onConfirmDecision,
     onScopedEditConfirmDecision,
     resolvedDark,
-    waitingForReview = 0, onOpenReview,
+    waitingForReview = 0, onOpenReview, visible = true,
 }: Props) {
     // Cross-wiki state — must be declared before useQueryStream so setters are available
     const [crossWikiEnabled, setCrossWikiEnabled] = useState(() => {
@@ -123,6 +124,20 @@ export function ChatWindow({
         const el = messagesRef.current;
         if (el) el.scrollTop = el.scrollHeight;
     }, [messages]);
+
+    // A hidden element cannot be scrolled, so what arrives on another tab is caught up with on
+    // return. With nothing new, the reading position stays.
+    const unseen = useRef(false);
+    const shown = useRef(visible);
+    useLayoutEffect(() => {
+        if (!shown.current) unseen.current = true;
+    }, [messages, progressLines, pendingConfirm, pendingScopedConfirm]);
+    useLayoutEffect(() => {
+        shown.current = visible;
+        const el = messagesRef.current;
+        if (visible && unseen.current && el) el.scrollTop = el.scrollHeight;
+        if (visible) unseen.current = false;
+    }, [visible]);
 
     // Scroll to bottom when either confirm card appears so it's always visible
     useLayoutEffect(() => {
