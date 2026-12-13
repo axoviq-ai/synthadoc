@@ -177,6 +177,7 @@ def _read_frontmatter(path: Path) -> dict:
     if split is None:
         return {}
     try:
-        return load_yaml(split[0]) or {}
+        data = load_yaml(split[0])
     except Exception:
         return {}
+    return data if isinstance(data, dict) else {}

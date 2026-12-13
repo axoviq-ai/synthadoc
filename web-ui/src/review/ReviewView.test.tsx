@@ -188,3 +188,55 @@ describe("ReviewView", () => {
         expect(posts().length).toBe(1);
     });
 });
+
+describe("switching pages", () => {
+    const OTHER = { ...ITEM, slug: "atanasoff", title: "Atanasoff" };
+    const OTHER_PAGE: CandidatePage = { ...PAGE, ...OTHER, body: "Other text.", version: "v2" };
+    /** A response that arrives when the test says so. */
+    function later() {
+        let arrive!: (r: () => Response) => void;
+        const promise = new Promise<() => Response>((r) => { arrive = r; });
+        return { promise, arrive };
+    }
+    function stubSlow(routes: Record<string, (Promise<() => Response> | (() => Response))[]>) {
+        calls = [];
+        vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+            calls.push({ url, method: init?.method ?? "GET", body: init?.body as string | undefined });
+            const next = routes[url]?.shift();
+            if (!next) throw new Error(`unexpected ${url}`);
+            return (await next)();
+        }));
+    }
+
+    it("offers nothing to press on the old page while the next one is loading", async () => {
+        const slow = later();
+        stubSlow({ "/candidates/edvac": [json(PAGE)], "/candidates/atanasoff": [slow.promise] });
+        show(null, [ITEM, OTHER]);
+        await press(/The EDVAC Report/);
+        await press(/Atanasoff/);
+        expect(screen.queryByRole("button", { name: "Discard" })).toBeNull();
+        expect(screen.queryByRole("button", { name: "Promote" })).toBeNull();
+        await act(async () => slow.arrive(json(OTHER_PAGE)));
+        expect(screen.queryByRole("button", { name: "Confirm" })).toBeNull();
+        expect(posts()).toEqual([]);
+    });
+
+    it("does not close or blame the page on screen for a slow result of another", async () => {
+        for (const status of [200, 500]) {
+            const slow = later();
+            stubSlow({ "/candidates/edvac": [json(PAGE)], "/candidates/atanasoff": [json(OTHER_PAGE)],
+                       "/candidates/edvac/promote": [slow.promise] });
+            show(null, [ITEM, OTHER]);
+            await press(/The EDVAC Report/);
+            await press("Promote");
+            await press(/Atanasoff/);
+            await act(async () => slow.arrive(json({}, status)));
+            expect(screen.getByText("Other text.")).toBeDefined();
+            if (status === 500) expect(screen.getByRole("alert").textContent).toBe("The EDVAC Report: HTTP 500");
+            else expect(screen.queryByRole("alert")).toBeNull();
+            expect((screen.getByRole("button", { name: "Promote" }) as HTMLButtonElement).disabled).toBe(false);
+            cleanup();
+        }
+        expect(onChanged).toHaveBeenCalledTimes(1);
+    });
+});

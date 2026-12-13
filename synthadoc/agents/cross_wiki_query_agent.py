@@ -12,7 +12,7 @@ from typing import Any, Awaitable, Callable
 from synthadoc.agents._base import BaseAgent
 from synthadoc.auth import peers
 from synthadoc.agents._utils import parse_json_string_array
-from synthadoc.agents.action_agent import ActionAgent
+from synthadoc.agents.action_agent import ActionAgent, is_candidate_command
 from synthadoc.agents._query_utils import (
     STOPWORDS, build_synthesis_system, decompose_question, has_cjk,
     history_block, translate_for_retrieval, trim_history, strip_answer_tags,
@@ -197,6 +197,7 @@ class CrossWikiQueryAgent(BaseAgent):
         wiki_root: Path | None = None,
         own_retrieve: Callable[[str, list[str]], Awaitable[dict]] | None = None,
         allow_plain_http: bool = False,
+        scopes: frozenset[str] = frozenset(),
     ) -> None:
         super().__init__(provider)
         self._registry = registry
@@ -215,6 +216,7 @@ class CrossWikiQueryAgent(BaseAgent):
         self._wiki_root = Path(wiki_root) if wiki_root is not None else None
         self._own_retrieve = own_retrieve
         self._allow_plain_http = allow_plain_http
+        self._scopes = frozenset(scopes)
 
     async def run(  # type: ignore[override]
         self,
@@ -232,11 +234,16 @@ class CrossWikiQueryAgent(BaseAgent):
     ) -> QueryResult:
         # Pre-flight: detect operations → route to local wiki
         # ActionAgent.detect() is a fast regex check — always run, even without orchestrator.
-        _action = ActionAgent(
-            self._provider,
-            self._orchestrator,
-            Path(self._registry.get(self._own_wiki_name, {}).get("path", ".")),
-        )
+        own_root = Path(self._registry.get(self._own_wiki_name, {}).get("path", "."))
+        _action = ActionAgent(self._provider, self._orchestrator, own_root, scopes=self._scopes)
+        # Not a model question: point at the Review tab rather than "turn cross-wiki off".
+        if is_candidate_command(question, own_root) and (reply := _action.candidate_reply_for(question)):
+            if on_wikis_selected is not None:
+                on_wikis_selected([])
+            return QueryResult(
+                question=question, answer=reply, citations=[], knowledge_gap=False,
+                cacheable=False, cross_wiki_skipped=True, cross_wiki_skip_reason="operation detected",
+            )
         if _action.detect(question, history=None):
             # classify() runs the same LLM extraction _run() would, but never
             # calls _dispatch() — a genuine action's side effects (e.g. a lint

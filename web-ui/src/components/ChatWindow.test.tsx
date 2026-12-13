@@ -5,16 +5,17 @@ import { describe, it, expect, vi, afterEach } from "vitest";
 import { render, screen, fireEvent, cleanup } from "@testing-library/react";
 
 const send = vi.fn();
+let streaming = false;
 vi.mock("../useQueryStream", () => ({
     useQueryStream: () => ({
-        messages: [], streaming: false, error: null, send,
+        messages: [], streaming, error: null, send,
         progressLines: [], pendingConfirm: null, setPendingConfirm: vi.fn(),
     }),
 }));
 
 import { ChatWindow } from "./ChatWindow";
 
-afterEach(() => { cleanup(); send.mockClear(); });
+afterEach(() => { cleanup(); send.mockClear(); streaming = false; });
 
 function renderChat(onOwnQuestion: () => void) {
     render(<ChatWindow sessionId="s1" mode="POWER_USER" hints={["Who is Grace Hopper and what are they known for?"]}
@@ -78,5 +79,25 @@ describe("ChatWindow: pages waiting for review", () => {
         show(0);
         expect(screen.queryByText(/waiting for review/)).toBeNull();
         cleanup();
+    });
+});
+
+describe("ChatWindow: a question from the graph page", () => {
+    // It can arrive while an answer is streaming, now that the chat stays mounted on other tabs.
+    it("waits for the answer in progress instead of being dropped", () => {
+        const onInjected = vi.fn();
+        const chat = () => <ChatWindow sessionId="s1" mode="POWER_USER" hints={[]} onHints={vi.fn()} wikiName="w"
+                                       injectedQuery="What is EDVAC?" onInjected={onInjected}
+                                       onQuerySent={vi.fn()} showTip={false} initialMessages={[]}
+                                       resolvedDark={false} />;
+        streaming = true;
+        const view = render(chat());
+        expect(send).not.toHaveBeenCalled();
+        expect(onInjected).not.toHaveBeenCalled();
+        expect(screen.getByText("Next: What is EDVAC?")).toBeDefined();
+        streaming = false;
+        view.rerender(chat());
+        expect(send).toHaveBeenCalledWith("What is EDVAC?", expect.anything(), expect.anything());
+        expect(onInjected).toHaveBeenCalledTimes(1);
     });
 });

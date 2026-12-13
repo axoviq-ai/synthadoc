@@ -353,6 +353,15 @@ _CANDIDATE_CMD_RE = re.compile(
 )
 
 
+def _page_named(folder: Path, name: str) -> Optional[str]:
+    """The slug of the page in *folder* called *name*, ignoring case, or ``None``.
+
+    *name* comes from a chat message, so it is compared with the files that exist and never
+    made into a path."""
+    wanted = name.casefold()
+    return next((p.stem for p in folder.glob("*.md") if p.stem.casefold() == wanted), None)
+
+
 def is_candidate_command(question: str, wiki_root: Path) -> bool:
     """True for "promote <page>" and the like. Chat never carries these out: promoting is
     approving text, so it is done where the text can be read.
@@ -364,7 +373,7 @@ def is_candidate_command(question: str, wiki_root: Path) -> bool:
         return False
     name = match.group("name")
     return name is None or any(
-        (wiki_root / "wiki" / folder / f"{name}.md").is_file() for folder in ("candidates", ""))
+        _page_named(wiki_root / "wiki" / folder, name) for folder in ("candidates", ""))
 
 
 class ActionAgent(BaseAgent):
@@ -490,6 +499,10 @@ class ActionAgent(BaseAgent):
                 success=False,
                 message=self._shown(f"Could not complete the action: {exc}"),
             )
+
+    def candidate_reply_for(self, question: str) -> Optional[str]:
+        """The answer to "promote <page>" and the like, or ``None`` for anything else."""
+        return self._candidate_reply() if is_candidate_command(question, self._wiki_root) else None
 
     def _safe_default(self) -> None:  # type: ignore[override]
         """Return None when _run raises (treated as 'not an action')."""

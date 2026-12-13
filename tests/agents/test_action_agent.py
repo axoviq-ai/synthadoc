@@ -3911,3 +3911,16 @@ def test_a_long_run_of_spaces_does_not_stall_the_candidate_check(tmp_path, quest
     started = perf_counter()
     assert is_candidate_command(question, tmp_path) is False
     assert perf_counter() - started < 0.5
+
+
+def test_a_promote_request_matches_the_page_name_whatever_the_case(tmp_path, monkeypatch):
+    """Linux file names are case sensitive; a person typing a page name is not."""
+    from pathlib import Path
+
+    from synthadoc.agents.action_agent import is_candidate_command
+    (tmp_path / "wiki" / "candidates").mkdir(parents=True)
+    (tmp_path / "wiki" / "candidates" / "edvac.md").write_text("x", encoding="utf-8")
+    real = Path.is_file
+    monkeypatch.setattr(Path, "is_file",                    # as Linux answers, on any system
+                        lambda self: real(self) and self.name in {p.name for p in self.parent.iterdir()})
+    assert is_candidate_command("Promote EDVAC", tmp_path) is True

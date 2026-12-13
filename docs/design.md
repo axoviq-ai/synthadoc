@@ -2485,11 +2485,14 @@ Implementation: `synthadoc/agents/link_pass.py`; `Orchestrator.link_promoted_pag
 | ------ | ---------------------------- | ------------------------------------- | -------------------------------------------------------------- |
 | `GET`  | `/staging/policy`            | —                                    | `{policy: str, confidence_min: str|null}`                      |
 | `POST` | `/staging/policy`            | `{policy: str, confidence_min?: str}` | `{policy: str, confidence_min: str|null}`                      |
-| `GET`  | `/candidates`                | —                                    | `[{slug: str, title: str, confidence: str, ingested_at: str}]` |
+| `GET`  | `/candidates`                | —                                    | `[{slug, title, confidence, created, replaces_existing}]`      |
+| `GET`  | `/candidates/{slug}`         | —                                    | the fields above and `{sources, body, version}`                |
 | `POST` | `/candidates/promote-all`    | —                                    | `{promoted: int, updated: int}`                                |
 | `POST` | `/candidates/discard-all`    | —                                    | `{discarded: int}`                                             |
-| `POST` | `/candidates/{slug}/promote` | —                                    | `{promoted: slug, new: bool, updated: bool}`                   |
-| `POST` | `/candidates/{slug}/discard` | —                                    | `{discarded: slug}`                                            |
+| `POST` | `/candidates/{slug}/promote` | `{version?: str}`                    | `{slug, promoted: true, updated: bool}`, or `409`              |
+| `POST` | `/candidates/{slug}/discard` | `{version?: str}`                    | `{slug, discarded: true}`, or `409`                            |
+
+Reading needs `write`; promoting and discarding need `operate`. `version` is the one `GET /candidates/{slug}` returned: if the page was staged again since, the request is refused with `409`.
 
 Promote moves the file from `wiki/candidates/<slug>.md` to `wiki/<slug>.md`. If a page with the same slug already exists in `wiki/` (a staged update to an existing page), the existing file is overwritten. Only newly created pages (not overwrites) are indexed into BM25.
 

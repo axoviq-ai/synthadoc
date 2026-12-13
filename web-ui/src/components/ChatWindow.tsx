@@ -112,11 +112,12 @@ export function ChatWindow({
     }, [streaming]);
 
     useEffect(() => {
-        if (injectedQuery !== null) {
+        // send() drops a question while an answer is streaming, so hold it until then.
+        if (injectedQuery !== null && !streaming) {
             onInjected();
             send(injectedQuery, noCache, timeoutSeconds);
         }
-    }, [injectedQuery, onInjected, send, noCache, timeoutSeconds]);
+    }, [injectedQuery, streaming, onInjected, send, noCache, timeoutSeconds]);
 
     useLayoutEffect(() => {
         const el = messagesRef.current;
@@ -265,6 +266,7 @@ export function ChatWindow({
                 )}
                 {error && <p className="error-banner" role="alert">{error}</p>}
             </div>
+            {streaming && injectedQuery !== null && <p className="queued-question">Next: {injectedQuery}</p>}
             {streaming && (
                 <div className="streaming-footer-indicator" aria-live="polite" aria-label="Synthadoc is working">
                     <div className="bubble-thinking">
