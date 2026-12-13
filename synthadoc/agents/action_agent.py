@@ -539,6 +539,10 @@ class ActionAgent(BaseAgent):
                 message=self._shown(f"Could not complete the action: {exc}"),
             )
 
+    def candidate_reply_for(self, question: str) -> Optional[str]:
+        """The answer to "promote <page>" and the like, or ``None`` for anything else."""
+        return self._candidate_reply() if is_candidate_command(question, self._wiki_root) else None
+
     def _safe_default(self) -> None:  # type: ignore[override]
         """Return None when _run raises (treated as 'not an action')."""
         return None

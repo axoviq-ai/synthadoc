@@ -1243,3 +1243,5 @@ text.node-label { fill: var(--graph-label-fill); stroke: var(--graph-label-strok
 .review-actions button.review-primary { background: var(--accent); border-color: var(--accent); color: #fff; }
 .review-empty { color: var(--text-muted); }
 .hint-chip.review-chip { border-color: #f59e0b; color: var(--text-primary); }
+
+.queued-question { margin: 0; padding: 2px 16px; color: var(--text-muted); font-size: 0.8rem; }

@@ -229,6 +229,7 @@ export default function App() {
                 <div style={{ display: activeTab === "chat" ? "contents" : "none" }}>
                     <ChatWindow
                         key={resetKey}
+                        visible={activeTab === "chat"}
                         sessionId={session?.session_id ?? null}
                         mode={session?.mode ?? ""}
                         hints={displayHints}

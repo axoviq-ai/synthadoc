@@ -238,3 +238,12 @@ def test_only_an_admin_sees_server_paths_in_sources(roles):
     _stage(wiki, "leaky", f"---\ntitle: L\nsources:\n- file: '{outside}'\n---\nbody\n")
     shown = client.get("/candidates/leaky", headers=made["contributor"]).json()["sources"]
     assert shown and "private-folder" not in shown[0]
+
+
+@pytest.mark.parametrize("front", ["just a line of text", "- a\n- list", "title: [never closed"])
+def test_promote_accepts_a_page_whose_front_matter_is_malformed(client, tmp_wiki, front):
+    """It can be read, so it can be decided on."""
+    _stage(tmp_wiki, "odd-page", f"---\n{front}\n---\nBody.\n")
+    assert client.get("/candidates/odd-page").status_code == 200
+    assert client.post("/candidates/odd-page/promote").status_code == 200
+    assert (tmp_wiki / "wiki" / "odd-page.md").is_file()

@@ -18,7 +18,9 @@ export function ReviewView({ candidates, onChanged }: { candidates: Candidate[];
     const [page, setPage] = useState<CandidatePage | null>(null);
     const [confirming, setConfirming] = useState<Decision | null>(null);
     const [message, setMessage] = useState<string | null>(null);
+    const [deciding, setDeciding] = useState(false);
     const busy = useRef(false);
+    const wanted = useRef<string | null>(null);     // the page asked for last
     const latest = useRef(0);                       // only the last page asked for is shown
     const heading = useRef<HTMLHeadingElement>(null);
 
@@ -35,7 +37,10 @@ export function ReviewView({ candidates, onChanged }: { candidates: Candidate[];
 
     const load = async (slug: string) => {
         const turn = ++latest.current;
+        wanted.current = slug;
         setConfirming(null);
+        // Nothing of another page stays pressable while this one is on its way.
+        if (page && page.slug !== slug) setPage(null);
         try {
             const found = await readCandidate(slug);
             if (turn !== latest.current) return;
@@ -47,15 +52,24 @@ export function ReviewView({ candidates, onChanged }: { candidates: Candidate[];
 
     const decide = async (action: Decision) => {
         if (!page || busy.current) return;
+        const { slug, title } = page;
         busy.current = true;
+        setDeciding(true);
         setConfirming(null);
         setMessage(null);
-        const result = await decideCandidate(page.slug, action, page.version);
+        const result = await decideCandidate(slug, action, page.version);
         busy.current = false;
-        if (result.ok) { setPage(null); onChanged(); return; }
+        setDeciding(false);
+        if (wanted.current !== slug) {
+            // The reader has moved on: leave their page alone, and say which one this was about.
+            if (!result.ok) setMessage(`${title}: ${result.gone ? HANDLED : result.message}`);
+            if (result.ok || result.gone || result.changed) onChanged();
+            return;
+        }
+        if (result.ok) { latest.current++; setPage(null); onChanged(); return; }
         if (result.gone) { gone(); return; }
         setMessage(result.message);
-        if (result.changed) await load(page.slug);
+        if (result.changed) await load(slug);
     };
 
     const choose = (action: Decision) => {
@@ -102,13 +116,13 @@ export function ReviewView({ candidates, onChanged }: { candidates: Candidate[];
                             <>
                                 <span>{confirming === "discard"
                                     ? "Delete this page for good?" : "Overwrite the existing page?"}</span>
-                                <button className="review-primary" onClick={() => void decide(confirming)}>Confirm</button>
+                                <button className="review-primary" disabled={deciding} onClick={() => void decide(confirming)}>Confirm</button>
                                 <button onClick={() => setConfirming(null)}>Cancel</button>
                             </>
                         ) : (
                             <>
-                                <button className="review-primary" onClick={() => choose("promote")}>Promote</button>
-                                <button onClick={() => choose("discard")}>Discard</button>
+                                <button className="review-primary" disabled={deciding} onClick={() => choose("promote")}>Promote</button>
+                                <button disabled={deciding} onClick={() => choose("discard")}>Discard</button>
                             </>
                         )}
                     </div>

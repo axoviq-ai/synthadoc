@@ -544,7 +544,7 @@ async def retrieve_pages(orch, question: str, sub_questions: list[str], top_k: i
     }
 
 
-def _make_cross_wiki_agent(app: FastAPI) -> "CrossWikiQueryAgent":
+def _make_cross_wiki_agent(app: FastAPI, scopes: frozenset[str] = frozenset()) -> "CrossWikiQueryAgent":
     """Construct a CrossWikiQueryAgent from the app's live state."""
     from synthadoc.agents.cross_wiki_query_agent import CrossWikiQueryAgent
     from synthadoc.cli._wiki import read_registry_all
@@ -566,6 +566,7 @@ def _make_cross_wiki_agent(app: FastAPI) -> "CrossWikiQueryAgent":
         gap_score_threshold=gap_score_threshold,
         wiki_root=orch._root,
         own_retrieve=own_retrieve,
+        scopes=scopes,
         allow_plain_http=bool(getattr(orch._cfg.server, "allow_plain_http", False)),
     )
 
@@ -1516,10 +1517,10 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
         return JSONResponse(content=result, headers=_NO_STORE)
 
     @app.post("/cross-wiki/query")
-    async def cross_wiki_query(req: CrossWikiQueryRequest):
+    async def cross_wiki_query(req: CrossWikiQueryRequest, request: Request):
         if not req.question.strip():
             raise HTTPException(status_code=400, detail="question must not be empty")
-        agent = _make_cross_wiki_agent(app)
+        agent = _make_cross_wiki_agent(app, _caller_scopes(request))
         result = await agent.run(req.question, history=req.history or None)
         return JSONResponse(content={
             "answer": result.answer,
@@ -1611,7 +1612,7 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
                 if not _wikis_future.done():
                     _wikis_future.set_result(names)
 
-            agent = _make_cross_wiki_agent(app)
+            agent = _make_cross_wiki_agent(app, _caller_scopes(request))
             _agent_task = _asyncio.create_task(
                 _asyncio.wait_for(
                     agent.run(q, history=_history or None, on_wikis_selected=_on_wikis_selected),
