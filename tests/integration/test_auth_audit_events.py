@@ -67,6 +67,7 @@ def test_a_name_that_could_forge_a_line_is_not_written_as_given(served):
     assert meta["name"] == "<invalid>"
 
 
+@pytest.mark.usefixtures("still_throttle_clock")
 def test_a_throttled_sign_in_writes_no_row(served):
     client, wiki, _, _ = served
     for n in range(11):
