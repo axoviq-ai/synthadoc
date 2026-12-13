@@ -86,7 +86,7 @@ def _principal(role, scopes=None):
 
 def test_the_decided_rows(enforced):
     table = scope_map.ROUTE_SCOPES
-    assert table[("GET", "/candidates")] == "operate"
+    assert table[("GET", "/candidates")] == table[("GET", "/candidates/{slug}")] == "write"
     assert table[("GET", "/pages/{slug}/history")] == "operate"
     # the model's "reason" can quote a claim, and stale entries are still returned
     assert table[("GET", "/audit/citations/faithfulness/cache")] == "operate"

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import os
 import sys
 import time
@@ -26,7 +27,7 @@ from synthadoc.security.headers import SecurityHeadersMiddleware
 from synthadoc.core.domain_guard import load_blocked_domains
 from synthadoc.core.source_guard import REFUSAL as PROTECTED_REFUSAL, is_protected_source
 from synthadoc.core.graph_views import cluster_detail, cluster_overview, enrich_graph
-from synthadoc.utils import load_yaml
+from synthadoc.utils import load_yaml, split_frontmatter
 from synthadoc.agents.content_health_scanner import REPORT_ONLY_ISSUE_TYPES
 from synthadoc.core.queue import JobStatus, QueueFull
 from synthadoc.security.redact import redact_obj
@@ -416,6 +417,10 @@ class LifecycleTransitionRequest(BaseModel):
     superseded_by: Optional[str] = None
 
 
+class CandidateDecisionRequest(BaseModel):
+    version: Optional[str] = None      # of the text the caller read; see GET /candidates/{slug}
+
+
 class RollbackRequest(BaseModel):
     index: int
     reason: str
@@ -539,7 +544,7 @@ async def retrieve_pages(orch, question: str, sub_questions: list[str], top_k: i
     }
 
 
-def _make_cross_wiki_agent(app: FastAPI) -> "CrossWikiQueryAgent":
+def _make_cross_wiki_agent(app: FastAPI, scopes: frozenset[str] = frozenset()) -> "CrossWikiQueryAgent":
     """Construct a CrossWikiQueryAgent from the app's live state."""
     from synthadoc.agents.cross_wiki_query_agent import CrossWikiQueryAgent
     from synthadoc.cli._wiki import read_registry_all
@@ -561,6 +566,7 @@ def _make_cross_wiki_agent(app: FastAPI) -> "CrossWikiQueryAgent":
         gap_score_threshold=gap_score_threshold,
         wiki_root=orch._root,
         own_retrieve=own_retrieve,
+        scopes=scopes,
         allow_plain_http=bool(getattr(orch._cfg.server, "allow_plain_http", False)),
     )
 
@@ -1507,10 +1513,10 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
         return JSONResponse(content=result, headers=_NO_STORE)
 
     @app.post("/cross-wiki/query")
-    async def cross_wiki_query(req: CrossWikiQueryRequest):
+    async def cross_wiki_query(req: CrossWikiQueryRequest, request: Request):
         if not req.question.strip():
             raise HTTPException(status_code=400, detail="question must not be empty")
-        agent = _make_cross_wiki_agent(app)
+        agent = _make_cross_wiki_agent(app, _caller_scopes(request))
         result = await agent.run(req.question, history=req.history or None)
         return JSONResponse(content={
             "answer": result.answer,
@@ -1602,7 +1608,7 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
                 if not _wikis_future.done():
                     _wikis_future.set_result(names)
 
-            agent = _make_cross_wiki_agent(app)
+            agent = _make_cross_wiki_agent(app, _caller_scopes(request))
             _agent_task = _asyncio.create_task(
                 _asyncio.wait_for(
                     agent.run(q, history=_history or None, on_wikis_selected=_on_wikis_selected),
@@ -2671,21 +2677,64 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
     def _wiki_dir() -> Path:
         return app.state.orch._root / "wiki"
 
+    def _cand_front(path: Path) -> tuple[dict, str]:
+        """(front matter, body) of a staged page. It is unreviewed, so anything unreadable
+        counts as no front matter rather than an error."""
+        text = path.read_text(encoding="utf-8", errors="replace")
+        split = split_frontmatter(text)
+        if split is None:
+            return {}, text
+        try:
+            front = load_yaml(split[0])
+        except Exception:
+            front = None
+        return (front if isinstance(front, dict) else {}), split[1]
+
+    def _cand_summary(path: Path, front: dict) -> dict:
+        return {
+            "slug": path.stem,
+            "title": str(front.get("title") or path.stem.replace("-", " ").title()),
+            "confidence": str(front.get("confidence", "")),
+            "created": str(front.get("created", "")),
+            "replaces_existing": (_wiki_dir() / path.name).exists(),
+        }
+
+    def _cand_version(path: Path) -> str:
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+
+    def _refuse_if_changed(path: Path, req: Optional[CandidateDecisionRequest]) -> None:
+        """An approval is for the text that was read. A caller that sends no version
+        (CLI, Obsidian) decides on whatever is there, as before."""
+        if req and req.version and req.version != _cand_version(path):
+            raise HTTPException(409, "This page changed since you opened it.")
+
+    async def _record_decision(request: Request, event: str, metadata: dict) -> None:
+        """Who promoted or discarded a staged page. A failed row does not fail the action,
+        which has already happened."""
+        principal = principal_of(request.scope)
+        try:
+            await _audit_event(event, metadata, principal.subject if principal else None)
+        except Exception:
+            logger.warning("audit: could not record %s", event, exc_info=True)
+
     @app.get("/candidates")
     async def candidates_list():
-        from synthadoc.cli.candidates import _read_frontmatter as _cand_read_fm
         cd = _cand_dir()
         pages = sorted(cd.glob("*.md")) if cd.exists() else []
-        result = []
-        for p in pages:
-            fm = _cand_read_fm(p)
-            result.append({
-                "slug": p.stem,
-                "title": fm.get("title") or p.stem.replace("-", " ").title(),
-                "confidence": fm.get("confidence", ""),
-                "created": fm.get("created", ""),
-            })
-        return result
+        return [_cand_summary(p, _cand_front(p)[0]) for p in pages]
+
+    @app.get("/candidates/{slug}")
+    async def candidates_read(slug: str, request: Request):
+        path = _page_file(_cand_dir(), slug)
+        if not path.exists():
+            raise HTTPException(404, f"Candidate '{slug}' not found.")
+        version = _cand_version(path)
+        front, body = _cand_front(path)
+        sources = front.get("sources")
+        files = [str(s["file"]) for s in (sources if isinstance(sources, list) else [])
+                 if isinstance(s, dict) and s.get("file")]
+        return {**_cand_summary(path, front), "sources": _visible(request, files),
+                "body": body.lstrip("\n"), "version": version}
 
     def _queue_overview_if_empty(background_tasks: BackgroundTasks, cd: Path, action: str) -> None:
         remaining = list(cd.glob("*.md")) if cd.exists() else []
@@ -2696,7 +2745,7 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
             logger.info("candidates: %s — %d candidates remain, overview.md refresh deferred", action, len(remaining))
 
     @app.post("/candidates/promote-all")
-    async def candidates_promote_all(background_tasks: BackgroundTasks):
+    async def candidates_promote_all(request: Request, background_tasks: BackgroundTasks):
         from synthadoc.cli.candidates import _read_frontmatter as _cand_read_fm
         from synthadoc.cli.candidates import _add_to_index as _cand_add_to_index
         from synthadoc.cli.candidates import _page_title as _cand_page_title
@@ -2705,16 +2754,23 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
         pages = sorted(cd.glob("*.md")) if cd.exists() else []
         promoted = []
         new_pages = []  # only pages that didn't already exist in wiki/
-        for src in pages:
+        for src in pages:                      # no await here: nothing else runs between moves
             dest = wd / src.name
             is_new = not dest.exists()
-            title = _cand_page_title(src)
-            shutil.move(str(src), str(dest))
+            try:
+                title = _cand_page_title(src)
+                shutil.move(str(src), str(dest))
+            except FileNotFoundError:
+                continue                       # handled elsewhere since the listing
             promoted.append((src.stem, title))
             if is_new:
                 new_pages.append((src.stem, title))
         if new_pages:
             _cand_add_to_index(wd, new_pages)
+        added = {s for s, _ in new_pages}
+        for slug, _ in promoted:
+            await _record_decision(request, "candidate_promoted",
+                                   {"slug": slug, "updated": slug not in added})
         if promoted:
             _queue_overview_if_empty(background_tasks, cd, f"promoted {len(promoted)} page(s) to wiki")
             orch = app.state.orch
@@ -2723,20 +2779,26 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
         return {"promoted": [s for s, _ in promoted], "count": len(promoted)}
 
     @app.post("/candidates/discard-all")
-    async def candidates_discard_all(background_tasks: BackgroundTasks):
+    async def candidates_discard_all(request: Request, background_tasks: BackgroundTasks):
         cd = _cand_dir()
         pages = sorted(cd.glob("*.md")) if cd.exists() else []
         discarded = []
         for src in pages:
-            src.unlink(missing_ok=True)
+            try:
+                src.unlink()
+            except FileNotFoundError:
+                continue                       # handled elsewhere since the listing
             discarded.append(src.stem)
+        for slug in discarded:
+            await _record_decision(request, "candidate_discarded", {"slug": slug})
         if discarded:
             background_tasks.add_task(app.state.orch.refresh_overview)
             logger.info("candidates: discarded %d page(s) — overview.md refresh queued", len(discarded))
         return {"discarded": discarded, "count": len(discarded)}
 
     @app.post("/candidates/{slug}/promote")
-    async def candidates_promote_one(slug: str, background_tasks: BackgroundTasks):
+    async def candidates_promote_one(slug: str, request: Request, background_tasks: BackgroundTasks,
+                                     req: Optional[CandidateDecisionRequest] = None):
         from synthadoc.cli.candidates import _add_to_index as _cand_add_to_index
         from synthadoc.cli.candidates import _page_title as _cand_page_title
         cd = _cand_dir()
@@ -2744,12 +2806,14 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
         src = _page_file(cd, slug)
         if not src.exists():
             raise HTTPException(404, f"Candidate '{slug}' not found.")
+        _refuse_if_changed(src, req)
         dest = wd / src.name
         is_new = not dest.exists()
         title = _cand_page_title(src)
         shutil.move(str(src), str(dest))
         if is_new:
             _cand_add_to_index(wd, [(slug, title)])
+        await _record_decision(request, "candidate_promoted", {"slug": slug, "updated": not is_new})
         _queue_overview_if_empty(background_tasks, cd, f"promoted slug={slug} to wiki")
         orch = app.state.orch
         await orch.wiki_changed()
@@ -2757,12 +2821,15 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
         return {"slug": slug, "promoted": True, "updated": not is_new}
 
     @app.post("/candidates/{slug}/discard")
-    async def candidates_discard_one(slug: str, background_tasks: BackgroundTasks):
+    async def candidates_discard_one(slug: str, request: Request, background_tasks: BackgroundTasks,
+                                     req: Optional[CandidateDecisionRequest] = None):
         cd = _cand_dir()
         src = _page_file(cd, slug)
         if not src.exists():
             raise HTTPException(404, f"Candidate '{slug}' not found.")
+        _refuse_if_changed(src, req)
         src.unlink()
+        await _record_decision(request, "candidate_discarded", {"slug": slug})
         _queue_overview_if_empty(background_tasks, cd, f"discarded slug={slug}")
         return {"slug": slug, "discarded": True}
 

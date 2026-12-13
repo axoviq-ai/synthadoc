@@ -29,13 +29,15 @@ _BY_SCOPE: dict[str, tuple[str, ...]] = {
     ),
     "write": (
         "POST /analyse", "POST /jobs/ingest", "POST /ingest",
+        # Staged pages: whoever may ingest may read what is waiting, including pages nobody has
+        # reviewed yet. Deciding on them stays ``operate``.
+        "GET /candidates", "GET /candidates/{slug}",
     ),
     "operate": (
         "POST /jobs/lint", "POST /jobs/scaffold", "POST /jobs/{job_id}/retry",
         "DELETE /jobs/{job_id}", "POST /jobs/cancel-pending",
         "POST /action/confirm", "POST /action/confirm-scoped",
-        # Staged pages nobody has reviewed; who created one is not recorded yet (step 8).
-        "GET /candidates", "POST /candidates/{slug}/promote",
+        "POST /candidates/{slug}/promote",
         "POST /candidates/{slug}/discard", "POST /candidates/promote-all",
         "POST /candidates/discard-all",
         # Returns old page text, including what retract or an edit has since removed.

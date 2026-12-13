@@ -14,6 +14,8 @@ import type { Message } from "./useQueryStream";
 import heroBg from "./assets/hero-bg.png";
 import { apiFetch } from "./auth/apiFetch";
 import { useCan } from "./auth/authContext";
+import { ReviewView } from "./review/ReviewView";
+import { useCandidates } from "./review/useCandidates";
 
 // How many chat responses to keep graph-sourced hint chips before replacing them,
 // unless the user types a question of their own first.
@@ -29,12 +31,14 @@ export default function App() {
     const [resetKey, setResetKey] = useState(0);
     const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
     const [initialMessages, setInitialMessages] = useState<Message[]>([]);
-    const [activeTab, setActiveTab] = useState<"chat" | "graph">("chat");
+    const [activeTab, setActiveTab] = useState<"chat" | "graph" | "review">("chat");
     const [injectedQuery, setInjectedQuery] = useState<string | null>(null);
     const [pendingPrompt, setPendingPrompt] = useState<string | null>(null);
     const [graphHints, setGraphHints] = useState<string[]>([]);
     const [hintLockLeft, setHintLockLeft] = useState(0);
     const mayMaintain = useCan("operate");
+    const mayReview = useCan("write");
+    const { candidates, refresh: refreshCandidates } = useCandidates(mayReview);
 
     // Guard: only auto-fill the Ask field once per page load (not on every session reset).
     const initialPromptSetRef = useRef(false);
@@ -87,6 +91,7 @@ export default function App() {
     // cross-wiki operation was blocked and the backend has no next_hints of
     // its own — see useQueryStream).
     const handleChatHints = useCallback((newHints: string[] | undefined, prePrompt?: string) => {
+        refreshCandidates();                        // the answer may have staged or removed a page
         if (newHints !== undefined) {
             setHintLockLeft(prev => {
                 const next = Math.max(0, prev - 1);
@@ -98,7 +103,7 @@ export default function App() {
             setPendingPrompt(prePrompt);
             setInjectedQuery(null);  // mutually exclusive
         }
-    }, [updateHints]);
+    }, [updateHints, refreshCandidates]);
 
     // Keep the active highlight in sync with the current session (including the initial session on load)
     useEffect(() => {
@@ -209,11 +214,22 @@ export default function App() {
                     >
                         Graph
                     </button>
+                    {mayReview && (
+                        <button
+                            className={`tab-btn${activeTab === "review" ? " active" : ""}`}
+                            onClick={() => { refreshCandidates(); setActiveTab("review"); }}
+                        >
+                            {candidates.length ? `Review (${candidates.length})` : "Review"}
+                        </button>
+                    )}
                     <ThemeToggle mode={themeMode} onCycle={cycleTheme} />
                 </div>
-                {activeTab === "chat" && (
+                {/* Hidden, not removed, on the other tabs: the conversation on screen, a half-typed
+                    question and a streaming answer must survive a look at Review or Graph. */}
+                <div style={{ display: activeTab === "chat" ? "contents" : "none" }}>
                     <ChatWindow
                         key={resetKey}
+                        visible={activeTab === "chat"}
                         sessionId={session?.session_id ?? null}
                         mode={session?.mode ?? ""}
                         hints={displayHints}
@@ -232,7 +248,12 @@ export default function App() {
                         onConfirmDecision={handleConfirmDecision}
                         onScopedEditConfirmDecision={handleScopedConfirmDecision}
                         resolvedDark={resolvedDark}
+                        waitingForReview={candidates.length}
+                        onOpenReview={() => { refreshCandidates(); setActiveTab("review"); }}
                     />
+                </div>
+                {activeTab === "review" && mayReview && (
+                    <ReviewView candidates={candidates} onChanged={refreshCandidates} />
                 )}
                 {activeTab === "graph" && (
                     <GraphView

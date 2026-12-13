@@ -1068,3 +1068,18 @@ async def test_a_provider_error_is_not_passed_to_the_client_and_peer_warnings_st
         result = await agent.run("q?")
     assert "internal-llm" not in result.routing_warning + result.answer
     assert "partial index" in result.routing_warning
+
+
+@pytest.mark.parametrize("scopes,says", [
+    ({"read", "write"}, "Only an operator or admin can promote or discard"),
+    ({"read", "write", "operate"}, "Open the **Review** tab"),
+])
+async def test_a_promote_request_points_to_the_review_tab(tmp_path, scopes, says):
+    (tmp_path / "wiki" / "candidates").mkdir(parents=True)
+    (tmp_path / "wiki" / "candidates" / "edvac.md").write_text("x", encoding="utf-8")
+    provider = _make_provider()
+    agent = CrossWikiQueryAgent(provider=provider, registry={"coordinator": {"path": str(tmp_path)}},
+                                own_wiki_name="coordinator", scopes=frozenset(scopes))
+    result = await agent.run("promote edvac")
+    assert says in result.answer and result.cacheable is False
+    assert provider.complete.await_count == 0

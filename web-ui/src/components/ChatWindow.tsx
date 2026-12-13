@@ -41,6 +41,9 @@ interface Props {
         pageBody: string | null;
     }) => void;
     resolvedDark: boolean;
+    waitingForReview?: number;          // staged pages; 0 for those who may not see them
+    onOpenReview?: () => void;
+    visible?: boolean;                  // false while another tab is shown
 }
 
 export function ChatWindow({
@@ -50,6 +53,7 @@ export function ChatWindow({
     pendingPrompt, onPendingPromptConsumed, onConfirmDecision,
     onScopedEditConfirmDecision,
     resolvedDark,
+    waitingForReview = 0, onOpenReview, visible = true,
 }: Props) {
     // Cross-wiki state — must be declared before useQueryStream so setters are available
     const [crossWikiEnabled, setCrossWikiEnabled] = useState(() => {
@@ -85,7 +89,7 @@ export function ChatWindow({
     const inputRef = useRef<HTMLTextAreaElement>(null);
 
     // Show a brief reminder toast when landing on Chat with cross-wiki already enabled.
-    // ChatWindow unmounts/remounts on every tab switch so this fires on each return to Chat.
+    // Fires when a run starts: ChatWindow stays mounted while other tabs are shown.
     useEffect(() => {
         if (crossWikiEnabled) {
             setCrossWikiToast(true);
@@ -109,16 +113,31 @@ export function ChatWindow({
     }, [streaming]);
 
     useEffect(() => {
-        if (injectedQuery !== null) {
+        // send() drops a question while an answer is streaming, so hold it until then.
+        if (injectedQuery !== null && !streaming) {
             onInjected();
             send(injectedQuery, noCache, timeoutSeconds);
         }
-    }, [injectedQuery, onInjected, send, noCache, timeoutSeconds]);
+    }, [injectedQuery, streaming, onInjected, send, noCache, timeoutSeconds]);
 
     useLayoutEffect(() => {
         const el = messagesRef.current;
         if (el) el.scrollTop = el.scrollHeight;
     }, [messages]);
+
+    // A hidden element cannot be scrolled, so what arrives on another tab is caught up with on
+    // return. With nothing new, the reading position stays.
+    const unseen = useRef(false);
+    const shown = useRef(visible);
+    useLayoutEffect(() => {
+        if (!shown.current) unseen.current = true;
+    }, [messages, progressLines, pendingConfirm, pendingScopedConfirm]);
+    useLayoutEffect(() => {
+        shown.current = visible;
+        const el = messagesRef.current;
+        if (visible && unseen.current && el) el.scrollTop = el.scrollHeight;
+        if (visible) unseen.current = false;
+    }, [visible]);
 
     // Scroll to bottom when either confirm card appears so it's always visible
     useLayoutEffect(() => {
@@ -262,6 +281,7 @@ export function ChatWindow({
                 )}
                 {error && <p className="error-banner" role="alert">{error}</p>}
             </div>
+            {streaming && injectedQuery !== null && <p className="queued-question">Next: {injectedQuery}</p>}
             {streaming && (
                 <div className="streaming-footer-indicator" aria-live="polite" aria-label="Synthadoc is working">
                     <div className="bubble-thinking">
@@ -270,6 +290,14 @@ export function ChatWindow({
                 </div>
             )}
             <div className="input-dock">
+                {waitingForReview > 0 && (
+                    <div className="hint-chips">
+                        <button className="hint-chip review-chip" onClick={onOpenReview}>
+                            {waitingForReview === 1
+                                ? "1 page waiting for review" : `${waitingForReview} pages waiting for review`}
+                        </button>
+                    </div>
+                )}
                 <HintChips hints={hints} onSelect={(h) => { chipText.current = h; setInput(h); setTimeout(() => inputRef.current?.focus(), 0); }} />
                 <div className="input-options">
                     <label className="bypass-cache-label">

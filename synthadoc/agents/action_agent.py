@@ -341,6 +341,41 @@ def _refusal(needed: str | None) -> str:
             "Ask someone whose role includes it.")
 
 
+# An order to decide on a staged page: the verb, then what to decide on, and nothing else.
+# A single word or name (group "name") counts only if it names a page: see below.
+_CANDIDATE_CMD_RE = re.compile(
+    r"^\s*(?:please\s+|(?:can|could|would)\s+you\s+(?:please\s+)?)?(?:promote|discard)\s+"
+    r"(?:(?:all\s+)?(?:the\s+)?candidates?(?:\s+pages?)?"
+    r"|candidate\s+[\w-]+"
+    r"|[\"'\[]*(?P<name>[\w-]+)(?:\.md)?[\"'\]]*)"
+    r"\s*(?:[.!?]\s*)?$",            # one way to match a run of spaces: no backtracking
+    re.IGNORECASE,
+)
+
+
+def _page_named(folder: Path, name: str) -> Optional[str]:
+    """The slug of the page in *folder* called *name*, ignoring case, or ``None``.
+
+    *name* comes from a chat message, so it is compared with the files that exist and never
+    made into a path."""
+    wanted = name.casefold()
+    return next((p.stem for p in folder.glob("*.md") if p.stem.casefold() == wanted), None)
+
+
+def is_candidate_command(question: str, wiki_root: Path) -> bool:
+    """True for "promote <page>" and the like. Chat never carries these out: promoting is
+    approving text, so it is done where the text can be read.
+
+    "promote edvac" and "promote open-source" look alike; only a staged or wiki page of that
+    name makes it an order."""
+    match = _CANDIDATE_CMD_RE.match(question)
+    if match is None:
+        return False
+    name = match.group("name")
+    return name is None or any(
+        _page_named(wiki_root / "wiki" / folder, name) for folder in ("candidates", ""))
+
+
 class ActionAgent(BaseAgent):
     """Detects action-intent queries and dispatches them to the Synthadoc orchestrator."""
 
@@ -367,6 +402,12 @@ class ActionAgent(BaseAgent):
             return text
         return hide_server_paths(text, self._wiki_root)
 
+    def _candidate_reply(self) -> str:
+        if "operate" in self._scopes:
+            return ("Chat does not promote or discard pages. Open the **Review** tab, "
+                    "read the page, and use the button there.")
+        return "Only an operator or admin can promote or discard. Ask one of them."
+
     # ── public ────────────────────────────────────────────────────────────────
 
     def detect(self, question: str, history: list[dict] | None = None) -> bool:
@@ -376,7 +417,7 @@ class ActionAgent(BaseAgent):
         CLARIFY_STORE_PREFIX), so chip replies route back to the action agent
         even after one or more answers have been appended to the history.
         """
-        if _ACTION_RE.search(question):
+        if _ACTION_RE.search(question) or is_candidate_command(question, self._wiki_root):
             return True
         if history and _REPEAT_RE.search(question):
             # "run it again" / "repeat" / "again" — route to action agent so the
@@ -442,6 +483,9 @@ class ActionAgent(BaseAgent):
 
     async def _run(self, question: str, history: list[dict] | None = None) -> Optional[ActionResult]:
         """Extract action + params from question and execute. Returns None if not an action."""
+        if is_candidate_command(question, self._wiki_root):
+            return ActionResult(action_type="candidate_review", success=True,
+                                message=self._candidate_reply())
         resolved = await self._extract_action(question, history)
         if resolved is None:
             return None
@@ -455,6 +499,10 @@ class ActionAgent(BaseAgent):
                 success=False,
                 message=self._shown(f"Could not complete the action: {exc}"),
             )
+
+    def candidate_reply_for(self, question: str) -> Optional[str]:
+        """The answer to "promote <page>" and the like, or ``None`` for anything else."""
+        return self._candidate_reply() if is_candidate_command(question, self._wiki_root) else None
 
     def _safe_default(self) -> None:  # type: ignore[override]
         """Return None when _run raises (treated as 'not an action')."""
@@ -503,6 +551,12 @@ class ActionAgent(BaseAgent):
         """
         # Emit immediately so the UI shows activity while _extract() waits for the LLM.
         yield {"event": "tool_progress", "data": {"tool": "_init", "message": "Analyzing your request..."}}
+
+        if is_candidate_command(question, self._wiki_root):
+            yield {"event": "token", "data": {"text": self._candidate_reply()}}
+            yield {"event": "citations", "data": {"citations": []}}
+            yield {"event": "done", "data": {"citations": [], "gap": False, "cacheable": False}}
+            return
 
         # Fast-path routing: affirmative-rerun, MATCH_RE, and slug-reingest.
         _fast = self._match_fast_path(question, history)
