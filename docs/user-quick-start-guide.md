@@ -3623,7 +3623,7 @@ To uninstall:
 synthadoc uninstall history-of-computing
 ```
 
-The command asks for two confirmations — a yes/no prompt and then requires you to type the wiki name — before anything is deleted. This applies to both demo wikis and your own wikis.
+The command asks for two confirmations — a yes/no prompt and then requires you to type the wiki name — before anything is deleted. This applies to both demo wikis and your own wikis. The wiki's users, API keys, cross-wiki links and saved-default setting are removed with it.
 
 ---
 

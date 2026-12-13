@@ -1363,6 +1363,8 @@ synthadoc stop -w my-wiki
 synthadoc uninstall my-wiki
 ```
 
+Uninstalling also removes what the wiki keeps under `~/.synthadoc`: its users, API keys and other secrets, its cross-wiki links, and its name as the saved default.
+
 For Obsidian plugin commands see [Appendix A — Obsidian Plugin Command Reference](docs/user-quick-start-guide.md#appendix-a--obsidian-plugin-commands) in the Quick-Start Guide.
 
 ---

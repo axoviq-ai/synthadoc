@@ -82,6 +82,12 @@ python -X utf8 tests/live/run_all.py --suite citation_faithfulness
 python -X utf8 tests/live/run_all.py --suite cli --suite plugin
 ```
 
+## Synthadoc home
+
+The unit suite runs with a temporary `SYNTHADOC_HOME`. Live tests do not: they use
+your own (`~/.synthadoc` unless `SYNTHADOC_HOME` is set), because the CLI commands
+they start must find your installed wikis and their keys.
+
 ## Cross-wiki suite and provider selection
 
 `test_cross_wiki_live.py` (`--suite cross_wiki`) is self-contained — it

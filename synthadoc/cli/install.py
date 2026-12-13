@@ -139,6 +139,7 @@ from synthadoc.core.template_engine import (  # noqa: E402
 )
 from synthadoc.cli._utils import _patch_toml  # noqa: E402
 from synthadoc.core.scheduler import Scheduler  # noqa: E402
+from synthadoc.cli._uninstall import delete_wiki, forget_name  # noqa: E402
 from synthadoc.cli.plugin import (  # noqa: E402
     _install_plugin_into,
     _DATAVIEW_ID,
@@ -414,7 +415,7 @@ def _find_wiki_at_default_location(name: str) -> Optional[Path]:
 def uninstall_cmd(
     name: str = typer.Argument(help="Name of the wiki to remove"),
 ):
-    """Permanently delete an installed wiki.
+    """Permanently delete an installed wiki, with its keys, users and cross-wiki links.
 
     Requires two confirmations: a y/N prompt followed by typing the wiki name.
     There is no --yes flag - this operation is irreversible.
@@ -439,7 +440,7 @@ def uninstall_cmd(
             if typed != name:
                 typer.echo("Name did not match - aborted. Nothing was deleted.")
                 raise typer.Exit(1)
-            shutil.rmtree(candidate)
+            delete_wiki(name, candidate, registry)
             typer.echo(f"Wiki '{name}' removed.")
             raise typer.Exit(0)
 
@@ -472,7 +473,7 @@ def uninstall_cmd(
             if typed != name:
                 typer.echo("Name did not match - aborted. Nothing was deleted.")
                 raise typer.Exit(1)
-            shutil.rmtree(candidate)
+            delete_wiki(name, candidate, registry)
             del registry[name]
             _write_registry(registry)
             typer.echo(f"Wiki '{name}' removed.")
@@ -481,6 +482,7 @@ def uninstall_cmd(
         typer.echo(f"Wiki '{name}' no longer exists on disk - removing from registry.")
         del registry[name]
         _write_registry(registry)
+        forget_name(name)
         raise typer.Exit(0)
 
     # First confirmation
@@ -495,7 +497,7 @@ def uninstall_cmd(
         typer.echo("Name did not match - aborted. Nothing was deleted.")
         raise typer.Exit(1)
 
-    shutil.rmtree(dest)
+    delete_wiki(name, dest, registry)
     del registry[name]
     _write_registry(registry)
     typer.echo(f"Wiki '{name}' removed.")

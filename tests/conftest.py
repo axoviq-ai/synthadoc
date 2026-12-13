@@ -1,11 +1,27 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Paul Chen / axoviq.com
 import asyncio
+import os
 import platform
+import shutil
 import sqlite3
 import sys
+import tempfile
 import pytest
 from pathlib import Path
+
+# Tests create keys, users and registry entries: give them a Synthadoc home of their own,
+# set before any synthadoc module is imported, and delete it when the run ends. Downloaded
+# embedding models stay where they are.
+USERS_HOME_ENV = os.environ.get("SYNTHADOC_HOME")  # tests/live/conftest.py puts it back
+_real_home = Path(USERS_HOME_ENV or Path.home() / ".synthadoc")
+os.environ.setdefault("FASTEMBED_CACHE_PATH", str(_real_home / "models"))
+_test_home = tempfile.mkdtemp(prefix="synthadoc-test-home-")
+os.environ["SYNTHADOC_HOME"] = _test_home
+
+
+def pytest_unconfigure(config):
+    shutil.rmtree(_test_home, ignore_errors=True)
 
 
 def pytest_collection_modifyitems(config, items):
