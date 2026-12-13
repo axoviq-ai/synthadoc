@@ -254,3 +254,47 @@ describe("after a promotion", () => {
             expect(onPromoted).toHaveBeenCalledTimes(times);
         });
 });
+
+describe("a long list", () => {
+    const many = Array.from({ length: 120 }, (_, i) =>
+        ({ ...ITEM, slug: `page-${String(i + 1).padStart(3, "0")}`, title: `Title ${i + 1}` }));
+    const rows = () => document.querySelectorAll(".review-item").length;
+    const filter = (text: string) =>
+        fireEvent.change(screen.getByRole("searchbox", { name: "Filter pages" }), { target: { value: text } });
+
+    it("shows 50 at a time", async () => {
+        show(null, many);
+        expect(rows()).toBe(50);
+        expect(screen.getByText("1–50 of 120")).toBeDefined();
+        await press("Next");
+        await press("Next");
+        expect(rows()).toBe(20);
+        expect(screen.getByText("101–120 of 120")).toBeDefined();
+        expect((screen.getByRole("button", { name: "Next" }) as HTMLButtonElement).disabled).toBe(true);
+    });
+
+    it("filters by title or slug and goes back to the first page", async () => {
+        show(null, many);
+        await press("Next");
+        filter("page-11");                                  // page-110 … page-119
+        expect(rows()).toBe(10);
+        filter("TITLE 7");
+        expect(rows()).toBe(11);                            // 7 and 70–79
+        filter("nothing like this");
+        expect(screen.getByText("No page matches.")).toBeDefined();
+    });
+
+    it("steps back when the last page empties", async () => {
+        const view = show(null, many.slice(0, 51));
+        await press("Next");
+        expect(rows()).toBe(1);
+        view.rerender(<ReviewView candidates={many.slice(0, 50)} onChanged={onChanged} />);
+        expect(rows()).toBe(50);
+    });
+
+    it("has no paging controls for a short list", () => {
+        show();
+        expect(screen.queryByRole("button", { name: "Next" })).toBeNull();
+        expect(screen.queryByRole("searchbox")).toBeNull();
+    });
+});

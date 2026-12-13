@@ -11,6 +11,7 @@ const ASK_SOMEONE = "Only an operator or admin can promote or discard. Ask one o
 const HANDLED = "This page was already handled.";
 const isWebAddress = (text: string) => /^https?:\/\//i.test(text);
 const when = (created: string) => created.slice(0, 10);
+const PER_PAGE = 50;
 
 /** Staged pages: read one, then promote or discard it. */
 export function ReviewView({ candidates, onChanged, onPromoted }:
@@ -20,6 +21,8 @@ export function ReviewView({ candidates, onChanged, onPromoted }:
     const [confirming, setConfirming] = useState<Decision | null>(null);
     const [message, setMessage] = useState<string | null>(null);
     const [deciding, setDeciding] = useState(false);
+    const [filter, setFilter] = useState("");
+    const [at, setAt] = useState(0);                // which screenful of the list
     const busy = useRef(false);
     const wanted = useRef<string | null>(null);     // the page asked for last
     const latest = useRef(0);                       // only the last page asked for is shown
@@ -33,6 +36,15 @@ export function ReviewView({ candidates, onChanged, onPromoted }:
     }, [page]);
 
     const notice = message && <p className="error-banner" role="alert">{message}</p>;
+
+    const wantedText = filter.trim().toLowerCase();
+    const matching = candidates.filter((c) =>
+        c.title.toLowerCase().includes(wantedText) || c.slug.toLowerCase().includes(wantedText));
+    const last = Math.max(0, Math.ceil(matching.length / PER_PAGE) - 1);
+    const current = Math.min(at, last);             // the list shrinks as pages are decided on
+    const first = current * PER_PAGE;
+    const shown = matching.slice(first, first + PER_PAGE);
+    const long = candidates.length > PER_PAGE;
 
     const gone = () => { setPage(null); setMessage(HANDLED); onChanged(); };
 
@@ -86,8 +98,26 @@ export function ReviewView({ candidates, onChanged, onPromoted }:
         <div className="review-view">
             {!page && notice}
             {candidates.length === 0 && !page && <p className="review-empty">No pages are waiting for review.</p>}
+            {(long || filter) && (
+                <div className="review-tools">
+                    <input type="search" aria-label="Filter pages" placeholder="Filter by title or slug"
+                           value={filter} onChange={(e) => { setFilter(e.target.value); setAt(0); }} />
+                    {matching.length > PER_PAGE && (
+                        <>
+                            <span className="review-meta">
+                                {first + 1}–{first + shown.length} of {matching.length}
+                            </span>
+                            <button type="button" disabled={current === 0}
+                                    onClick={() => setAt(current - 1)}>Previous</button>
+                            <button type="button" disabled={current === last}
+                                    onClick={() => setAt(current + 1)}>Next</button>
+                        </>
+                    )}
+                </div>
+            )}
+            {candidates.length > 0 && matching.length === 0 && <p className="review-empty">No page matches.</p>}
             <ul className="review-list">
-                {candidates.map((c) => (
+                {shown.map((c) => (
                     <li key={c.slug}>
                         <button className={`review-item${page?.slug === c.slug ? " active" : ""}`}
                                 onClick={() => { setMessage(null); void load(c.slug); }}>

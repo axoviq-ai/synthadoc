@@ -2727,8 +2727,18 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
     @app.get("/candidates")
     async def candidates_list():
         cd = _cand_dir()
-        pages = sorted(cd.glob("*.md")) if cd.exists() else []
-        return [_cand_summary(p, _cand_front(p)[0]) for p in pages]
+
+        def _list() -> list[dict]:
+            found = []
+            for p in sorted(cd.glob("*.md")) if cd.exists() else []:
+                try:
+                    found.append(_cand_summary(p, _cand_front(p)[0]))
+                except FileNotFoundError:
+                    continue                    # decided on since the listing
+            return found
+
+        # Every page is read, and the console asks often: keep it off the event loop.
+        return await asyncio.to_thread(_list)
 
     @app.get("/candidates/{slug}")
     async def candidates_read(slug: str, request: Request):
