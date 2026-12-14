@@ -140,6 +140,14 @@ pages you want to act on, then click **Promote Selected** or **Discard Selected*
 The modal also shows the current staging policy and links to the Staging settings
 if you want to change it.
 
+**Web UI**
+
+The chat screen shows a "N pages waiting for review" chip above the Ask box
+whenever candidates are staged. Click it, or open the **Review** tab directly,
+to see every staged page, read its full content and sources, and promote or
+discard it — the same action as the CLI and Obsidian plugin above, now in the
+browser too.
+
 ---
 
 ## Scheduled maintenance
