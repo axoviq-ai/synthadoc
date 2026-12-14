@@ -40,8 +40,10 @@ async def authorize_session(
 
     - The owner may always use the session.
     - An administrator may read it (*admin_read*) but never continue it.
-    - A session with no owner (made before owners existed) is administrators' to read;
-      with enforcement off, the one local caller uses it as before.
+    - With enforcement off, the one local caller uses every session on this wiki, including
+      one with no owner (made before owners existed) and one stamped with a real owner from
+      an earlier period when enforcement was briefly on: ``principal.type == "local"`` only
+      ever happens with enforcement off, so there is no other caller it could belong to.
     - An id that does not exist is created for the caller when *create_mode* is given,
       otherwise it is unknown.
     - No principal means the request skipped the middleware: deny.
@@ -63,8 +65,8 @@ async def authorize_session(
         return
     if owner is not None and owner == principal.subject:
         return
-    if principal.type == "local" and owner in (None, "local:local"):
-        return  # enforcement off: the one local caller uses everything that predates owners
+    if principal.type == "local":
+        return  # enforcement off: the one local caller uses every session, whoever owns it
     if admin_read and principal.has_scope("admin"):
         return
     raise _unknown()
@@ -110,10 +112,16 @@ def audit_admin_read(principal: Principal, session_id: str) -> None:
 def may_confirm(principal: Optional[Principal], run_owner: Optional[str], *, known: bool) -> bool:
     """Whether *principal* may answer a pending run started by *run_owner*.
 
-    A run nobody recorded (*known* false or no owner) is the local caller's only.
+    A run nobody recorded (*known* false or no owner) is the local caller's only. With
+    enforcement off, the one local caller may answer any run, including one stamped with a
+    real owner from an earlier period when enforcement was briefly on: ``principal.type ==
+    "local"`` only ever happens with enforcement off, so there is no other caller it could
+    belong to.
     """
     if principal is None:
         return False
+    if principal.type == "local":
+        return True
     if known and run_owner is not None:
         return run_owner == principal.subject
-    return principal.type == "local"
+    return False

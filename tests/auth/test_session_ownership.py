@@ -132,6 +132,22 @@ def test_with_enforcement_off_everything_works_as_before(tmp_wiki):
         assert client.get("/query/stream", params={"q": "hi", "session_id": "new-id"}).status_code == 200
 
 
+def test_with_enforcement_off_a_session_owned_from_an_earlier_enforced_period_still_works(tmp_wiki):
+    """A session can be stamped with a real owner (e.g. "user:abc123") during a period when
+    enforcement was briefly on. Turning enforcement back off must not strand it: the local
+    caller is the only one who can possibly be asking, regardless of who owned it before."""
+    with patch("synthadoc.core.orchestrator._make_query_provider", return_value=MagicMock()), \
+         patch.object(Orchestrator, "query_stream", new=_done_stream), \
+         TestClient(create_app(wiki_root=tmp_wiki), base_url="http://localhost:7070") as client:
+        audit = client.app.state.orch._audit
+        asyncio.run(audit.create_session("owned-elsewhere", "POWER_USER", "user:107ed896ad71"))
+        _chat(audit, "owned-elsewhere", "from when auth was briefly on")
+        assert client.get("/sessions/owned-elsewhere/messages").status_code == 200
+        assert client.get(
+            "/query/stream", params={"q": "hi", "session_id": "owned-elsewhere"}
+        ).status_code == 200
+
+
 async def test_losing_a_race_to_create_a_session_id_is_refused():
     """Two callers name the same unused id at once: only the one whose insert won owns it."""
     from fastapi import HTTPException

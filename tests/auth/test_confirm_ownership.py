@@ -64,6 +64,23 @@ def test_only_the_starting_principal_can_confirm(served, path, body):
     assert mine.status_code == 200 and gate.is_set()
 
 
+def test_with_enforcement_off_a_run_owned_from_an_earlier_enforced_period_is_still_confirmable(tmp_wiki):
+    """A pending run can be stamped with a real owner (e.g. "user:abc123") during a period
+    when enforcement was briefly on. Turning enforcement back off must not strand it: the
+    local caller is the only one who can possibly be confirming it, regardless of who owned
+    it before."""
+    with patch("synthadoc.core.orchestrator._make_query_provider", return_value=MagicMock()), \
+         TestClient(create_app(wiki_root=tmp_wiki), base_url="http://localhost:7070") as client:
+        gate = asyncio.Event()
+        client.app.state.confirm_registry["run-from-enforced-period"] = gate
+        client.app.state.confirm_result_registry["run-from-enforced-period"] = False
+        client.app.state.confirm_owner_registry["run-from-enforced-period"] = "user:107ed896ad71"
+        response = client.post("/action/confirm", json={
+            "session_id": "any", "run_id": "run-from-enforced-period", "confirmed": True,
+        })
+        assert response.status_code == 200 and gate.is_set()
+
+
 def test_a_run_with_no_recorded_owner_is_not_confirmable_by_a_key(served):
     client, people = served
     head_a = people["a"][0]
