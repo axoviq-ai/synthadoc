@@ -1,6 +1,6 @@
 # Synthadoc User Quick-Start Guide
 
-**Version: v1.5.6 (Community Edition)**
+**Version: v1.5.7 (Community Edition)**
 
 This guide walks you through the **History of Computing** demo wiki — a fully wired
 Synthadoc environment with 13 pre-built pages and six raw source files that cover every
@@ -1982,6 +1982,21 @@ synthadoc candidates promote --all                    # promote everything
 - Use **Promote All** or **Discard All** to act on every candidate at once.
 - The table reloads after each action, so the count stays current.
 - Click **← Staging policy** at the bottom to jump back to the Staging modal.
+
+### Review candidates from the web UI
+
+The chat screen shows a **"N pages waiting for review"** chip above the Ask box whenever candidates are staged. Click it (or open the **Review** tab directly) to:
+
+- See every staged page in a filterable, paginated list (title, slug, confidence, ingest date), with a note on any page that would overwrite an existing one if promoted.
+- Click a page to read its full rendered content and sources before deciding.
+- **Promote** or **Discard** it — discarding, and promoting a page that replaces an existing one, both ask for confirmation first, since either loses the candidate's text for good.
+- Ask about it in chat instead — "promote the alan-turing candidate" or "discard the early-internet-history candidate" is routed straight to the Review tab.
+
+This is the same promote/discard action as the CLI and Obsidian plugin, now also available without leaving the browser.
+
+### Draft pages left after a promotion
+
+A promoted candidate stays a `draft` page — excluded from queries and the knowledge graph — until `synthadoc lint` publishes it. If any promoted pages are still waiting, the chat screen shows a **"N draft pages: run lint and report"** chip alongside the review chip, and promoting a page from the Review tab puts that same suggestion in the Ask box, so a promoted page never seems to just vanish.
 
 ### Turn staging off
 

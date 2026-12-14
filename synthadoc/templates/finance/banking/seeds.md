@@ -12,7 +12,7 @@
 
 **FDIC bank regulations (public)**
 ```
-synthadoc ingest "https://www.fdic.gov/regulations/laws/rules/" -w <wiki>
+synthadoc ingest "https://www.cobrief.app/resources/legal-glossary/compliance-with-the-fdic-rule-overview-definition-and-example" -w <wiki>
 ```
 
 **OCC Comptroller's Handbook — exam procedures and supervisory guidance by banking activity (public)**

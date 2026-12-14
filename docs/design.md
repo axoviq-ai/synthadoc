@@ -1,6 +1,6 @@
 # Synthadoc — Design Document
 
-**Version:** 1.5.6
+**Version:** 1.5.7
 **Audience:** Product users who want to understand how the system works; developers adding features, skills, and plugins.
 
 **Document owners:** Paul Chen, William Johnason
@@ -1202,7 +1202,7 @@ The HTTP server runs a background task that polls `jobs.db` every 2 seconds and 
 
 **Package:** `synthadoc-obsidian` (TypeScript)
 **Location:** `obsidian-plugin/` in the repo
-**Version:** 1.5.6 (tracks the main project version)
+**Version:** 1.5.7 (tracks the main project version)
 
 Each vault configures its server URL in plugin settings (default `http://localhost:7070`).
 
@@ -5116,6 +5116,15 @@ Pull the new image and re-create the container; wiki data lives on the host (for
 ---
 
 ## Appendix A — Release Feature Index
+
+### v1.5.7
+
+**Main feature: candidate review from the web UI.**
+
+- **Review staged pages from the web console** — a new **Review** tab lists every page waiting in `wiki/candidates/` (title, slug, confidence, ingest date, and a flag on any page that would overwrite an existing one), lets you read a page's full rendered content and sources, and promote or discard it — discarding, or promoting a page that replaces an existing one, asks for confirmation first, since both lose the candidate's text. Same promote/discard action the CLI and Obsidian plugin already had (`GET /candidates`, `GET /candidates/{slug}`, `POST /candidates/{slug}/promote`, `POST /candidates/{slug}/discard`, plus `-all` variants), now reachable without leaving the browser. The chat screen shows a "N pages waiting for review" chip above the Ask box whenever candidates are staged, and a chat request like "promote the alan-turing candidate" routes straight to the Review tab instead of being answered as Q&A.
+- **Draft-page reminder after promotion** — a promoted candidate stays a `draft` page (excluded from queries and the graph) until `lint` publishes it. The chat screen now shows a "N draft pages: run lint and report" chip when any are waiting, and promoting a page from the Review tab adds that same suggestion to the Ask box, so a promoted page never seems to just vanish.
+- **Fixes:** scheduled jobs now run in a background thread so they work correctly on Windows' selector-based event loop; the Windows delete-pending lock-file path is now recognised correctly on POSIX too (a comparison bug meant it never matched outside Windows); chat lint requests keep adversarial warnings and held-page notices separate instead of merging them.
+- Authentication and role-based access remain in progress and are not available in this release.
 
 ### v1.5.6
 
