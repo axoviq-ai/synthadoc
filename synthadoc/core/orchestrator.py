@@ -449,7 +449,8 @@ class Orchestrator:
                 raise
             elif isinstance(e, DomainBlockedException):
                 await self._auto_block_domain(e)
-                await self._queue.skip(job_id, str(e))
+                await self._queue.skip(
+                    job_id, f"{e}. Future URLs from this domain will be skipped.")
             elif isinstance(e, (TlsConnectionError, TranscriptUnavailableError)):
                 # Retrying cannot fix it, and the site has not refused us, so no auto-block.
                 logging.getLogger(__name__).warning("%s", e)

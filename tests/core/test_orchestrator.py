@@ -694,3 +694,24 @@ async def test_missing_transcript_skips_the_job_with_the_reason(tmp_wiki):
         job = next(j for j in await orch._queue.list_jobs(status=JobStatus.SKIPPED) if j.id == job_id)
 
     assert "private or deleted" in job.error
+
+
+@pytest.mark.asyncio
+async def test_blocked_site_job_says_future_urls_are_skipped(tmp_wiki):
+    """Only Synthadoc keeps a blocklist, so only Synthadoc may promise to skip the domain."""
+    from synthadoc.core.queue import JobStatus
+    from synthadoc.errors import DomainBlockedException
+
+    url = "https://walled.example/page"
+    error = DomainBlockedException(domain="walled.example", url=url, status_code=403)
+    assert "skipped" not in str(error).lower()
+    async with Orchestrator(wiki_root=tmp_wiki, config=load_config()) as orch:
+        job_id = await orch._queue.enqueue(
+            "ingest", {"source": url, "force": False}, submitter="test:queue")
+        with patch("synthadoc.core.orchestrator.make_provider"), \
+             patch("synthadoc.agents.ingest_agent.IngestAgent.run", new=AsyncMock(side_effect=error)):
+            await orch._run_ingest(job_id, url, auto_confirm=True, submitter="test:queue")
+        job = next(j for j in await orch._queue.list_jobs(status=JobStatus.SKIPPED) if j.id == job_id)
+
+    assert "ERR-SKILL-003" in job.error
+    assert "Future URLs from this domain will be skipped" in job.error

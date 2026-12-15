@@ -75,8 +75,7 @@ class DomainBlockedException(Exception):
         self.url = url
         self.status_code = status_code
         super().__init__(
-            f"[ERR-SKILL-003] Domain auto-blocked ({status_code}): {domain} — "
-            f"site blocked automated access. Future URLs from this domain will be skipped."
+            f"[ERR-SKILL-003] Site blocked automated access ({status_code}): {domain}"
         )
 
 
