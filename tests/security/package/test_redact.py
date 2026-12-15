@@ -479,3 +479,12 @@ def test_no_warning_for_paths_plain_urls_and_malformed_urls(source):
 
 def test_fragment_secret_is_not_warned_about():
     assert source_url_warnings("https://h/p#access_token=abc") == []
+
+
+@pytest.mark.parametrize("name", ["api%5Fkey", "%74oken", "access%5Ftoken"])
+def test_percent_encoded_parameter_names_are_masked_when_they_are_warned_about(name):
+    """The server decodes the name, so a warning that says "shown masked" must be true."""
+    url = f"https://h/p?{name}=CANARY&x=1"
+    assert source_url_warnings(url)
+    assert "CANARY" not in redact_text(url)
+    assert redact_text(url).endswith("&x=1")
