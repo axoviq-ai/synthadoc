@@ -101,12 +101,13 @@ SKILL_NOT_FOUND   = "ERR-SKILL-001"  # No skill matched the source string
 SKILL_MISSING_DEP = "ERR-SKILL-002"  # Required pip package not installed
 SKILL_URL_BLOCKED = "ERR-SKILL-003"  # URL returned 403 (bot/paywall protection)
 SKILL_WEB_NO_KEY  = "ERR-SKILL-004"  # TAVILY_API_KEY not set for web search
+SKILL_URL_TLS     = "ERR-SKILL-005"  # TLS connection or certificate verification failed
 
 
 # DomainBlockedException is defined in skills/base.py so the url skill stays
 # decoupled from synthadoc core. Re-exported here so all existing callers
 # (orchestrator, tests) continue to work unchanged.
-from synthadoc.skills.base import DomainBlockedException  # noqa: F401
+from synthadoc.skills.base import DomainBlockedException, TlsConnectionError  # noqa: F401
 
 # ── Provider ──────────────────────────────────────────────────────────────────
 PROVIDER_DAILY_QUOTA    = "ERR-PROV-001"  # Daily API quota exhausted for today

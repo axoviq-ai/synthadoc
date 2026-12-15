@@ -1519,6 +1519,7 @@ Every user-facing error carries a stable code in the format `[ERR-<CATEGORY>-<NN
 | `ERR-SKILL-002`  | Required pip package for skill not installed              |
 | `ERR-SKILL-003`  | URL returned 403 (bot/paywall protection)                 |
 | `ERR-SKILL-004`  | `TAVILY_API_KEY` not set for web search                   |
+| `ERR-SKILL-005`  | TLS connection or certificate verification failed; the ingest job is skipped without retry, `/analyse` returns 502 |
 | `ERR-INGEST-001` | Source file or directory not found                        |
 | `ERR-INGEST-002` | Source file exists but is empty                           |
 | `ERR-INGEST-003` | `--batch` target is not a directory                       |

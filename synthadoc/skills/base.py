@@ -10,6 +10,7 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional, Union
+from urllib.parse import urlsplit
 
 
 # Office files are zip archives. These bounds are far above real documents and keep one
@@ -77,6 +78,23 @@ class DomainBlockedException(Exception):
             f"[ERR-SKILL-003] Domain auto-blocked ({status_code}): {domain} — "
             f"site blocked automated access. Future URLs from this domain will be skipped."
         )
+
+
+class TlsConnectionError(Exception):
+    """Raised by UrlSkill when the TLS connection cannot be established.
+
+    Permanent until the machine's setup changes, so it is not retried. Returning an empty
+    page instead would read as a successful fetch of a blank page.
+    """
+    def __init__(self, url: str, reason: str) -> None:
+        self.url = url
+        host = urlsplit(url).hostname or url
+        if "CERTIFICATE_VERIFY_FAILED" in reason:
+            what = (f"TLS certificate verification failed for {host}. If your network inspects "
+                    "TLS, set SSL_CERT_FILE to its CA certificate file.")
+        else:
+            what = f"TLS connection to {host} failed."
+        super().__init__(f"[ERR-SKILL-005] {what} ({reason})")
 
 
 @dataclass

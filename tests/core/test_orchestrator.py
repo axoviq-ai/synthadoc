@@ -656,3 +656,23 @@ async def test_orchestrator_cap_fires_end_to_end_when_enforce_on(tmp_wiki):
             await orch.ingest(f"https://example.com/{i}", owner="api_key:busy")
         with pytest.raises(QueueFull):
             await orch.ingest("https://example.com/200", owner="api_key:busy")
+
+
+@pytest.mark.asyncio
+async def test_tls_failure_skips_the_job_with_the_reason_and_does_not_block_the_domain(tmp_wiki):
+    """Retrying cannot fix a certificate, and the site has not refused us."""
+    from synthadoc.core.queue import JobStatus
+    from synthadoc.errors import TlsConnectionError
+
+    url = "https://intranet.example/page"
+    error = TlsConnectionError(url, "[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed")
+    async with Orchestrator(wiki_root=tmp_wiki, config=load_config()) as orch:
+        job_id = await orch._queue.enqueue(
+            "ingest", {"source": url, "force": False}, submitter="test:queue")
+        with patch("synthadoc.core.orchestrator.make_provider"), \
+             patch("synthadoc.agents.ingest_agent.IngestAgent.run", new=AsyncMock(side_effect=error)):
+            await orch._run_ingest(job_id, url, auto_confirm=True, submitter="test:queue")
+        job = next(j for j in await orch._queue.list_jobs(status=JobStatus.SKIPPED) if j.id == job_id)
+
+    assert "certificate verification failed" in job.error
+    assert not (tmp_wiki / ".synthadoc" / "blocked_domains.json").exists()

@@ -8,7 +8,8 @@ import httpx
 from bs4 import BeautifulSoup
 from urllib.parse import urlparse
 from synthadoc.skills.base import (
-    BaseSkill, DomainBlockedException, ExtractedContent, SkillMeta, pdfminer_is_current,
+    BaseSkill, DomainBlockedException, ExtractedContent, SkillMeta, TlsConnectionError,
+    pdfminer_is_current,
 )
 from synthadoc.skills.net_guard import UrlPolicy, make_fetcher
 
@@ -81,10 +82,7 @@ class UrlSkill(BaseSkill):
         except httpx.ConnectError as exc:
             err_str = str(exc)
             if "CERTIFICATE_VERIFY_FAILED" in err_str or "SSL" in err_str.upper():
-                # SSL errors won't resolve on retry — skip gracefully
-                logger.warning("SSL verification failed for %s — skipping", source)
-                return ExtractedContent(text="", source_path=source,
-                                        metadata={"url": source, "ssl_error": True})
+                raise TlsConnectionError(source, err_str) from exc
             raise  # non-SSL ConnectError — let orchestrator handle (retry with backoff)
         if resp.status_code in _BLOCKED_STATUSES:
             domain = urlparse(source).hostname or source

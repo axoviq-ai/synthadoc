@@ -59,6 +59,7 @@ required proxy, `SYNTHADOC_TRUST_PROXY_ENV=1`. Do not set these yourself: tell t
 
 The system certificates and the `certifi` bundle are both trusted. On a network that inspects
 TLS, set `SSL_CERT_FILE` to the network's CA certificate if the system store does not provide it.
+A failed TLS connection raises `TlsConnectionError` (`ERR-SKILL-005`) and the command exits non-zero.
 
 ## Standalone usage
 

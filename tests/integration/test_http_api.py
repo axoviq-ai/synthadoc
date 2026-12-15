@@ -2036,3 +2036,20 @@ def test_server_startup_checks_backfill_marker_before_worker_tasks(tmp_wiki):
                 pass
 
     assert worker_called is False
+
+
+def test_analyse_endpoint_reports_a_tls_failure(tmp_wiki):
+    """POST /analyse returns 502 with the reason, not an analysis of nothing."""
+    from synthadoc.integration.http_server import create_app
+    from synthadoc.errors import TlsConnectionError
+
+    error = TlsConnectionError("https://intranet.example/p",
+                               "[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed")
+    app = create_app(wiki_root=tmp_wiki)
+    with patch("synthadoc.agents.skill_agent.SkillAgent.extract", new=AsyncMock(side_effect=error)), \
+         patch("synthadoc.providers.make_provider", return_value=AsyncMock()):
+        with TestClient(app) as client:
+            resp = client.post("/analyse", json={"source": "https://intranet.example/p"})
+
+    assert resp.status_code == 502
+    assert "certificate verification failed" in resp.json()["detail"]
