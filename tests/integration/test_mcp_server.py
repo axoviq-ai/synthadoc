@@ -1270,3 +1270,37 @@ async def test_mcp_lint_report_lists_holds_apart(mock_orch):
         result = await mcp._tool_manager.call_tool("synthadoc_lint_report", {}, convert_result=False)
     assert result["contradicted"] == ["real"]
     assert result["held_by_adversarial_check"] == ["held"]
+
+
+# ── Secret parameters in source URLs are masked ───────────────────────────────
+
+@pytest.mark.asyncio
+async def test_mcp_read_page_masks_source_urls(mock_orch):
+    from synthadoc.integration.mcp_server import create_mcp_server
+    from synthadoc.storage.wiki import WikiPage, SourceRef
+    mcp = create_mcp_server(mock_orch)
+    page = WikiPage(title="T", tags=[], content="body", status="active", confidence="high",
+                    sources=[SourceRef(file="https://example.com/v?api_key=CANARY", hash="h",
+                                        size=1, ingested="2026-01-01"),
+                             SourceRef(file="raw_sources/a.txt", hash="h", size=1,
+                                        ingested="2026-01-01")])
+    with patch("synthadoc.storage.wiki.WikiStorage.read_page", return_value=page):
+        result = await mcp._tool_manager.call_tool(
+            "synthadoc_read_page", {"slug": "t"}, convert_result=False)
+    assert [s["file"] for s in result["sources"]] == [
+        "https://example.com/v?api_key=[REDACTED]", "raw_sources/a.txt"]
+
+
+@pytest.mark.asyncio
+async def test_mcp_jobs_masks_the_source_and_the_error(mock_orch):
+    from synthadoc.integration.mcp_server import create_mcp_server
+    from synthadoc.core.queue import Job, JobStatus
+    mcp = create_mcp_server(mock_orch)
+    url = "https://example.com/v?token=CANARY"
+    jobs = [Job(id="a1", operation="ingest", payload={"source": url}, status=JobStatus.FAILED,
+                retries=0, error=f"could not fetch {url}", created_at="2026-06-17T09:00:00")]
+    with patch("synthadoc.core.queue.JobQueue.list_jobs", new=AsyncMock(return_value=jobs)):
+        result = await mcp._tool_manager.call_tool(
+            "synthadoc_jobs", {"status": "all"}, convert_result=False)
+    assert "CANARY" not in str(result)
+    assert result["jobs"][0]["source"] == "https://example.com/v?token=[REDACTED]"

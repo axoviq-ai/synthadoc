@@ -12,6 +12,7 @@ from synthadoc.auth.path_view import hide_server_paths
 from synthadoc.auth.principal import principal_of
 from synthadoc.auth.scope_map import TOOL_SCOPES
 from synthadoc.core.queue import QueueFull
+from synthadoc.security.redact import redact_text
 
 # Whether the tool call now running may be told server paths. Set around each call, in the
 # call's own task, from the message's own request.
@@ -434,7 +435,8 @@ def create_mcp_server(orchestrator):
             "type": page.type or "",
             "tags": page.tags,
             "lint_warnings": list(page.lint_warnings) if page.lint_warnings else [],
-            "sources": [{"file": s.file, "ingested": s.ingested} for s in (page.sources or [])],
+            "sources": [{"file": redact_text(s.file), "ingested": s.ingested}
+                        for s in (page.sources or [])],
         }
 
     @mcp.tool()
@@ -543,9 +545,9 @@ def create_mcp_server(orchestrator):
             }
             source = (j.payload or {}).get("source")
             if source:
-                entry["source"] = source
+                entry["source"] = redact_text(str(source))
             if j.error:
-                entry["error"] = j.error
+                entry["error"] = redact_text(j.error)
             result.append(entry)
         listing = {"jobs": result}
         if not _SHOW_PATHS.get():
