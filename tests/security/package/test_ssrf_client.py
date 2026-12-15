@@ -378,3 +378,16 @@ async def test_proxy_mode_makes_a_single_attempt():
         with pytest.raises(httpx.ConnectError):
             await client.get("http://dual.example/")
     assert hosts == ["dual.example"]
+
+
+async def test_resolution_failure_names_the_host_and_the_proxy_setting():
+    async def resolve(host, port):
+        raise OSError("resolver detail that stays in the log")
+
+    async with _client(Recorder(_ok()), resolver=resolve) as client:
+        with pytest.raises(httpx.ConnectError) as info:
+            await client.get("https://only-the-proxy-knows.example/page?token=abc")
+    message = str(info.value)
+    assert "only-the-proxy-knows.example" in message
+    assert "SYNTHADOC_TRUST_PROXY_ENV" in message
+    assert "resolver detail" not in message and "token" not in message

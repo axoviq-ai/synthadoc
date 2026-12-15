@@ -1,7 +1,7 @@
 ---
 name: web_search
 version: "1.0"
-description: Search the web and ingest results as wiki pages
+description: Search the web and return the top result links
 entry:
   script: scripts/main.py
   class: WebSearchSkill

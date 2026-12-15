@@ -82,7 +82,7 @@ def _load_dynamic_blocked() -> set[str]:
 class WebSearchSkill(BaseSkill):
     meta = SkillMeta(
         name="web_search",
-        description="Search the web and ingest results as wiki pages",
+        description="Search the web and return the top result links",
         triggers=Triggers(
             extensions=[],
             intents=[

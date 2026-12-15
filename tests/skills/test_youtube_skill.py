@@ -48,35 +48,31 @@ async def test_extract_returns_transcript_text():
     assert result.source_path == "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
 
 
+@pytest.mark.parametrize("error_name, expected", [
+    ("NoTranscriptFound", "no captions"),
+    ("TranscriptsDisabled", "no captions"),
+    ("VideoUnavailable", "private or deleted"),
+])
 @pytest.mark.asyncio
-async def test_extract_no_transcript_returns_empty():
-    """NoTranscriptFound must return empty ExtractedContent, not raise."""
-    from youtube_transcript_api import NoTranscriptFound
+async def test_extract_without_a_transcript_raises(error_name, expected):
+    """An empty transcript would read as a successful fetch of a silent video."""
+    import youtube_transcript_api
+    from synthadoc.errors import TranscriptUnavailableError
+    args = ("dQw4w9WgXcQ", [], [])[:3 if error_name == "NoTranscriptFound" else 1]
+    error = getattr(youtube_transcript_api, error_name)(*args)
     skill = _load_skill()
-    with patch("synthadoc.skills.youtube.scripts.main.asyncio.to_thread",
-               side_effect=NoTranscriptFound("dQw4w9WgXcQ", [], [])):
-        result = await skill.extract("https://www.youtube.com/watch?v=dQw4w9WgXcQ")
-    assert result.text == ""
-    assert result.metadata.get("no_transcript") is True
-
-
-@pytest.mark.asyncio
-async def test_extract_video_unavailable_returns_empty():
-    """VideoUnavailable must return empty ExtractedContent, not raise."""
-    from youtube_transcript_api import VideoUnavailable
-    skill = _load_skill()
-    with patch("synthadoc.skills.youtube.scripts.main.asyncio.to_thread",
-               side_effect=VideoUnavailable("dQw4w9WgXcQ")):
-        result = await skill.extract("https://www.youtube.com/watch?v=dQw4w9WgXcQ")
-    assert result.text == ""
+    with patch("synthadoc.skills.youtube.scripts.main.asyncio.to_thread", side_effect=error):
+        with pytest.raises(TranscriptUnavailableError) as info:
+            await skill.extract("https://www.youtube.com/watch?v=dQw4w9WgXcQ")
+    assert "ERR-SKILL-006" in str(info.value) and expected in str(info.value)
 
 
 @pytest.mark.asyncio
-async def test_extract_invalid_url_returns_empty():
-    """URL from which no video ID can be parsed must return empty content silently."""
+async def test_extract_invalid_url_raises():
+    from synthadoc.errors import TranscriptUnavailableError
     skill = _load_skill()
-    result = await skill.extract("https://www.youtube.com/")
-    assert result.text == ""
+    with pytest.raises(TranscriptUnavailableError, match="no video ID"):
+        await skill.extract("https://www.youtube.com/")
 
 
 def test_extract_video_id_from_watch_url():

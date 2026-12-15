@@ -107,17 +107,36 @@ async def test_url_skill_raises_domain_blocked_on_403():
 
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("fake_public_dns")
-async def test_url_skill_ssl_error_skips_gracefully():
-    """SSL ConnectError returns empty ExtractedContent instead of raising."""
+async def test_url_skill_certificate_failure_raises_with_a_hint():
+    """A certificate failure must not look like an empty page."""
     import respx, httpx
+    from synthadoc.errors import TlsConnectionError
     from synthadoc.skills.url.scripts.main import UrlSkill
     with respx.mock:
         respx.get("https://badssl.example/").mock(
             side_effect=httpx.ConnectError("[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed")
         )
-        result = await UrlSkill().extract("https://badssl.example/")
-    assert result.text == ""
-    assert result.metadata.get("ssl_error") is True
+        with pytest.raises(TlsConnectionError) as info:
+            await UrlSkill().extract("https://badssl.example/")
+    message = str(info.value)
+    assert "ERR-SKILL-005" in message and "badssl.example" in message
+    assert "certificate verification failed" in message and "SSL_CERT_FILE" in message
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("fake_public_dns")
+async def test_url_skill_other_tls_failure_does_not_blame_the_certificate():
+    import respx, httpx
+    from synthadoc.errors import TlsConnectionError
+    from synthadoc.skills.url.scripts.main import UrlSkill
+    with respx.mock:
+        respx.get("https://oldssl.example/").mock(
+            side_effect=httpx.ConnectError("[SSL: WRONG_VERSION_NUMBER] wrong version number")
+        )
+        with pytest.raises(TlsConnectionError) as info:
+            await UrlSkill().extract("https://oldssl.example/")
+    assert "WRONG_VERSION_NUMBER" in str(info.value)
+    assert "SSL_CERT_FILE" not in str(info.value)
 
 
 @pytest.mark.asyncio

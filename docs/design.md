@@ -574,7 +574,7 @@ For URL sources, **longest prefix wins**: the matched extension string length de
 | `xlsx`       | `.xlsx`, `.csv`                                   | `spreadsheet`, `excel`, `csv`                                                        | openpyxl                                                                                                                                                                                                                                                                               |
 | `image`      | `.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`, `.tiff` | `image`, `screenshot`, `diagram`, `photo`                                            | Base64 + vision LLM                                                                                                                                                                                                                                                                    |
 | `web_search` | _(none)_                                          | `search for`, `find on the web`, `look up`, `web search`, `browse`                   | Calls Tavily API; returns top result URLs as child sources enqueued individually. Requires`TAVILY_API_KEY`.                                                                                                                                                                            |
-| `youtube`    | `https://www.youtube.com/`, `https://youtu.be/`   | `youtube video`, `youtube lecture`, `youtube talk`                                   | Extracts captions via YouTube caption system; no API key or audio download needed. Generates an executive summary (what the video covers, main topics, key takeaway) followed by the full timestamped transcript. Skips gracefully when no captions are available.                     |
+| `youtube`    | `https://www.youtube.com/`, `https://youtu.be/`   | `youtube video`, `youtube lecture`, `youtube talk`                                   | Extracts captions via YouTube caption system; no API key or audio download needed. Generates an executive summary (what the video covers, main topics, key takeaway) followed by the full timestamped transcript. A video without a transcript skips the job with `ERR-SKILL-006`.                     |
 | `session`    | `.jsonl`                                          | `claude session`, `codex session`, `cursor session`, `ai session`, `session history` | Extracts human-readable turns from AI coding session transcripts. Supports Claude Code JSONL format and Codex/Cursor format. Filters tool calls, thinking blocks, and sub-agent scaffolding. Short turns (< 20 assistant words, < 3 user words) are skipped. No external dependencies. |
 
 ### Session Skill — AI Session History Ingestion
@@ -658,6 +658,7 @@ The built-in skills also run outside Synthadoc (the package installed with `--no
 | Rule | Detail |
 | --- | --- |
 | URL fetching | Without an injected fetcher, `url` applies the guard with default settings: local, private and metadata addresses are refused, downloads stop at 25 MiB. `SYNTHADOC_ALLOW_PRIVATE_URLS` and `SYNTHADOC_TRUST_PROXY_ENV` relax it. Inside Synthadoc the injected fetcher follows `config.toml` as before |
+| Certificates | `url` trusts the default certificates (system store, or `SSL_CERT_FILE`/`SSL_CERT_DIR`) and the `certifi` bundle, so a network that inspects TLS works once its CA is installed |
 | Secrets in transcripts | `session` replaces recognised keys, tokens, assigned passwords and private keys with `[REDACTED]`, in ingest and standalone. Ordinary code and prose are left alone; the masking is best effort |
 | Office files | `docx`, `xlsx` and `pptx` refuse a file that unpacks to more than 200 MiB of XML or 1 GiB in total |
 | PDF fallback | `pdfminer.six` older than 20251230 is not used; `pyproject.toml` requires that version or newer |
@@ -1006,7 +1007,7 @@ A refused URL fails the job at once with the generic message *URL is not permitt
 | Setting | Default | Effect |
 |---|---|---|
 | `[server] allow_private_urls`, env `SYNTHADOC_ALLOW_PRIVATE_URLS` | `false` | Lets URL fetches reach private and loopback addresses (intranet wikis, `http://localhost` documentation). Cloud-metadata addresses stay blocked, and so do this server's own port and the port of every registered wiki on **every** loopback and private address (a server bound to `0.0.0.0` also answers on `127.0.0.2` and its LAN address), because those servers answer unauthenticated `GET` requests such as `/query`. Carrier-grade NAT addresses (`100.64.0.0/10`, as used by Tailscale) are not treated as private and stay blocked. |
-| `[server] trust_proxy_env`, env `SYNTHADOC_TRUST_PROXY_ENV` | `false` | Honour the proxy environment variables. The proxy resolves names itself, so the connection cannot be pinned; the address check becomes a best-effort pre-check and a warning is logged. |
+| `[server] trust_proxy_env`, env `SYNTHADOC_TRUST_PROXY_ENV` | `false` | Honour the proxy environment variables. The proxy resolves names itself, so the connection cannot be pinned; the address check becomes a best-effort pre-check and a warning is logged. The check still resolves the name locally, so a host this machine cannot resolve is not fetched. |
 | `[ingest] max_download_bytes` | `26214400` | Largest URL response body accepted. |
 
 Both flags are operator decisions, never per-request, and follow the same rules as `allow_external_paths`: the environment variable is authoritative in both directions, edits to `config.toml` apply to the next job without a restart, and an environment change needs a restart.
@@ -1518,6 +1519,8 @@ Every user-facing error carries a stable code in the format `[ERR-<CATEGORY>-<NN
 | `ERR-SKILL-002`  | Required pip package for skill not installed              |
 | `ERR-SKILL-003`  | URL returned 403 (bot/paywall protection)                 |
 | `ERR-SKILL-004`  | `TAVILY_API_KEY` not set for web search                   |
+| `ERR-SKILL-005`  | TLS connection or certificate verification failed; the ingest job is skipped without retry, `/analyse` returns 502 |
+| `ERR-SKILL-006`  | No YouTube transcript (no captions, private or deleted video, no video ID); the ingest job is skipped, `/analyse` returns 422 |
 | `ERR-INGEST-001` | Source file or directory not found                        |
 | `ERR-INGEST-002` | Source file exists but is empty                           |
 | `ERR-INGEST-003` | `--batch` target is not a directory                       |

@@ -326,7 +326,10 @@ class GuardedClient:
                 target = await validate_url(current, self._policy, resolver=self._resolver)
             except SsrfResolutionError as exc:
                 logger.info("guarded fetch: %s", exc.detail)
-                raise httpx.ConnectError("name resolution failed") from None
+                raise httpx.ConnectError(
+                    f"name resolution failed for host {urlsplit(current).hostname!r}. This machine "
+                    "must resolve the name itself for the address check, also when "
+                    "SYNTHADOC_TRUST_PROXY_ENV=1 sends the request through a proxy") from None
             except SsrfBlocked as exc:
                 logger.warning("guarded fetch blocked: %s", exc.detail)
                 raise

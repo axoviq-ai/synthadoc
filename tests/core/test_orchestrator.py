@@ -656,3 +656,62 @@ async def test_orchestrator_cap_fires_end_to_end_when_enforce_on(tmp_wiki):
             await orch.ingest(f"https://example.com/{i}", owner="api_key:busy")
         with pytest.raises(QueueFull):
             await orch.ingest("https://example.com/200", owner="api_key:busy")
+
+
+@pytest.mark.asyncio
+async def test_tls_failure_skips_the_job_with_the_reason_and_does_not_block_the_domain(tmp_wiki):
+    """Retrying cannot fix a certificate, and the site has not refused us."""
+    from synthadoc.core.queue import JobStatus
+    from synthadoc.errors import TlsConnectionError
+
+    url = "https://intranet.example/page"
+    error = TlsConnectionError(url, "[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed")
+    async with Orchestrator(wiki_root=tmp_wiki, config=load_config()) as orch:
+        job_id = await orch._queue.enqueue(
+            "ingest", {"source": url, "force": False}, submitter="test:queue")
+        with patch("synthadoc.core.orchestrator.make_provider"), \
+             patch("synthadoc.agents.ingest_agent.IngestAgent.run", new=AsyncMock(side_effect=error)):
+            await orch._run_ingest(job_id, url, auto_confirm=True, submitter="test:queue")
+        job = next(j for j in await orch._queue.list_jobs(status=JobStatus.SKIPPED) if j.id == job_id)
+
+    assert "certificate verification failed" in job.error
+    assert not (tmp_wiki / ".synthadoc" / "blocked_domains.json").exists()
+
+
+@pytest.mark.asyncio
+async def test_missing_transcript_skips_the_job_with_the_reason(tmp_wiki):
+    from synthadoc.core.queue import JobStatus
+    from synthadoc.errors import TranscriptUnavailableError
+
+    url = "https://www.youtube.com/watch?v=aaaaaaaaaaa"
+    error = TranscriptUnavailableError(url, "the video is private or deleted")
+    async with Orchestrator(wiki_root=tmp_wiki, config=load_config()) as orch:
+        job_id = await orch._queue.enqueue(
+            "ingest", {"source": url, "force": False}, submitter="test:queue")
+        with patch("synthadoc.core.orchestrator.make_provider"), \
+             patch("synthadoc.agents.ingest_agent.IngestAgent.run", new=AsyncMock(side_effect=error)):
+            await orch._run_ingest(job_id, url, auto_confirm=True, submitter="test:queue")
+        job = next(j for j in await orch._queue.list_jobs(status=JobStatus.SKIPPED) if j.id == job_id)
+
+    assert "private or deleted" in job.error
+
+
+@pytest.mark.asyncio
+async def test_blocked_site_job_says_future_urls_are_skipped(tmp_wiki):
+    """Only Synthadoc keeps a blocklist, so only Synthadoc may promise to skip the domain."""
+    from synthadoc.core.queue import JobStatus
+    from synthadoc.errors import DomainBlockedException
+
+    url = "https://walled.example/page"
+    error = DomainBlockedException(domain="walled.example", url=url, status_code=403)
+    assert "skipped" not in str(error).lower()
+    async with Orchestrator(wiki_root=tmp_wiki, config=load_config()) as orch:
+        job_id = await orch._queue.enqueue(
+            "ingest", {"source": url, "force": False}, submitter="test:queue")
+        with patch("synthadoc.core.orchestrator.make_provider"), \
+             patch("synthadoc.agents.ingest_agent.IngestAgent.run", new=AsyncMock(side_effect=error)):
+            await orch._run_ingest(job_id, url, auto_confirm=True, submitter="test:queue")
+        job = next(j for j in await orch._queue.list_jobs(status=JobStatus.SKIPPED) if j.id == job_id)
+
+    assert "ERR-SKILL-003" in job.error
+    assert "Future URLs from this domain will be skipped" in job.error
