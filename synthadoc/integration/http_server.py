@@ -2327,7 +2327,7 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
                 continue
             if page.lint_warnings:
                 suggested_reingests = [
-                    f'synthadoc ingest "{s.file}" -w {wiki_name}'
+                    redact_text(f'synthadoc ingest "{s.file}" -w {wiki_name}')
                     for s in page.sources
                     if s.file and _is_reingestable(s.file)
                 ]
@@ -2340,9 +2340,9 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
                 if getattr(src, "truncated", False):
                     truncated_sources.append({
                         "slug": slug,
-                        "file": src.file,
+                        "file": redact_text(src.file),
                         "size": src.size,
-                        "suggested_reingest": _src_cmd(src.file, wiki_name, src.size),
+                        "suggested_reingest": redact_text(_src_cmd(src.file, wiki_name, src.size)),
                         "growth_warning": True,
                     })
 
@@ -2754,7 +2754,7 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
         version = _cand_version(path)
         front, body = _cand_front(path)
         sources = front.get("sources")
-        files = [str(s["file"]) for s in (sources if isinstance(sources, list) else [])
+        files = [redact_text(str(s["file"])) for s in (sources if isinstance(sources, list) else [])
                  if isinstance(s, dict) and s.get("file")]
         return {**_cand_summary(path, front), "sources": _visible(request, files),
                 "body": body.lstrip("\n"), "version": version}
@@ -2857,6 +2857,11 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
         return {"slug": slug, "discarded": True}
 
     # ── Provenance ────────────────────────────────────────────────────────────
+    def _mask_source_file(rows: list) -> list:
+        """Display form of each row's source: a stored URL may carry a secret parameter."""
+        return [{**row, "source_file": redact_text(row["source_file"])}
+                if isinstance(row.get("source_file"), str) else row for row in rows]
+
     @app.get("/provenance/citations")
     async def provenance_citations(
         request: Request,
@@ -2872,7 +2877,7 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
         if broken:
             total = await audit.count_citation_failures(page_slug=page or None)
             rows = await audit.list_citation_failures(limit=limit, offset=offset)
-            return {"total": total, "citations": rows}
+            return {"total": total, "citations": _mask_source_file(rows)}
         total = await audit.count_citations(
             page_slug=page or None,
             source_file=source or None,
@@ -2889,7 +2894,7 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
         # so it needs the same scope as page history. Source and line numbers stay readable.
         if not _may(request, "operate"):
             rows = [{**row, "claim_excerpt": ""} for row in rows]
-        return {"total": total, "citations": rows}
+        return {"total": total, "citations": _mask_source_file(rows)}
 
     # ── Lifecycle ─────────────────────────────────────────────────────────────
 

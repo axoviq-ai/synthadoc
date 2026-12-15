@@ -791,6 +791,52 @@ def test_lint_report_includes_adversarial_warnings(tmp_wiki):
     assert "study.pdf" in entry["suggested_reingests"][0]
 
 
+def test_lint_report_masks_source_urls(tmp_wiki):
+    from synthadoc.integration.http_server import create_app
+    (tmp_wiki / "wiki" / "secret-source.md").write_text(
+        "---\n"
+        "status: active\n"
+        "sources:\n"
+        "  - file: 'https://example.com/v?token=CANARY'\n"
+        "    hash: abc\n"
+        "    size: 45000\n"
+        "    ingested: '2026-07-12'\n"
+        "    truncated: true\n"
+        "lint_warnings:\n"
+        "  - claim: 'Claim A'\n"
+        "    concern: 'Overstated'\n"
+        "---\n\n# Secret Source\n",
+        encoding="utf-8")
+    with TestClient(create_app(wiki_root=tmp_wiki)) as client:
+        resp = client.get("/lint/report")
+    assert "CANARY" not in resp.text
+    data = resp.json()
+    assert data["truncated_sources"][0]["file"] == "https://example.com/v?token=[REDACTED]"
+    assert "?token=[REDACTED]" in data["truncated_sources"][0]["suggested_reingest"]
+    assert "?token=[REDACTED]" in data["adversarial_warnings"][0]["suggested_reingests"][0]
+
+
+def test_provenance_masks_source_file(tmp_wiki):
+    from synthadoc.integration.http_server import create_app
+    url = "https://example.com/v?api_key=CANARY"
+
+    async def seed():
+        db = AuditDB(tmp_wiki / ".synthadoc" / "audit.db")
+        await db.init()
+        await db.record_claim_citations("p", [{
+            "source_file": url, "line_start": 1, "line_end": 2, "claim_excerpt": "x"}])
+        await db.record_audit_event("j1", "citation_validation_failed", {
+            "page_slug": "p", "source_file": url, "citation": "[[c]]", "reason": "r"})
+
+    asyncio.run(seed())
+    with TestClient(create_app(wiki_root=tmp_wiki)) as client:
+        normal = client.get("/provenance/citations")
+        broken = client.get("/provenance/citations?broken=true")
+    for resp in (normal, broken):
+        assert "CANARY" not in resp.text
+        assert resp.json()["citations"][0]["source_file"] == "https://example.com/v?api_key=[REDACTED]"
+
+
 def test_lifecycle_pages_endpoint_returns_list(tmp_wiki):
     """GET /lifecycle/pages returns current state per slug from page_states table."""
     from synthadoc.integration.http_server import create_app
