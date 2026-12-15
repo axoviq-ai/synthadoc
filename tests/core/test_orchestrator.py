@@ -715,3 +715,49 @@ async def test_blocked_site_job_says_future_urls_are_skipped(tmp_wiki):
 
     assert "ERR-SKILL-003" in job.error
     assert "Future URLs from this domain will be skipped" in job.error
+
+
+_SECRET_WARNING = ("source URL carries secret parameter(s): token. "
+                   "It is stored as given and shown masked.")
+
+
+async def _run_url_job(orch, url, *, via_children=False):
+    from synthadoc.agents.ingest_agent import IngestResult
+    from synthadoc.core.queue import JobStatus
+    if via_children:
+        job_id = (await orch._queue.enqueue_many(
+            "ingest", [{"source": url, "force": False}], submitter="test:queue"))[0]
+    else:
+        job_id = await orch._queue.enqueue(
+            "ingest", {"source": url, "force": False}, submitter="test:queue")
+    with patch("synthadoc.core.orchestrator.make_provider"), \
+         patch("synthadoc.agents.ingest_agent.IngestAgent.run",
+               new=AsyncMock(return_value=IngestResult(source=url))):
+        await orch._run_ingest(job_id, url, auto_confirm=True, submitter="test:queue")
+    return next(j for j in await orch._queue.list_jobs(status=JobStatus.COMPLETED)
+                if j.id == job_id)
+
+
+@pytest.mark.asyncio
+async def test_run_ingest_records_and_logs_secret_parameter_warning(tmp_wiki, caplog):
+    async with Orchestrator(wiki_root=tmp_wiki, config=load_config()) as orch:
+        with caplog.at_level("WARNING"):
+            job = await _run_url_job(orch, "https://example.com/p?token=CANARY")
+    assert job.result["warnings"] == [_SECRET_WARNING]
+    logged = [r.getMessage() for r in caplog.records if "token" in r.getMessage()]
+    assert logged and all("CANARY" not in m for m in logged)
+
+
+@pytest.mark.asyncio
+async def test_run_ingest_without_secret_has_no_warnings_key(tmp_wiki):
+    async with Orchestrator(wiki_root=tmp_wiki, config=load_config()) as orch:
+        job = await _run_url_job(orch, "https://example.com/p")
+    assert "warnings" not in job.result
+
+
+@pytest.mark.asyncio
+async def test_child_jobs_warn_when_they_run(tmp_wiki):
+    """Web-search and manifest children never pass through /jobs/ingest."""
+    async with Orchestrator(wiki_root=tmp_wiki, config=load_config()) as orch:
+        job = await _run_url_job(orch, "https://example.com/p?token=x", via_children=True)
+    assert job.result["warnings"] == [_SECRET_WARNING]

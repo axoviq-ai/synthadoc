@@ -11,6 +11,7 @@ import logging
 from synthadoc.config import Config, load_config
 from synthadoc.utils import atomic_write_text
 from synthadoc.errors import DomainBlockedException
+from synthadoc.security.redact import source_url_warnings
 from synthadoc.security.ssrf import ResponseTooLarge, SsrfBlocked
 from synthadoc.core.cache import CacheManager
 from synthadoc.core.domain_guard import load_blocked_domains, is_domain_blocked
@@ -281,6 +282,12 @@ class Orchestrator:
                 )
                 return
 
+        # Warn only (refusal waits for live-source registration): the URL is stored as given.
+        # Runs here, not at enqueue, so scheduled ingests and web-search children are covered.
+        source_warnings = source_url_warnings(source)
+        for warning in source_warnings:
+            logger.warning("ingest: %s", warning)
+
         try:
             cfg = self.runtime_config()
             # Apply per-run override without mutating the global config object.
@@ -377,6 +384,8 @@ class Orchestrator:
                 "tokens_used": result.tokens_used,
                 "cost_usd": result.cost_usd,
             }
+            if source_warnings:
+                job_result["warnings"] = source_warnings
             if result.skipped:
                 await self._queue.skip(job_id, result.skip_reason or "skipped")
             else:
