@@ -658,6 +658,7 @@ The built-in skills also run outside Synthadoc (the package installed with `--no
 | Rule | Detail |
 | --- | --- |
 | URL fetching | Without an injected fetcher, `url` applies the guard with default settings: local, private and metadata addresses are refused, downloads stop at 25 MiB. `SYNTHADOC_ALLOW_PRIVATE_URLS` and `SYNTHADOC_TRUST_PROXY_ENV` relax it. Inside Synthadoc the injected fetcher follows `config.toml` as before |
+| Certificates | `url` trusts the default certificates (system store, or `SSL_CERT_FILE`/`SSL_CERT_DIR`) and the `certifi` bundle, so a network that inspects TLS works once its CA is installed |
 | Secrets in transcripts | `session` replaces recognised keys, tokens, assigned passwords and private keys with `[REDACTED]`, in ingest and standalone. Ordinary code and prose are left alone; the masking is best effort |
 | Office files | `docx`, `xlsx` and `pptx` refuse a file that unpacks to more than 200 MiB of XML or 1 GiB in total |
 | PDF fallback | `pdfminer.six` older than 20251230 is not used; `pyproject.toml` requires that version or newer |

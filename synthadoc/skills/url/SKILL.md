@@ -55,6 +55,11 @@ one, and a download is limited to 25 MiB. The error reads `URL is not permitted`
 needs an intranet or `localhost` page can set `SYNTHADOC_ALLOW_PRIVATE_URLS=1`; behind a
 required proxy, `SYNTHADOC_TRUST_PROXY_ENV=1`. Do not set these yourself: tell the user.
 
+## Certificates
+
+The system certificates and the `certifi` bundle are both trusted. On a network that inspects
+TLS, set `SSL_CERT_FILE` to the network's CA certificate if the system store does not provide it.
+
 ## Standalone usage
 
 ```python

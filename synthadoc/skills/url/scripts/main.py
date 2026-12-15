@@ -2,6 +2,7 @@
 # Copyright (C) 2026 Paul Chen / axoviq.com
 import logging
 import os
+import ssl
 import tempfile
 import httpx
 from bs4 import BeautifulSoup
@@ -24,14 +25,22 @@ _HEADERS = {
 # HTTP status codes that indicate bot/access blocking (not transient errors)
 _BLOCKED_STATUSES = {403, 401, 429}
 
-# macOS Python (python.org installer) doesn't use the system keychain.
-# certifi ships its own CA bundle that covers the vast majority of public sites.
-import ssl as _ssl
-try:
-    import certifi as _certifi
-    _SSL_CONTEXT = _ssl.create_default_context(cafile=_certifi.where())
-except ImportError:
-    _SSL_CONTEXT = _ssl.create_default_context()  # fall back to system certs
+def _build_ssl_context() -> ssl.SSLContext:
+    """The default certificates (system store, or SSL_CERT_FILE / SSL_CERT_DIR) plus certifi.
+
+    The default ones carry the CA of a network that inspects TLS; certifi covers Pythons
+    that cannot read a system store, such as the macOS python.org installer.
+    """
+    context = ssl.create_default_context()
+    try:
+        import certifi
+    except ImportError:
+        return context
+    context.load_verify_locations(certifi.where())
+    return context
+
+
+_SSL_CONTEXT = _build_ssl_context()
 
 
 def _setting(name: str) -> bool:
