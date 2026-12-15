@@ -18,6 +18,7 @@ from synthadoc.security.redact import (
     redact_url,
     register_secret_value,
     safe_error,
+    source_url_warnings,
 )
 
 MASK = "[REDACTED]"
@@ -454,3 +455,27 @@ def test_log_filter_is_idempotent_and_leaves_clean_records_alone():
     assert stream.getvalue().strip() == "INFO hello world"
     assert sum(type(f).__name__ == "RedactingFilter"
                for h in logger.handlers for f in h.filters) == 1
+
+
+def test_source_url_warning_names_parameters_once_and_never_values():
+    out = source_url_warnings("https://h/p?token=CANARY&x=1&token=CANARY2&api_key=CANARY3")
+    assert len(out) == 1
+    assert out[0].count("token") == 1 and "api_key" in out[0]
+    for leak in ("CANARY", "https://", "h/p"):
+        assert leak not in out[0]
+
+
+def test_source_url_warning_text():
+    assert source_url_warnings("https://h/p?api_key=1") == [
+        "source URL carries secret parameter(s): api_key. It is stored as given and shown masked."]
+
+
+@pytest.mark.parametrize("source", [
+    "C:\\raw\\notes.txt", "raw_sources/a.txt", "https://h/p", "https://h/p?code=US&key=docid",
+    "http://[bad", "search for: x", ""])
+def test_no_warning_for_paths_plain_urls_and_malformed_urls(source):
+    assert source_url_warnings(source) == []
+
+
+def test_fragment_secret_is_not_warned_about():
+    assert source_url_warnings("https://h/p#access_token=abc") == []

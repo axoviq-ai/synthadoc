@@ -191,6 +191,21 @@ def find_secret_params(url: str) -> list:
             if name.lower() in _NARROW_PARAMS]
 
 
+def source_url_warnings(source: str) -> list:
+    """Warning for an ingest source whose URL carries a secret parameter; ``[]`` otherwise.
+
+    Names the parameters only, never their values or the URL. Warn-only: the URL is stored
+    as given and masked wherever it is displayed.
+    """
+    if not isinstance(source, str) or not source.startswith(("http://", "https://")):
+        return []
+    names = list(dict.fromkeys(find_secret_params(source)))
+    if not names:
+        return []
+    return ["source URL carries secret parameter(s): " + ", ".join(names)
+            + ". It is stored as given and shown masked."]
+
+
 def _is_sensitive_key(key: Any) -> bool:
     normal = str(key).lower().replace("-", "_")
     return normal in _SENSITIVE_KEYS or normal.endswith(_SENSITIVE_SUFFIXES)
