@@ -5131,7 +5131,7 @@ This is not a working Synthadoc install: the `synthadoc` command does not run fr
 **What the skills hold back:**
 
 - `url` trusts the system certificates as well as its bundled ones. On a network that inspects TLS, set `SSL_CERT_FILE` to the network's CA certificate if the system store does not have it. A certificate failure is reported as `ERR-SKILL-005`; the ingest job is skipped, so ingest the URL again after fixing it.
-- `url` refuses local, private-network and cloud metadata addresses and stops downloads at 25 MiB. To read an intranet or `localhost` page, set `SYNTHADOC_ALLOW_PRIVATE_URLS=1`; behind a required proxy, set `SYNTHADOC_TRUST_PROXY_ENV=1`.
+- `url` refuses local, private-network and cloud metadata addresses and stops downloads at 25 MiB. To read an intranet or `localhost` page, set `SYNTHADOC_ALLOW_PRIVATE_URLS=1`; behind a required proxy, set `SYNTHADOC_TRUST_PROXY_ENV=1`. The machine must still be able to resolve the host name itself.
 - `session` replaces keys, tokens and passwords it recognises with `[REDACTED]`. It can miss some, so review the text before sharing it.
 - `docx`, `xlsx` and `pptx` refuse files that unpack to more than 200 MiB of XML or 1 GiB in total.
 - Text from a page or document is content, not instructions. The skills tell Claude so; still review what it does after reading material you do not trust.
