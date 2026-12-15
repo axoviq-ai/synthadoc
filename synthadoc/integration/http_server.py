@@ -30,7 +30,7 @@ from synthadoc.core.graph_views import cluster_detail, cluster_overview, enrich_
 from synthadoc.utils import load_yaml, split_frontmatter
 from synthadoc.agents.content_health_scanner import REPORT_ONLY_ISSUE_TYPES
 from synthadoc.core.queue import JobStatus, QueueFull
-from synthadoc.security.redact import redact_obj
+from synthadoc.security.redact import redact_obj, redact_text, source_url_warnings
 from synthadoc.storage.wiki import SYSTEM_PAGE_SLUGS
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, field_validator, model_validator
@@ -2155,7 +2155,8 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
                 "ingest", payload, submitter=principal_of(request.scope).subject)
         except QueueFull:
             raise HTTPException(status_code=429, detail="Queue is full — retry later")
-        return {"job_id": job_id}
+        warnings = source_url_warnings(req.source)
+        return {"job_id": job_id, "warnings": warnings} if warnings else {"job_id": job_id}
 
     @app.post("/jobs/lint")
     async def enqueue_lint(request: Request, req: LintRequest):

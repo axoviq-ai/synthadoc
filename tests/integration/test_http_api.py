@@ -47,6 +47,35 @@ def test_ingest_endpoint_returns_job_id(tmp_wiki):
     assert resp.json()["job_id"] == "job-abc"
 
 
+def test_enqueue_warns_about_secret_parameters(tmp_wiki):
+    from synthadoc.integration.http_server import create_app
+    with patch("synthadoc.core.queue.JobQueue.enqueue", new=AsyncMock(return_value="job-w")):
+        with TestClient(create_app(wiki_root=tmp_wiki)) as client:
+            resp = client.post("/jobs/ingest",
+                               json={"source": "https://example.com/p?api_key=CANARY"})
+    assert resp.status_code == 200
+    assert resp.json()["warnings"] == [
+        "source URL carries secret parameter(s): api_key. It is stored as given and shown masked."]
+    assert "CANARY" not in resp.text
+
+
+def test_enqueue_without_secret_keeps_the_old_shape(tmp_wiki):
+    from synthadoc.integration.http_server import create_app
+    with patch("synthadoc.core.queue.JobQueue.enqueue", new=AsyncMock(return_value="job-p")):
+        with TestClient(create_app(wiki_root=tmp_wiki)) as client:
+            resp = client.post("/jobs/ingest", json={"source": "https://example.com/p"})
+    assert resp.json() == {"job_id": "job-p"}
+
+
+def test_enqueue_malformed_url_is_never_a_server_error(tmp_wiki):
+    from synthadoc.integration.http_server import create_app
+    with patch("synthadoc.core.queue.JobQueue.enqueue", new=AsyncMock(return_value="job-m")):
+        with TestClient(create_app(wiki_root=tmp_wiki)) as client:
+            resp = client.post("/jobs/ingest", json={"source": "http://[bad"})
+    assert resp.status_code < 500
+    assert "warnings" not in resp.json()
+
+
 def test_lint_report_shows_contradictions_and_orphans(tmp_wiki):
     """GET /lint/report reads wiki files and returns contradicted pages and orphans."""
     wiki_dir = tmp_wiki / "wiki"
