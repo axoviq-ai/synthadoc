@@ -2155,6 +2155,7 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
                 "ingest", payload, submitter=principal_of(request.scope).subject)
         except QueueFull:
             raise HTTPException(status_code=429, detail="Queue is full — retry later")
+        # Also checked when the job runs (it is not a duplicate): this tells the person who typed it.
         warnings = source_url_warnings(req.source)
         return {"job_id": job_id, "warnings": warnings} if warnings else {"job_id": job_id}
 

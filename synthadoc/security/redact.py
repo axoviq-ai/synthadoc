@@ -193,18 +193,29 @@ def find_secret_params(url: str) -> list:
 
 
 def source_url_warnings(source: str) -> list:
-    """Warning for an ingest source whose URL carries a secret parameter; ``[]`` otherwise.
+    """Warnings for an ingest source whose URL carries a secret parameter or credentials.
 
     Names the parameters only, never their values or the URL. Warn-only: the URL is stored
     as given and masked wherever it is displayed.
     """
-    if not isinstance(source, str) or not source.startswith(("http://", "https://")):
+    if not isinstance(source, str):
         return []
+    source = source.strip()
+    if not source.lower().startswith(("http://", "https://")):
+        return []
+    warnings = []
     names = list(dict.fromkeys(find_secret_params(source)))
-    if not names:
-        return []
-    return ["source URL carries secret parameter(s): " + ", ".join(names)
-            + ". It is stored as given and shown masked."]
+    if names:
+        warnings.append("source URL carries secret parameter(s): " + ", ".join(names)
+                        + ". It is stored as given and shown masked.")
+    try:
+        has_userinfo = "@" in urlsplit(source).netloc
+    except ValueError:
+        has_userinfo = False
+    if has_userinfo:
+        warnings.append("source URL carries credentials before the host (user:password@). "
+                        "They are stored as given and shown masked.")
+    return warnings
 
 
 def _is_sensitive_key(key: Any) -> bool:

@@ -78,8 +78,10 @@ def wiki(tmp_wiki, tmp_path_factory, monkeypatch):
     return tmp_wiki
 
 
-ROUTES = ["/candidates/staged", "/lint/report", "/provenance/citations",
-          "/provenance/citations?broken=true", "/jobs", "/audit/events", "/audit/history"]
+ROUTES = ["/candidates", "/candidates/staged", "/lint/report", "/provenance/citations",
+          "/provenance/citations?broken=true", "/jobs", "/audit/events", "/audit/history",
+          "/pages/active/history?include_content=true", "/snapshots", "/lifecycle/pages",
+          "/lifecycle/events", "/lifecycle/drafts", "/graph", "/status", "/registry"]
 
 
 @pytest.mark.parametrize("route", ROUTES)
@@ -103,7 +105,10 @@ async def test_no_mcp_tool_returns_the_canary(wiki):
         mcp = create_mcp_server(orch)
         calls = [("synthadoc_read_page", {"slug": "active"}),
                  ("synthadoc_jobs", {"status": "all"}),
-                 ("synthadoc_lint_report", {})]
+                 ("synthadoc_lint_report", {}),
+                 ("synthadoc_list_pages", {}),
+                 ("synthadoc_search", {"terms": "active"}),
+                 ("synthadoc_status", {})]
         for name, args in calls:
             result = await mcp._tool_manager.call_tool(name, args, convert_result=False)
             assert CANARY not in str(result), name
@@ -118,3 +123,29 @@ def test_masking_is_display_only_the_stored_value_is_still_raw(wiki):
         return [j.payload["source"] for j in await queue.list_jobs()]
 
     assert PARAM_URL in asyncio.run(stored_jobs())
+
+
+def test_every_get_route_is_free_of_the_canary(wiki):
+    """Walks every parameterless or slug-addressed GET route, so a route added later that
+    returns a source URL fails here until it masks it. Routes needing a body or query
+    string answer 4xx, which is fine: the canary must still be absent."""
+    with TestClient(create_app(wiki_root=wiki), base_url="http://localhost:7070") as client:
+        job_id = client.get("/jobs").json()[0]["id"]
+        values = {"slug": "active", "job_id": job_id, "session_id": "none", "path": ""}
+        walked = 0
+        for route in client.app.routes:
+            path = getattr(route, "path", "")
+            if "GET" not in getattr(route, "methods", ()) or path.startswith(("/app", "/docs",
+                                                                              "/openapi", "/redoc")):
+                continue
+            if "stream" in path or path in ("/shutdown",):
+                continue                                  # long-lived, takes a question
+            url = path
+            for name, value in values.items():
+                url = url.replace("{" + name + "}", value).replace("{" + name + ":path}", value)
+            if "{" in url:
+                continue
+            response = client.get(url)
+            assert CANARY not in response.text, url
+            walked += 1
+    assert walked >= 25, f"only {walked} routes walked: the walk is no longer covering the API"

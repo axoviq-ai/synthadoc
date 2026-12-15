@@ -488,3 +488,23 @@ def test_percent_encoded_parameter_names_are_masked_when_they_are_warned_about(n
     assert source_url_warnings(url)
     assert "CANARY" not in redact_text(url)
     assert redact_text(url).endswith("&x=1")
+
+
+@pytest.mark.parametrize("source", [
+    "HTTPS://x.test/p?token=ABC", "  https://x.test/p?token=ABC", "Http://x.test/p?token=ABC\n"])
+def test_warning_ignores_scheme_case_and_surrounding_whitespace(source):
+    assert source_url_warnings(source) == [
+        "source URL carries secret parameter(s): token. It is stored as given and shown masked."]
+
+
+@pytest.mark.parametrize("source", [
+    "https://u:CANARY@x.test/p", "https://CANARY@x.test/p", "HTTPS://u:CANARY@x.test/p?x=1"])
+def test_credentials_in_the_url_are_warned_about_without_the_value(source):
+    out = source_url_warnings(source)
+    assert out == ["source URL carries credentials before the host (user:password@). "
+                   "They are stored as given and shown masked."]
+    assert "CANARY" not in out[0]
+
+
+def test_both_kinds_of_secret_give_two_warnings():
+    assert len(source_url_warnings("https://u:p@x.test/p?token=1")) == 2

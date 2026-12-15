@@ -283,7 +283,8 @@ class Orchestrator:
                 return
 
         # Warn only (refusal waits for live-source registration): the URL is stored as given.
-        # Runs here, not at enqueue, so scheduled ingests and web-search children are covered.
+        # Deliberately not a duplicate of the check in /jobs/ingest: that one tells the person
+        # who typed the URL; this one runs here so scheduled ingests and web-search children are covered.
         source_warnings = source_url_warnings(source)
         for warning in source_warnings:
             logger.warning("ingest: %s", warning)
