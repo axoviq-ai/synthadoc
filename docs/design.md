@@ -1012,7 +1012,7 @@ A refused URL fails the job at once with the generic message *URL is not permitt
 
 Both flags are operator decisions, never per-request, and follow the same rules as `allow_external_paths`: the environment variable is authoritative in both directions, edits to `config.toml` apply to the next job without a restart, and an environment change needs a restart.
 
-**Known limitation.** A secret embedded in the query string of a source URL (a token or a presigned link) is stored as written in page frontmatter, the audit database and the extracted text, and therefore also in backups. Logs, job errors and API output are redacted. Prefer URLs that do not embed secrets.
+**Known limitation.** A secret embedded in the query string of a source URL (a token or a presigned link) is stored as written in page frontmatter, the audit database and the extracted text, and therefore also in backups and exports. Logs, job errors and API output are redacted. Prefer URLs that do not embed secrets, and see *Secrets in source URLs* under *Secret redaction*.
 
 ### Secret redaction
 
@@ -1021,6 +1021,16 @@ Secrets are masked wherever text leaves the server: the console and file logs (m
 A request the server rejects as malformed (HTTP 422) answers with where the error is and what kind it is, never the value that was sent, so a URL with a token or a password typed into the wrong field is not echoed back or recorded by a proxy.
 
 Redaction is a safety net, not a substitute for keeping secrets out of logs. It is applied at output boundaries and does **not** rewrite stored data (the `session` skill is separate: it masks credentials in the transcript text it extracts, see *Skills used on their own*): the audit database keeps source paths exactly as ingested because they are used as lookup keys. Log and API masking uses a deliberately broad list of parameter names (over-masking a log line is harmless), so a URL like `...?code=US` shows as `?code=[REDACTED]` in logs and API output while the stored URL is unchanged. See the known limitation under *URL fetching and the SSRF guard*.
+
+#### Secrets in source URLs
+
+A source URL can carry a secret: a token or key parameter, a signed-link signature, or a password in the `user:password@host` part. It is **stored as given**, because re-ingest, the lint check on URL sources and claim re-verification must be able to fetch it again, and the duplicate check keys on the full URL (`?code=US` and `?key=<document id>` are identifiers, not secrets). What changes is what is shown:
+
+- **Shown masked, to every caller.** Wherever the API or an MCP tool returns a source URL, its secret-looking parameters and any `user:password@` part are masked, for admins as well as other roles: the job list and job detail, the staged-page review, the lint report (including the suggested re-ingest commands), claim provenance, the audit endpoints, and the MCP tools that read a page or list jobs. The web UI and the Obsidian plugin display what the API returns, so they follow. A masked link no longer carries its token, so a source that needs the token in its URL cannot be opened from the UI.
+- **Warned about, never refused.** When an ingested URL carries a high-confidence secret parameter (for example `api_key`, `token`, `access_token`, or a cloud signature), the enqueue response includes a `warnings` entry and `synthadoc ingest` prints it. The same warning is logged and recorded in the job result when the job runs, which also covers scheduled ingests and the pages a web search or a manifest fans out into. The warning names the parameters, never their values. Refusing such a URL waits for live-source registration, where a credential has a proper home.
+- **What it does not do.** The warning looks at the query string only and uses a deliberately narrow list, so a token in a `#fragment`, or a parameter such as `key` or `code`, is masked in displays but does not trigger a warning. Files the Obsidian plugin reads straight from the vault stay as stored. `synthadoc export`, backups and the page files hold raw URLs by design.
+
+Put a credential in a request header, not in a URL: a header is never stored with the source.
 
 ### Secret locations and wiki identity
 
