@@ -406,7 +406,7 @@ class Orchestrator:
             from synthadoc.errors import (
                 DomainBlockedException, DailyQuotaExhaustedException,
                 CodingToolQuotaExhaustedException, CodingToolPermanentError,
-                ProviderConfigurationError, TlsConnectionError,
+                ProviderConfigurationError, TlsConnectionError, TranscriptUnavailableError,
             )
             # Check for LLM rate limits (openai SDK used by Groq/Gemini, and Anthropic SDK)
             _status = getattr(e, "status_code", None) or getattr(
@@ -450,7 +450,7 @@ class Orchestrator:
             elif isinstance(e, DomainBlockedException):
                 await self._auto_block_domain(e)
                 await self._queue.skip(job_id, str(e))
-            elif isinstance(e, TlsConnectionError):
+            elif isinstance(e, (TlsConnectionError, TranscriptUnavailableError)):
                 # Retrying cannot fix it, and the site has not refused us, so no auto-block.
                 logging.getLogger(__name__).warning("%s", e)
                 await self._queue.skip(job_id, str(e))

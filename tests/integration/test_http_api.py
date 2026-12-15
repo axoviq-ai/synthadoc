@@ -2053,3 +2053,19 @@ def test_analyse_endpoint_reports_a_tls_failure(tmp_wiki):
 
     assert resp.status_code == 502
     assert "certificate verification failed" in resp.json()["detail"]
+
+
+def test_analyse_endpoint_reports_a_missing_transcript(tmp_wiki):
+    from synthadoc.integration.http_server import create_app
+    from synthadoc.errors import TranscriptUnavailableError
+
+    url = "https://www.youtube.com/watch?v=aaaaaaaaaaa"
+    error = TranscriptUnavailableError(url, "the video is private or deleted")
+    app = create_app(wiki_root=tmp_wiki)
+    with patch("synthadoc.agents.skill_agent.SkillAgent.extract", new=AsyncMock(side_effect=error)), \
+         patch("synthadoc.providers.make_provider", return_value=AsyncMock()):
+        with TestClient(app) as client:
+            resp = client.post("/analyse", json={"source": url})
+
+    assert resp.status_code == 422
+    assert "private or deleted" in resp.json()["detail"]

@@ -676,3 +676,21 @@ async def test_tls_failure_skips_the_job_with_the_reason_and_does_not_block_the_
 
     assert "certificate verification failed" in job.error
     assert not (tmp_wiki / ".synthadoc" / "blocked_domains.json").exists()
+
+
+@pytest.mark.asyncio
+async def test_missing_transcript_skips_the_job_with_the_reason(tmp_wiki):
+    from synthadoc.core.queue import JobStatus
+    from synthadoc.errors import TranscriptUnavailableError
+
+    url = "https://www.youtube.com/watch?v=aaaaaaaaaaa"
+    error = TranscriptUnavailableError(url, "the video is private or deleted")
+    async with Orchestrator(wiki_root=tmp_wiki, config=load_config()) as orch:
+        job_id = await orch._queue.enqueue(
+            "ingest", {"source": url, "force": False}, submitter="test:queue")
+        with patch("synthadoc.core.orchestrator.make_provider"), \
+             patch("synthadoc.agents.ingest_agent.IngestAgent.run", new=AsyncMock(side_effect=error)):
+            await orch._run_ingest(job_id, url, auto_confirm=True, submitter="test:queue")
+        job = next(j for j in await orch._queue.list_jobs(status=JobStatus.SKIPPED) if j.id == job_id)
+
+    assert "private or deleted" in job.error

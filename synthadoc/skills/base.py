@@ -97,6 +97,16 @@ class TlsConnectionError(Exception):
         super().__init__(f"[ERR-SKILL-005] {what} ({reason})")
 
 
+class TranscriptUnavailableError(Exception):
+    """Raised by YoutubeSkill when there is no transcript to return.
+
+    Returning empty text instead would read as a successful fetch of a silent video.
+    """
+    def __init__(self, url: str, why: str) -> None:
+        self.url = url
+        super().__init__(f"[ERR-SKILL-006] No transcript for {url}: {why}.")
+
+
 @dataclass
 class Triggers:
     extensions: list[str] = field(default_factory=list)

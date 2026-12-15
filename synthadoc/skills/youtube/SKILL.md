@@ -106,5 +106,5 @@ synthadoc ingest "search for youtube: history of computing"
 ## Limitations
 
 - Only works for videos that have captions (auto-generated or manually added).
-  If no captions are available the source is skipped with a warning.
-- Private or deleted videos are skipped gracefully.
+  Without captions, for a private or deleted video, or for an address with no video ID, the
+  skill raises `TranscriptUnavailableError` (`ERR-SKILL-006`) and the command exits non-zero.

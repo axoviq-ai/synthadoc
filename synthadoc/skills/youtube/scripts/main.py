@@ -6,7 +6,9 @@ import asyncio
 import logging
 from urllib.parse import parse_qs, quote, urlparse
 
-from synthadoc.skills.base import BaseSkill, ExtractedContent, SkillMeta
+from synthadoc.skills.base import (
+    BaseSkill, ExtractedContent, SkillMeta, TranscriptUnavailableError,
+)
 import re
 
 _CJK_RE = re.compile(
@@ -124,30 +126,16 @@ class YoutubeSkill(BaseSkill):
 
         video_id = _extract_video_id(source)
         if not video_id:
-            logger.warning("youtube: could not parse video ID from %s — skipping", source)
-            return ExtractedContent(text="", source_path=source, metadata={"url": source})
+            raise TranscriptUnavailableError(source, "no video ID in this address")
 
         api = YouTubeTranscriptApi()
         try:
             fetched = await asyncio.to_thread(api.fetch, video_id)
-        except (NoTranscriptFound, TranscriptsDisabled):
-            logger.warning(
-                "youtube: no captions available for %s — "
-                "subtitles are disabled or unavailable for this video",
-                source,
-            )
-            return ExtractedContent(
-                text="",
-                source_path=source,
-                metadata={"url": source, "video_id": video_id, "no_transcript": True},
-            )
-        except VideoUnavailable:
-            logger.warning(
-                "youtube: video unavailable (private or deleted): %s — skipping", source
-            )
-            return ExtractedContent(
-                text="", source_path=source, metadata={"url": source}
-            )
+        except (NoTranscriptFound, TranscriptsDisabled) as exc:
+            raise TranscriptUnavailableError(
+                source, "no captions are available for this video") from exc
+        except VideoUnavailable as exc:
+            raise TranscriptUnavailableError(source, "the video is private or deleted") from exc
 
         transcript_text = " ".join(
             f"[{_format_timestamp(snippet.start)}] {snippet.text}" for snippet in fetched
