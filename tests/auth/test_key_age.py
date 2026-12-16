@@ -15,7 +15,9 @@ from synthadoc.auth.key_age import expiring_keys, format_age, warn_expiring_keys
 from synthadoc.auth.store import AuthStore
 from synthadoc.cli.main import app
 
-NOW = datetime(2026, 12, 11, 12, 0, tzinfo=timezone.utc)
+# Tracks the real clock on purpose: the code under test reads keys through a store that uses
+# the real clock, so a fixed date turns "expires in 5 days" into "already expired" once it passes.
+NOW = datetime.now(timezone.utc).replace(microsecond=0)
 runner = CliRunner()
 
 
@@ -70,7 +72,7 @@ def test_the_warning_names_the_key_and_date_never_the_secret(wiki, caplog):
     caplog.set_level(logging.WARNING)
     assert warn_expiring_keys(wiki, NOW) == 1
     [message] = [m for m in caplog.messages if "expires" in m]
-    assert "soon" in message and made.record.key_id in message and "2026-12-16" in message
+    assert "soon" in message and made.record.key_id in message and f"{NOW + timedelta(days=5):%Y-%m-%d}" in message
     assert made.key not in message and "later" not in message
 
 
