@@ -47,6 +47,35 @@ def test_ingest_endpoint_returns_job_id(tmp_wiki):
     assert resp.json()["job_id"] == "job-abc"
 
 
+def test_enqueue_warns_about_secret_parameters(tmp_wiki):
+    from synthadoc.integration.http_server import create_app
+    with patch("synthadoc.core.queue.JobQueue.enqueue", new=AsyncMock(return_value="job-w")):
+        with TestClient(create_app(wiki_root=tmp_wiki)) as client:
+            resp = client.post("/jobs/ingest",
+                               json={"source": "https://example.com/p?api_key=CANARY"})
+    assert resp.status_code == 200
+    assert resp.json()["warnings"] == [
+        "source URL carries secret parameter(s): api_key. It is stored as given and shown masked."]
+    assert "CANARY" not in resp.text
+
+
+def test_enqueue_without_secret_keeps_the_old_shape(tmp_wiki):
+    from synthadoc.integration.http_server import create_app
+    with patch("synthadoc.core.queue.JobQueue.enqueue", new=AsyncMock(return_value="job-p")):
+        with TestClient(create_app(wiki_root=tmp_wiki)) as client:
+            resp = client.post("/jobs/ingest", json={"source": "https://example.com/p"})
+    assert resp.json() == {"job_id": "job-p"}
+
+
+def test_enqueue_malformed_url_is_never_a_server_error(tmp_wiki):
+    from synthadoc.integration.http_server import create_app
+    with patch("synthadoc.core.queue.JobQueue.enqueue", new=AsyncMock(return_value="job-m")):
+        with TestClient(create_app(wiki_root=tmp_wiki)) as client:
+            resp = client.post("/jobs/ingest", json={"source": "http://[bad"})
+    assert resp.status_code < 500
+    assert "warnings" not in resp.json()
+
+
 def test_lint_report_shows_contradictions_and_orphans(tmp_wiki):
     """GET /lint/report reads wiki files and returns contradicted pages and orphans."""
     wiki_dir = tmp_wiki / "wiki"
@@ -760,6 +789,52 @@ def test_lint_report_includes_adversarial_warnings(tmp_wiki):
     assert entry["warnings"][0]["claim"] == "Claim A"
     assert len(entry["suggested_reingests"]) == 1
     assert "study.pdf" in entry["suggested_reingests"][0]
+
+
+def test_lint_report_masks_source_urls(tmp_wiki):
+    from synthadoc.integration.http_server import create_app
+    (tmp_wiki / "wiki" / "secret-source.md").write_text(
+        "---\n"
+        "status: active\n"
+        "sources:\n"
+        "  - file: 'https://example.com/v?token=CANARY'\n"
+        "    hash: abc\n"
+        "    size: 45000\n"
+        "    ingested: '2026-07-12'\n"
+        "    truncated: true\n"
+        "lint_warnings:\n"
+        "  - claim: 'Claim A'\n"
+        "    concern: 'Overstated'\n"
+        "---\n\n# Secret Source\n",
+        encoding="utf-8")
+    with TestClient(create_app(wiki_root=tmp_wiki)) as client:
+        resp = client.get("/lint/report")
+    assert "CANARY" not in resp.text
+    data = resp.json()
+    assert data["truncated_sources"][0]["file"] == "https://example.com/v?token=[REDACTED]"
+    assert "?token=[REDACTED]" in data["truncated_sources"][0]["suggested_reingest"]
+    assert "?token=[REDACTED]" in data["adversarial_warnings"][0]["suggested_reingests"][0]
+
+
+def test_provenance_masks_source_file(tmp_wiki):
+    from synthadoc.integration.http_server import create_app
+    url = "https://example.com/v?api_key=CANARY"
+
+    async def seed():
+        db = AuditDB(tmp_wiki / ".synthadoc" / "audit.db")
+        await db.init()
+        await db.record_claim_citations("p", [{
+            "source_file": url, "line_start": 1, "line_end": 2, "claim_excerpt": "x"}])
+        await db.record_audit_event("j1", "citation_validation_failed", {
+            "page_slug": "p", "source_file": url, "citation": "[[c]]", "reason": "r"})
+
+    asyncio.run(seed())
+    with TestClient(create_app(wiki_root=tmp_wiki)) as client:
+        normal = client.get("/provenance/citations")
+        broken = client.get("/provenance/citations?broken=true")
+    for resp in (normal, broken):
+        assert "CANARY" not in resp.text
+        assert resp.json()["citations"][0]["source_file"] == "https://example.com/v?api_key=[REDACTED]"
 
 
 def test_lifecycle_pages_endpoint_returns_list(tmp_wiki):

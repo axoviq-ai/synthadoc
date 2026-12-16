@@ -100,3 +100,14 @@ def test_jobs_delete_calls_http_delete_and_echoes_id(tmp_path):
     mock_del.assert_called_once()
     call_args = str(mock_del.call_args)
     assert "job-abc" in call_args
+
+
+def test_jobs_status_shows_warnings_from_the_result(tmp_path):
+    """A scheduled or search-child ingest never passes the enqueue route, so this is where
+    its secret-parameter warning is read."""
+    job = {"id": "job-001", "status": "completed", "operation": "ingest",
+           "created_at": "2026-05-17 10:00:00", "error": None,
+           "result": {"warnings": ["W-one", "W-two"]}}
+    with patch("synthadoc.cli.jobs.get", return_value=job):
+        result = runner.invoke(app, ["jobs", "status", "job-001", "--wiki", str(tmp_path)])
+    assert "Warning:  W-one" in result.output and "Warning:  W-two" in result.output

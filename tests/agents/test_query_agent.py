@@ -4128,3 +4128,18 @@ async def test_live_data_counts_adversarial_holds_apart(tmp_wiki):
     assert "held" in data and "no source conflict" in data
     listing = data.split("Pages currently marked 'contradicted'")[1]
     assert "real-page" in listing and "held-page" not in listing
+
+
+@pytest.mark.asyncio
+async def test_live_wiki_data_masks_secret_parameters_before_the_model_sees_them(tmp_wiki):
+    """The model sees this text and its answer can repeat it, so the secret never goes in."""
+    store = WikiStorage(tmp_wiki / "wiki")
+    search = HybridSearch(store, tmp_wiki / ".synthadoc" / "embeddings.db")
+    for show_paths in (False, True):
+        agent = QueryAgent(provider=AsyncMock(), store=store, search=search,
+                           show_server_paths=show_paths)
+        with patch.object(QueryAgent, "_collect_live_wiki_data", new=AsyncMock(return_value=(
+                "- [[p]] (from https://example.com/v?api_key=CANARY, 2026-06-03)"))):
+            result = await agent._fetch_live_wiki_data("what changed")
+        assert "CANARY" not in result
+        assert "?api_key=[REDACTED]" in result

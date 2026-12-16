@@ -316,3 +316,17 @@ def test_status_shows_held_pages_apart_from_contradicted():
     lines = {l.split()[0]: l for l in result.output.splitlines() if l.strip()}
     assert lines["contradicted"].split()[1] == "1"
     assert lines["held"].split()[1] == "1"
+
+
+def test_ingest_prints_server_warnings_after_enqueued():
+    reply = {"job_id": "j1", "warnings": ["W-secret"]}
+    with patch("synthadoc.cli.ingest.post", return_value=reply):
+        result = runner.invoke(app, ["ingest", "https://example.com/p?api_key=x", "-w", "."])
+    assert result.exit_code == 0
+    assert result.output.index("Enqueued") < result.output.index("Warning: W-secret")
+
+
+def test_ingest_prints_no_warning_without_the_key():
+    with patch("synthadoc.cli.ingest.post", return_value={"job_id": "j1"}):
+        result = runner.invoke(app, ["ingest", "https://example.com/p", "-w", "."])
+    assert "Warning" not in result.output

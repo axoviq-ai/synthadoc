@@ -65,6 +65,15 @@ describe("ReviewView", () => {
         expect(document.body.textContent).toContain("medium");
     });
 
+    it("shows a source exactly as the server sends it, never adding back a secret", async () => {
+        const masked = "https://example.com/v?api_key=[REDACTED]";
+        stub({ "/candidates/edvac": [json({ ...PAGE, sources: [masked] })] });
+        show();
+        await press(/The EDVAC Report/);
+        const link = screen.getByRole("link", { name: masked });
+        expect(link.getAttribute("href")).toBe(masked);
+    });
+
     it("moves to the page that was opened, so a long list does not hide it", async () => {
         const scrolled: Element[] = [];
         Element.prototype.scrollIntoView = function () { scrolled.push(this); };

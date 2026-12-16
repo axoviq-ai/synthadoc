@@ -59,6 +59,8 @@ def jobs_status(
         typer.echo(f"Flagged:   {', '.join(r['pages_flagged'])}")
     if r.get("skip_reason"):
         typer.echo(f"Skipped:   {r['skip_reason']}")
+    for warning in r.get("warnings") or []:
+        typer.echo(f"Warning:  {warning}")
     if r.get("tokens_used"):
         typer.echo(f"Tokens:    {r['tokens_used']}")
 

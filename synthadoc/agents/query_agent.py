@@ -24,6 +24,7 @@ from synthadoc.agents._query_utils import (
 )
 from synthadoc.agents.action_agent import ActionAgent
 from synthadoc.auth.path_view import hide_server_paths
+from synthadoc.security.redact import redact_text
 from synthadoc.agents.hint_engine import HintEngine, SessionMode
 from synthadoc.agents.lint_agent import LINT_SKIP_SLUGS
 from synthadoc.agents.rewrite_agent import RewriteAgent
@@ -710,7 +711,11 @@ class QueryAgent(BaseAgent):
         """Live wiki data for the synthesis prompt, without server paths unless allowed:
         job errors and source lists carry them, and the answer can repeat them."""
         data = await self._collect_live_wiki_data(question)
-        if self._show_server_paths or not data:
+        if not data:
+            return data
+        # A stored source URL may carry a secret; the model would repeat it in its answer.
+        data = redact_text(data)
+        if self._show_server_paths:
             return data
         return hide_server_paths(data, self._store._root.parent)
 

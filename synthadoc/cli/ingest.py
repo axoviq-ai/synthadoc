@@ -104,5 +104,7 @@ def ingest_cmd(
             body["max_source_chars"] = max_source_chars
         result = post(wiki, "/jobs/ingest", body)
         typer.echo(f"Enqueued {s} -> job {result['job_id']}")
+        for warning in result.get("warnings", []):
+            typer.echo(f"Warning: {warning}")
         w_flag = f" -w {wiki}" if wiki != "." else ""
         typer.echo(f"Check status: synthadoc jobs status {result['job_id']}{w_flag}")

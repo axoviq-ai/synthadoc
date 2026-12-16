@@ -16,7 +16,7 @@ import logging
 import re
 import threading
 from typing import Any, Iterable, Optional, Union
-from urllib.parse import parse_qsl, urlsplit, urlunsplit
+from urllib.parse import parse_qsl, unquote, urlsplit, urlunsplit
 
 from synthadoc.skills.masking import MASK as _MASK
 from synthadoc.skills.masking import TOKEN_PATTERNS as _TOKEN_PATTERNS
@@ -32,7 +32,8 @@ _HEADER_RE = re.compile(
     r"""(?i)\b(authorization|proxy-authorization|cookie|set-cookie)(["']?+\s*+[:=]\s*+["']?+)"""
     + _NOT_MASKED + r"""[^\r\n"',}]*""")
 _BEARER_RE = re.compile(r"(?i)\b(bearer\s+)" + _NOT_MASKED + r"[A-Za-z0-9._~+/=\-]{8,}")
-_PARAM_RE = re.compile(r"""([?&;#])([A-Za-z0-9_.\-]{1,40})=([^&#\s"'<>]*)""")
+# "%" lets a percent-encoded name (api%5Fkey) match: the server decodes it, so it is masked too.
+_PARAM_RE = re.compile(r"""([?&;#])([A-Za-z0-9_.%\-]{1,60})=([^&#\s"'<>]*)""")
 # A quoted value is masked whole, spaces and punctuation included: a passphrase such as
 # {"password": "correct horse battery"} must not leave its later words behind. A quote that
 # is never closed masks to the end of the line. An unquoted value stops at a delimiter.
@@ -120,7 +121,7 @@ def clear_registered_values() -> None:
 
 def _mask_param(match: "re.Match[str]") -> str:
     name, value = match.group(2), match.group(3)
-    if name.lower() in _BROAD_PARAMS and value != _MASK:
+    if unquote(name).lower() in _BROAD_PARAMS and value != _MASK:
         return f"{match.group(1)}{name}={_MASK}"
     return match.group(0)
 
@@ -189,6 +190,32 @@ def find_secret_params(url: str) -> list:
         return []
     return [name for name, _ in parse_qsl(query, keep_blank_values=True)
             if name.lower() in _NARROW_PARAMS]
+
+
+def source_url_warnings(source: str) -> list:
+    """Warnings for an ingest source whose URL carries a secret parameter or credentials.
+
+    Names the parameters only, never their values or the URL. Warn-only: the URL is stored
+    as given and masked wherever it is displayed.
+    """
+    if not isinstance(source, str):
+        return []
+    source = source.strip()
+    if not source.lower().startswith(("http://", "https://")):
+        return []
+    warnings = []
+    names = list(dict.fromkeys(find_secret_params(source)))
+    if names:
+        warnings.append("source URL carries secret parameter(s): " + ", ".join(names)
+                        + ". It is stored as given and shown masked.")
+    try:
+        has_userinfo = "@" in urlsplit(source).netloc
+    except ValueError:
+        has_userinfo = False
+    if has_userinfo:
+        warnings.append("source URL carries credentials before the host (user:password@). "
+                        "They are stored as given and shown masked.")
+    return warnings
 
 
 def _is_sensitive_key(key: Any) -> bool:

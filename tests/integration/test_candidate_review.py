@@ -63,6 +63,20 @@ def client(tmp_wiki, home):
         yield c
 
 
+def test_read_masks_secret_parameters_in_sources(client, tmp_wiki):
+    _stage(tmp_wiki, text=PAGE.replace(
+        "https://example.com/video", "https://example.com/v?api_key=CANARY&x=1"))
+    page = client.get("/candidates/generations").json()
+    assert page["sources"] == ["https://example.com/v?api_key=[REDACTED]&x=1",
+                               "raw_sources/notes.txt"]
+
+
+def test_read_lists_a_source_without_a_file_key(client, tmp_wiki):
+    _stage(tmp_wiki, text=PAGE.replace(
+        "- file: raw_sources/notes.txt", "- note: no file here\n- just a string"))
+    assert client.get("/candidates/generations").json()["sources"] == ["https://example.com/video"]
+
+
 def test_read_returns_body_sources_and_version(client, tmp_wiki):
     path = _stage(tmp_wiki)
     page = client.get("/candidates/generations").json()

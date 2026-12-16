@@ -506,3 +506,15 @@ async def test_existing_issues_construction_still_works(tmp_path):
     assert "page-a" in result.message
     assert "page-b" in result.message
     assert "page-c" in result.message
+
+
+@pytest.mark.asyncio
+async def test_lint_report_chat_masks_secret_parameters_in_truncated_sources(tmp_path):
+    agent = _make_action_agent(tmp_path,
+        '{"action":"lint_report","params":{"focus":"truncated"}}')
+    with patch("synthadoc.agents.lint_agent.read_current_lint_state") as m:
+        m.return_value = _state(truncated_pages=[
+            {"slug": "t", "file": "https://example.com/v?api_key=CANARY", "size": 9}])
+        result = await agent.run("which sources were truncated")
+    assert "CANARY" not in result.message
+    assert "https://example.com/v?api_key=[REDACTED]" in result.message

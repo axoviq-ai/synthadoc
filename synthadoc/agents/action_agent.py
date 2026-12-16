@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any, AsyncGenerator, Optional
 
 from synthadoc.auth.path_view import hide_server_paths
+from synthadoc.security.redact import redact_text
 from synthadoc.auth.scope_map import action_scope, workflow_scope
 from synthadoc.agents.chat_schedule import NOT_SCHEDULED, is_chat_schedulable
 from synthadoc.agents._base import BaseAgent
@@ -1097,7 +1098,7 @@ class ActionAgent(BaseAgent):
                 ]
                 for entry in state.truncated_pages:
                     lines.append(
-                        f"- `{entry['slug']}` ← `{entry['file']}` ({entry['size']:,} chars)"
+                        f"- `{entry['slug']}` ← `{redact_text(entry['file'])}` ({entry['size']:,} chars)"
                     )
                 parts.append("\n".join(lines))
             elif focus == LintFocus.TRUNCATED:

@@ -4550,6 +4550,8 @@ synthadoc-backup-history-of-computing-20260624-103000.zip
 
 **What's included by default:** wiki pages, candidates, config, audit database, exports, query cache, raw sources, and root-level wiki files (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `ROUTING.md`, `log.md`, and any `*.txt` batch ingest files) when present.
 
+> **Backups hold source URLs exactly as ingested.** If a source URL carries a token or key (`?api_key=...`), the zip contains it, as do the page files and `synthadoc export`. The web UI, the API and the Obsidian plugin show such URLs masked, and `synthadoc ingest` warns when you add one, but nothing is removed from storage. Treat a backup zip like the wiki folder itself, and put credentials in a header rather than in the URL.
+
 **Flags:**
 
 ```
