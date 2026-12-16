@@ -22,6 +22,17 @@ NEW = "tangerine velocity harbour lamp"
 
 
 @pytest.fixture
+def cheap_hashing(monkeypatch):
+    """The flood tests count audit rows from about a hundred refused sign-ins, and each one
+    pays for a full password hash (even for a name that does not exist, by design). The
+    hash is not what they check, and on a slow Windows runner a hundred of them passed the
+    60 second limit. A wrong password still fails; it just fails quickly."""
+    from synthadoc.auth.passwords import Verdict
+    monkeypatch.setattr("synthadoc.auth.passwords.verify_password",
+                        lambda *args, **kwargs: Verdict(ok=False, needs_rehash=False))
+
+
+@pytest.fixture
 def served(tmp_wiki, tmp_path_factory, monkeypatch):
     monkeypatch.setenv("SYNTHADOC_HOME", str(tmp_path_factory.mktemp("home") / "home"))
     config = tmp_wiki / ".synthadoc" / "config.toml"
@@ -77,7 +88,7 @@ def test_a_throttled_sign_in_writes_no_row(served):
     assert len(rows(wiki, "signin_failed")) == before
 
 
-def test_many_failures_write_at_most_sixty_rows_and_one_summary(served):
+def test_many_failures_write_at_most_sixty_rows_and_one_summary(served, cheap_hashing):
     client, wiki, _, _ = served
     app_gate_clients = [(f"198.51.100.{n}", 50000) for n in range(1, 100)]
     for peer in app_gate_clients:                 # not entered: the app is already running
@@ -116,7 +127,8 @@ def test_an_admin_reading_someone_elses_session_is_recorded(served):
     assert actor == f"api_key:{admin.record.key_id}" and meta["session_id"] == sid
 
 
-def test_the_hour_summary_row_carries_the_real_count(tmp_wiki, tmp_path_factory, monkeypatch):
+def test_the_hour_summary_row_carries_the_real_count(tmp_wiki, tmp_path_factory, monkeypatch,
+                                                     cheap_hashing):
     from synthadoc.auth.audit_mirror import SignInAuditGate
     monkeypatch.setenv("SYNTHADOC_HOME", str(tmp_path_factory.mktemp("home") / "home"))
     config = tmp_wiki / ".synthadoc" / "config.toml"
@@ -143,7 +155,8 @@ def test_the_hour_summary_row_carries_the_real_count(tmp_wiki, tmp_path_factory,
     assert [f["count"] for f in finals] == [39]
 
 
-def test_the_hour_total_is_written_even_when_no_failure_follows(tmp_wiki, tmp_path_factory, monkeypatch):
+def test_the_hour_total_is_written_even_when_no_failure_follows(tmp_wiki, tmp_path_factory,
+                                                                monkeypatch, cheap_hashing):
     import asyncio
     import time as _time
     from synthadoc.auth.audit_mirror import SignInAuditGate
