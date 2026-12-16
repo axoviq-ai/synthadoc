@@ -484,18 +484,23 @@ async def apply_retract_candidates(
     masked. A slug that is not a plain file name, a missing page, or a clean page
     contributes nothing, which keeps repeated calls idempotent.
     """
-    from synthadoc.storage.wiki import SourceRef
-    from synthadoc.utils import atomic_write_text, load_yaml, split_frontmatter
+    from synthadoc.storage.wiki import SourceRef, WikiStorage
+    from synthadoc.utils import load_yaml, split_frontmatter
 
     result = RetractResult()
-    folder = (wiki_root / "wiki" / "candidates").resolve()
+    folder = wiki_root / "wiki" / "candidates"
+    if not folder.is_dir():   # WikiStorage creates its folder; do not create an empty one
+        return result
+    # WikiStorage turns a slug into a path only through its confinement check (no
+    # separators, real path inside the folder), so no path is built here from input.
+    store = WikiStorage(folder)
     for slug in slugs:
-        if not slug or "/" in slug or "\\" in slug or slug in (".", ".."):
+        try:
+            raw = store.read_raw_text(slug)
+        except PermissionError:
             continue
-        path = folder / f"{slug}.md"
-        if path.parent != folder or not path.is_file():
+        if raw is None:
             continue
-        raw = path.read_text(encoding="utf-8")
         matches = scanner.scan_page(slug, raw)
         if not matches:
             continue
@@ -511,7 +516,7 @@ async def apply_retract_candidates(
         masked, lines_changed = scanner.mask_page(slug, raw, matches)
         if lines_changed == 0:
             continue
-        atomic_write_text(path, masked)
+        store.write_raw_text(slug, masked)
         result.pages_masked += 1
         result.lines_changed += lines_changed
         await audit_db.record_retract_event(
