@@ -433,6 +433,7 @@ class SnapshotRequest(BaseModel):
 
 class RetractApplyRequest(BaseModel):
     slugs: list[str]
+    candidate_slugs: list[str] = []   # staged pages under wiki/candidates/
 
 
 class PurgeEventsRequest(BaseModel):
@@ -880,7 +881,7 @@ async def _retract_touched_pages(job_id: str, orch, audit_db) -> None:
 
     No-ops when ``security.sensitive_scan_enabled`` is not True.
     """
-    from synthadoc.core.retract import SensitiveScanner, apply_retract
+    from synthadoc.core.retract import SensitiveScanner, apply_retract, apply_retract_candidates
 
     if not orch._cfg.security.sensitive_scan_enabled:
         logger.debug("[retract] post-ingest scan skipped — sensitive_scan_enabled is off")
@@ -908,6 +909,10 @@ async def _retract_touched_pages(job_id: str, orch, audit_db) -> None:
         len(touched), job_id,
     )
     result = await apply_retract(orch._store, audit_db, orch._root, scanner, touched)
+    # Staged pages are listed with the live ones; a slug with no staged file is skipped.
+    staged = await apply_retract_candidates(audit_db, orch._root, scanner, touched)
+    result.pages_masked += staged.pages_masked
+    result.lines_changed += staged.lines_changed
     if result.pages_masked > 0:
         await orch.wiki_changed()
         logger.warning(
@@ -952,7 +957,7 @@ async def _run_sensitive_scan_loop(
     time is newer than the previous cycle's recorded timestamp.  The first
     cycle (no prior record) scans the full wiki.
     """
-    from synthadoc.core.retract import SensitiveScanner, apply_retract
+    from synthadoc.core.retract import SensitiveScanner, apply_retract, apply_retract_candidates
 
     if security_cfg.sensitive_scan_enabled is None:
         # Key is absent from config.toml — feature not opted in; show one-time notice.
@@ -1027,6 +1032,23 @@ async def _run_sensitive_scan_loop(
                         cycle_result.lines_changed, slug,
                         cycle_result.snapshots_masked, cycle_result.citations_masked, cycle_result.sidecars_masked,
                     )
+                await asyncio.sleep(0.1)
+
+            # Staged pages (wiki/candidates/) get the same incremental pass.
+            for cand_path in sorted((pages_dir / "candidates").glob("*.md"), key=lambda p: p.stem):
+                if cutoff_dt is not None and datetime.fromtimestamp(
+                        cand_path.stat().st_mtime, tz=timezone.utc) <= cutoff_dt:
+                    continue
+                while await queue.has_pending_jobs():
+                    await asyncio.sleep(5)
+                staged_result = await apply_retract_candidates(
+                    audit_db, pages_dir.parent, scanner, [cand_path.stem])
+                pages_scanned += 1
+                if staged_result.pages_masked > 0:
+                    pages_with_matches += 1
+                    any_masked_this_cycle = True
+                    logger.info("[retract] auto-masked %d line(s) in staged page %s",
+                                staged_result.lines_changed, cand_path.stem)
                 await asyncio.sleep(0.1)
 
             if any_masked_this_cycle:
@@ -3238,13 +3260,20 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
         Covers the page body, lifecycle snapshots, claim citations and ingest sidecars
         via ``apply_retract()``. The cache is invalidated only when a page was masked.
         """
-        from synthadoc.core.retract import SensitiveScanner, apply_retract
+        from synthadoc.core.retract import SensitiveScanner, apply_retract, apply_retract_candidates
         orch = app.state.orch
         wd = _wiki_dir()
         for slug in req.slugs:
             _page_file(wd, slug)  # refuse names that are not a page — before any masking
+        for slug in req.candidate_slugs:
+            _page_file(wd / "candidates", slug)
         scanner = SensitiveScanner(orch._cfg.security)
         result = await apply_retract(orch._store, orch._audit, orch._root, scanner, req.slugs)
+        staged = await apply_retract_candidates(
+            orch._audit, orch._root, scanner, req.candidate_slugs)
+        result.pages_masked += staged.pages_masked
+        result.lines_changed += staged.lines_changed
+        result.sidecars_masked += staged.sidecars_masked
         if result.pages_masked > 0:
             await orch.wiki_changed()
         return {

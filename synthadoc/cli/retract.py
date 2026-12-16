@@ -116,7 +116,7 @@ def scan_cmd(
     pages are stable between runs.
     """
     from synthadoc.cli._wiki import resolve_wiki
-    from synthadoc.core.retract import SensitiveScanner, apply_retract
+    from synthadoc.core.retract import SensitiveScanner, apply_retract, apply_retract_candidates
 
     wiki = resolve_wiki(wiki)
     wiki_root = _resolve_wiki_root(wiki)
@@ -124,11 +124,13 @@ def scan_cmd(
     cfg = _load_wiki_config(wiki_root)
     scanner = SensitiveScanner(cfg.security)
 
-    # Collect target slugs
+    # Collect target slugs (staged pages under wiki/candidates/ are scanned too)
+    candidate_slugs: list[str] = []
     if slug:
         slugs = [slug]
     else:
         slugs = [p.stem for p in pages_dir.glob("*.md")]
+        candidate_slugs = [p.stem for p in (pages_dir / "candidates").glob("*.md")]
         if changed_only:
             cutoff_dt = _last_cycle_cutoff(wiki_root)
             if cutoff_dt is None:
@@ -139,12 +141,17 @@ def scan_cmd(
                     s for s in slugs
                     if _mtime_utc(pages_dir / f"{s}.md") > cutoff_dt
                 ]
-                skipped = before - len(slugs)
+                before += len(candidate_slugs)
+                candidate_slugs = [
+                    s for s in candidate_slugs
+                    if _mtime_utc(pages_dir / "candidates" / f"{s}.md") > cutoff_dt
+                ]
+                skipped = before - len(slugs) - len(candidate_slugs)
                 if skipped:
                     console.print(
                         f"[dim]--changed-only: {skipped} page(s) unchanged since last scan — skipped.[/dim]"
                     )
-                if not slugs:
+                if not slugs and not candidate_slugs:
                     console.print("[green]✓[/green] No pages modified since the last scan.")
                     return
 
@@ -161,6 +168,17 @@ def scan_cmd(
         pages_scanned += 1
         if matches:
             all_matches[s] = matches
+
+    for s in sorted(candidate_slugs):
+        page_path = pages_dir / "candidates" / f"{s}.md"
+        try:
+            content = page_path.read_text(encoding="utf-8")
+        except OSError:
+            continue
+        matches = scanner.scan_page(f"candidates/{s}", content)
+        pages_scanned += 1
+        if matches:
+            all_matches[f"candidates/{s}"] = matches
 
     total_matches = sum(len(m) for m in all_matches.values())
 
@@ -209,12 +227,13 @@ def scan_cmd(
     async def _apply():
         from synthadoc.cli._http import _call_target, http_error, _timeout_error
         import httpx
-        slugs = sorted(all_matches.keys())
+        slugs = sorted(k for k in all_matches if not k.startswith("candidates/"))
+        staged = sorted(k.split("/", 1)[1] for k in all_matches if k.startswith("candidates/"))
         try:
             target, server_cfg = _call_target(wiki)
             t = server_cfg.server.client_timeout_seconds
             resp = httpx.post(
-                f"{target.url}/retract/apply", json={"slugs": slugs},
+                f"{target.url}/retract/apply", json={"slugs": slugs, "candidate_slugs": staged},
                 headers=target.headers or None,
                 timeout=t, trust_env=False,
             )
@@ -229,7 +248,11 @@ def scan_cmd(
             result = await apply_retract(
                 _get_store(wiki_root), db, wiki_root, scanner_for_fallback, slugs,
             )
-            return result.pages_masked, result.lines_changed
+            staged_result = await apply_retract_candidates(
+                db, wiki_root, scanner_for_fallback, staged,
+            )
+            return (result.pages_masked + staged_result.pages_masked,
+                    result.lines_changed + staged_result.lines_changed)
         except httpx.ReadTimeout:
             _timeout_error("/retract/apply", t)
         except httpx.HTTPStatusError as e:

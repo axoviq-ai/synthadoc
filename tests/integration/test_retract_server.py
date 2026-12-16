@@ -343,3 +343,54 @@ async def test_sensitive_scan_loop_uses_orchestrator_store(tmp_wiki):
 
     assert stores_seen
     assert all(s is orch._store for s in stores_seen)
+
+
+@pytest.mark.asyncio
+async def test_retract_touched_pages_masks_staged_candidate(tmp_path):
+    """A page staged to wiki/candidates/ is scanned by the post-ingest pass too."""
+    from synthadoc.integration.http_server import _retract_touched_pages
+    from synthadoc.config import SecurityConfig
+
+    cand = tmp_path / "wiki" / "candidates"
+    cand.mkdir(parents=True)
+    (cand / "staged.md").write_text(
+        "# Staged\n\napi_key = sk-abcdefghijklmnopqrst\n", encoding="utf-8")
+
+    job = _build_mock_job(status="completed", pages_created=["staged"])
+    orch = _build_mock_orch(security_enabled=True, store_root=tmp_path / "wiki", queue_job=job)
+    orch._root = tmp_path
+    orch._cfg.security = SecurityConfig(sensitive_scan_enabled=True)
+    audit_db = _build_mock_audit()
+
+    await _retract_touched_pages("job-1", orch, audit_db)
+
+    assert "sk-abcdefghijklmnopqrst" not in (cand / "staged.md").read_text(encoding="utf-8")
+    orch.wiki_changed.assert_awaited()
+
+
+@pytest.mark.asyncio
+async def test_sensitive_scan_loop_masks_staged_candidates(tmp_wiki):
+    """The periodic scan also covers wiki/candidates/."""
+    from synthadoc.config import SecurityConfig
+    from synthadoc.core.orchestrator import Orchestrator
+    from synthadoc.integration.http_server import _run_sensitive_scan_loop
+
+    secret = "sk-abcdefghijklmnopqrst"
+    cand = tmp_wiki / "wiki" / "candidates"
+    cand.mkdir(parents=True, exist_ok=True)
+    (cand / "staged.md").write_text(f"# Staged\n\napi_key = {secret}\n", encoding="utf-8")
+
+    async with Orchestrator(wiki_root=tmp_wiki) as orch:
+        orch._cfg.security = SecurityConfig(sensitive_scan_enabled=True)
+        with (
+            _fast_sleep_patch(),
+            patch.object(orch._audit, "record_retract_cycle",
+                         AsyncMock(side_effect=asyncio.CancelledError())),
+        ):
+            with pytest.raises(asyncio.CancelledError):
+                await _run_sensitive_scan_loop(
+                    orch._cfg.security, tmp_wiki / "wiki", orch._queue, orch._audit, orch,
+                )
+        text = (cand / "staged.md").read_text(encoding="utf-8")
+
+    assert secret not in text

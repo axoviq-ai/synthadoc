@@ -2144,3 +2144,30 @@ def test_analyse_endpoint_reports_a_missing_transcript(tmp_wiki):
 
     assert resp.status_code == 422
     assert "private or deleted" in resp.json()["detail"]
+
+
+def test_retract_apply_masks_staged_candidate(tmp_wiki):
+    """candidate_slugs masks the staged copy under wiki/candidates/ and leaves the live page."""
+    from synthadoc.integration.http_server import create_app
+
+    wiki_dir = tmp_wiki / "wiki"
+    cand_dir = wiki_dir / "candidates"
+    cand_dir.mkdir(parents=True, exist_ok=True)
+    secret = "sk-live-aBc123XyZ999000111"
+    (cand_dir / "staged.md").write_text(
+        f"---\nstatus: candidate\n---\n# Staged\n\napi_key: {secret}\n", encoding="utf-8")
+    (wiki_dir / "staged.md").write_text(
+        f"---\nstatus: active\n---\n# Live\n\napi_key: {secret}\n", encoding="utf-8")
+    cfg_dir = tmp_wiki / ".synthadoc"
+    cfg_dir.mkdir(parents=True, exist_ok=True)
+    (cfg_dir / "config.toml").write_text(
+        "[security]\nsensitive_scan_enabled = true\n", encoding="utf-8")
+
+    with TestClient(create_app(wiki_root=tmp_wiki)) as client:
+        resp = client.post("/retract/apply", json={"slugs": [], "candidate_slugs": ["staged"]})
+        bad = client.post("/retract/apply", json={"slugs": [], "candidate_slugs": ["a/b"]})
+    assert resp.status_code == 200, resp.json()
+    assert resp.json()["pages_masked"] == 1
+    assert secret not in (cand_dir / "staged.md").read_text(encoding="utf-8")
+    assert secret in (wiki_dir / "staged.md").read_text(encoding="utf-8")
+    assert bad.status_code == 404
