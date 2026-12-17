@@ -23,6 +23,10 @@
 - [G. Local Build and Test (Windows)](#g-local-build-and-test-windows)
 - [H. Troubleshooting](#h-troubleshooting)
 
+> 🚧 **Changes in v1.6.0** (in progress; may change before release). Each is also marked **🆕 v1.6.0** where it appears:
+>
+> - [`SYNTHADOC_HOME`: keep keys and state across container recreates](#v160-synthadoc-home), and the `/state` mount point that now ships in the image.
+
 ---
 
 ## Why Docker
@@ -1295,7 +1299,11 @@ Synthadoc refuses requests a browser makes for any other website. A server run d
 
 > 🚧 **In progress (v1.6.0):** not yet available; may change before release.
 
-**Per-user state and secrets (`SYNTHADOC_HOME`):** besides the wiki, Synthadoc keeps per-user state under `~/.synthadoc` (inside a container, the container's own throwaway filesystem): the wiki registry, the default wiki, the cross-wiki routing file, global skills, the embedding model cache, and, from v1.6.0, API-key hashes (`auth/<wiki-id>/auth.db`). Set `SYNTHADOC_HOME` to an **absolute path on a mounted volume** so all of it survives a recreated container, for example `-e SYNTHADOC_HOME=/state -v synthadoc-state:/state`. Without it the keys, and the registry, disappear with the container. Set it before the process starts; a relative path is refused with a one-line message. `FASTEMBED_CACHE_PATH` still overrides only the model cache.
+<a id="v160-synthadoc-home"></a>
+
+**🆕 v1.6.0 — Per-user state and secrets (`SYNTHADOC_HOME`):** besides the wiki, Synthadoc keeps per-user state under `~/.synthadoc` (inside a container, the container's own throwaway filesystem): the wiki registry, the default wiki, the cross-wiki routing file, global skills, the embedding model cache, and, from v1.6.0, API-key hashes (`auth/<wiki-id>/auth.db`). Set `SYNTHADOC_HOME` to an **absolute path on a mounted volume** so all of it survives a recreated container, for example `-e SYNTHADOC_HOME=/state -v synthadoc-state:/state`. It is optional: without it the container still works, but the registry and, with auth on, the API keys disappear with the container. Treat it as required once authentication is enabled.
+
+**🆕 v1.6.0 — Volume ownership.** The server runs as uid 1000. From the image that ships with this change, `/state` exists and is owned by uid 1000, so a new named volume such as `synthadoc-state` is writable with no extra step (existing volumes keep their content and ownership). Images up to 1.5.7 have no `/state`: a fresh volume is root-owned and the server cannot write to it, so give the volume to uid 1000 once: `docker run --rm --user root -v synthadoc-state:/state chenp/synthadoc:latest chown 1000:1000 /state`. The same applies to a bind-mounted host folder (`sudo chown -R 1000:1000 <folder>`), and to Podman or Kubernetes volumes, which do not copy ownership from the image. Set it before the process starts; a relative path is refused with a one-line message. `FASTEMBED_CACHE_PATH` still overrides only the model cache.
 
 - **Run key commands as the server's user.** `docker exec` as root against a server running as another user fails the owner check on the secret folder, by design. Use `docker exec --user <server-user> ...`.
 - **The wiki backup does not include the secret home.** `synthadoc backup` zips the wiki folder only; back up the `SYNTHADOC_HOME` volume separately and deliberately.

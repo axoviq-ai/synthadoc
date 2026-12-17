@@ -56,6 +56,12 @@ COPY --from=builder --chown=synthadoc:synthadoc /root/.local /home/synthadoc/.lo
 COPY --from=builder --chown=synthadoc:synthadoc /opt/synthadoc/models /opt/synthadoc/models
 ENV FASTEMBED_CACHE_PATH=/opt/synthadoc/models
 
+# State folder — an empty, user-owned mount point for SYNTHADOC_HOME=/state.
+# A fresh named volume mounted here inherits this ownership, so uid 1000 can write
+# to it. Deliberately no VOLUME line and no ENV SYNTHADOC_HOME: neither changes
+# anything for users who do not opt in.
+RUN mkdir /state && chown synthadoc:synthadoc /state
+
 # Wiki volume — user mounts their wiki root here at runtime.
 RUN mkdir /wiki && chown synthadoc:synthadoc /wiki
 VOLUME ["/wiki"]
