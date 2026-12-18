@@ -3799,6 +3799,8 @@ Enriching nodes reads every page's frontmatter, so it runs in a worker thread an
 
 ### Web UI
 
+**Account bar and About line.** With sign-in on, the signed-in user (initial, name, role) sits at the right of the top bar with a menu for changing the password and signing out; with it off there is no bar. The sidebar footer shows the product, release (from `GET /status`, so only to a signed-in caller), copyright and licence. Below 768 px the sidebar is a drawer, and the colours meet WCAG AA, checked by `web-ui/src/contrast.test.ts`.
+
 The **Graph** tab (alongside Chat in the top nav) renders a D3.js force-directed graph. Wikis with more than 300 pages (`CLUSTER_VIEW_MIN_NODES`, the same cap the Obsidian panel uses) open on the **cluster overview** instead: one bubble per cluster (area ∝ pages, labelled with its main pages), and each cluster's strongest links, with a list of clusters (name and page count) below; clicking a bubble or list entry draws that cluster's pages, and **← All clusters** returns. Smaller wikis draw every page, as before. The UI requests `/graph?view=clusters` first and fetches the full `/graph` only when the wiki is at or under the cap, so a large wiki never sends every page and link to the browser.
 
 ![Cluster overview of a 5,000-page wiki](png/synthadoc-graph-cluster-overview.png)

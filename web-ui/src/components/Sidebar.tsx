@@ -3,7 +3,9 @@
 import { useState, useEffect } from "react";
 import sidebarBg from "../assets/sidebar-bg.png";
 import type { SessionSummary } from "../useSessions";
-import { AccountMenu } from "../auth/AccountMenu";
+import { AboutLine } from "./AboutLine";
+import { SynthadocLogo } from "./SynthadocLogo";
+import { useAbout } from "../useAbout";
 
 function formatRelativeTime(ts: string): string {
     const ms = new Date(ts.includes("T") ? ts : ts + "Z").getTime();
@@ -26,10 +28,13 @@ interface Props {
     onSelectSession: (sessionId: string, mode: string) => void;
     onNewRun: () => void;
     resolvedDark: boolean;
+    open: boolean;                       // narrow windows: the sidebar is a drawer
+    onClose: () => void;
 }
 
-export function Sidebar({ wikiName, connected, sessions, activeSessionId, onSelectSession, onNewRun, resolvedDark }: Props) {
+export function Sidebar({ wikiName, connected, sessions, activeSessionId, onSelectSession, onNewRun, resolvedDark, open, onClose }: Props) {
     const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set());
+    const { version } = useAbout();
 
     // Auto-expand the active session
     useEffect(() => {
@@ -48,13 +53,13 @@ export function Sidebar({ wikiName, connected, sessions, activeSessionId, onSele
     };
 
     return (
-        <aside className="sidebar" style={resolvedDark ? { backgroundImage: `url(${sidebarBg})` } : undefined}>
+        <aside id="sidebar" className={`sidebar${open ? " sidebar-open" : ""}`} style={resolvedDark ? { backgroundImage: `url(${sidebarBg})` } : undefined}>
             <div className="sidebar-logo">
                 <SynthadocLogo />
                 <span className="sidebar-brand">Synthadoc</span>
             </div>
 
-            <button className="new-run-btn" onClick={onNewRun}>
+            <button className="new-run-btn" onClick={() => { onNewRun(); onClose(); }}>
                 <span className="new-run-plus">+</span>
                 New Run
             </button>
@@ -72,13 +77,10 @@ export function Sidebar({ wikiName, connected, sessions, activeSessionId, onSele
                         return (
                             <li key={session.session_id} className="session-group">
                                 {/* Session root row */}
-                                <div
-                                    className={`history-item session-root${isActive ? " history-item-active" : ""}`}
-                                    onClick={() => onSelectSession(session.session_id, session.mode)}
-                                    title={session.first_q}
-                                >
-                                    {hasChildren ? (
+                                <div className={`history-item session-root${isActive ? " history-item-active" : ""}`}>
+                                    {hasChildren && (
                                         <button
+                                            type="button"
                                             className="session-expand-btn"
                                             onClick={(e) => toggleExpand(session.session_id, e)}
                                             aria-label={isExpanded ? "Collapse" : "Expand"}
@@ -86,20 +88,27 @@ export function Sidebar({ wikiName, connected, sessions, activeSessionId, onSele
                                         >
                                             {isExpanded ? "▾" : "▸"}
                                         </button>
-                                    ) : (
-                                        <span className="history-icon"><RunIcon /></span>
                                     )}
-                                    <span className="history-details">
-                                        <span className="history-question">{session.first_q}</span>
-                                        <span className="history-time">
-                                            {formatRelativeTime(session.last_active)}
-                                            {hasChildren && (
-                                                <span className="session-turn-badge">
-                                                    {session.turn_count} turns
-                                                </span>
-                                            )}
+                                    {/* A button, so the keyboard reaches it; it stretches over the whole row. */}
+                                    <button
+                                        type="button"
+                                        className="session-select"
+                                        onClick={() => { onSelectSession(session.session_id, session.mode); onClose(); }}
+                                        title={session.first_q}
+                                    >
+                                        {!hasChildren && <span className="history-icon"><RunIcon /></span>}
+                                        <span className="history-details">
+                                            <span className="history-question">{session.first_q}</span>
+                                            <span className="history-time">
+                                                {formatRelativeTime(session.last_active)}
+                                                {hasChildren && (
+                                                    <span className="session-turn-badge">
+                                                        {session.turn_count} turns
+                                                    </span>
+                                                )}
+                                            </span>
                                         </span>
-                                    </span>
+                                    </button>
                                 </div>
 
                                 {/* Child turns */}
@@ -109,11 +118,16 @@ export function Sidebar({ wikiName, connected, sessions, activeSessionId, onSele
                                             <li
                                                 key={idx}
                                                 className={`session-child${isActive ? " session-child-active" : ""}`}
-                                                onClick={() => onSelectSession(session.session_id, session.mode)}
-                                                title={turn}
                                             >
-                                                <span className="session-child-icon">↳</span>
-                                                <span className="session-child-text">{turn}</span>
+                                                <button
+                                                    type="button"
+                                                    className="session-select"
+                                                    onClick={() => { onSelectSession(session.session_id, session.mode); onClose(); }}
+                                                    title={turn}
+                                                >
+                                                    <span className="session-child-icon">↳</span>
+                                                    <span className="session-child-text">{turn}</span>
+                                                </button>
                                             </li>
                                         ))}
                                     </ul>
@@ -123,8 +137,6 @@ export function Sidebar({ wikiName, connected, sessions, activeSessionId, onSele
                     })}
                 </ul>
             </section>
-
-            <AccountMenu />
 
             <div className="sidebar-footer">
                 <a
@@ -141,31 +153,13 @@ export function Sidebar({ wikiName, connected, sessions, activeSessionId, onSele
                     className={`sidebar-dot ${connected ? "sidebar-dot-ok" : "sidebar-dot-connecting"}`}
                     title={connected ? "Connected" : "Connecting…"}
                 />
+                {/* "Open Source" above is the source link; this line adds product, release and licence. */}
+                <AboutLine version={version} showSource={false} />
             </div>
         </aside>
     );
 }
 
-function SynthadocLogo() {
-    return (
-        <svg width="34" height="34" viewBox="0 0 34 34" fill="none" xmlns="http://www.w3.org/2000/svg">
-            <defs>
-                <linearGradient id="slg" x1="3" y1="3" x2="31" y2="31" gradientUnits="userSpaceOnUse">
-                    <stop offset="0%" stopColor="#e0aaff"/>
-                    <stop offset="40%" stopColor="#a855f7"/>
-                    <stop offset="100%" stopColor="#4f46e5"/>
-                </linearGradient>
-                <mask id="slm">
-                    <circle cx="14" cy="14" r="8.2" fill="white"/>
-                    <circle cx="14" cy="14" r="4.8" fill="black"/>
-                </mask>
-            </defs>
-            <circle cx="17" cy="17" r="16" fill="#0b0d1c"/>
-            <circle cx="14" cy="14" r="8.2" fill="url(#slg)" mask="url(#slm)"/>
-            <circle cx="21.5" cy="21.5" r="5.5" fill="url(#slg)"/>
-        </svg>
-    );
-}
 
 function RunIcon() {
     return (

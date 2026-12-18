@@ -61,6 +61,14 @@ describe("login", () => {
     });
 });
 
+describe("a 429 on sign-in shows the same sane wait as /auth/me", () => {
+    it.each([["soon", 60], ["0", 60], ["-5", 60], ["86400", 300], ["12", 12]])(
+        "Retry-After %j is shown as %i s", async (header, shown) => {
+            stubFetch(reply(429, { detail: "Too many attempts" }, { "Retry-After": header }));
+            expect(await login("ann", "x")).toMatchObject({ ok: false, message: `Too many attempts (${shown} s)` });
+        });
+});
+
 describe("logout and changePassword", () => {
     it("send the token and report the server's message", async () => {
         setAuthSession({ name: "ann", csrf: "t" });

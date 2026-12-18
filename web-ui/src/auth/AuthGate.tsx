@@ -10,26 +10,43 @@ import { setAuthHandlers, setAuthSession } from "./apiFetch";
 import { AuthContext } from "./authContext";
 import { LoginForm } from "./LoginForm";
 import { PasswordForm } from "./PasswordForm";
+import { AuthShell } from "./AuthShell";
 
 type Trouble = { kind: "limited"; retryAfter: number } | { kind: "error" };
 type View = { kind: "loading" } | { kind: "off" } | { kind: "signedOut" } | { kind: "user"; me: Me } | Trouble;
 type Blocked = { kind: "checking" } | Trouble;
 
-/** The wait or failure, with a retry that opens once the wait is over. */
+/** The wait or failure, with a retry that opens once the wait is over. Keyed by the caller: a
+ *  second 429 is a new answer, with a wait of its own. */
 function TroubleNotice({ trouble, onRetry }: { trouble: Trouble; onRetry(): void }) {
     const wait = trouble.kind === "limited" ? trouble.retryAfter : 0;
-    // Which answer's wait is over: a second 429 is a new answer, with a wait of its own.
-    const [waited, setWaited] = useState<Trouble | null>(null);
-    const ready = wait === 0 || waited === trouble;
+    const [endsAt] = useState(() => Date.now() + wait * 1000);
+    const [now, setNow] = useState(() => Date.now());
     useEffect(() => {
         if (wait === 0) return;
-        const timer = setTimeout(() => setWaited(trouble), wait * 1000);
-        return () => clearTimeout(timer);
-    }, [trouble, wait]);
+        const timer = setInterval(() => setNow(Date.now()), 1000);
+        return () => clearInterval(timer);
+    }, [wait]);
+    const left = Math.max(0, Math.ceil((endsAt - now) / 1000));
+    const retry = useRef<HTMLButtonElement>(null);
+    useEffect(() => { if (wait === 0) retry.current?.focus(); }, [wait]);
     return (
         <div className="auth-card">
-            <p role="alert">{wait ? `Too many requests; try again in ${wait} s` : "Could not check your sign-in."}</p>
-            <button type="button" className="auth-primary" disabled={!ready} onClick={onRetry}>Retry</button>
+            {trouble.kind === "limited" ? (
+                <>
+                    {/* Said once with the wait, and once more at zero; the count itself is for the eyes only. */}
+                    <p className="sr-only" role="alert">
+                        Too many attempts from this address. You can retry in {wait} seconds.
+                    </p>
+                    {left === 0 && <p className="sr-only" role="status">You can retry now.</p>}
+                    <p aria-hidden="true">
+                        Too many attempts from this address. You can retry in {left} s.
+                    </p>
+                </>
+            ) : (
+                <p role="alert">Cannot reach the Synthadoc server. Check that it is running, then try again.</p>
+            )}
+            <button type="button" ref={retry} className="auth-primary" disabled={left > 0} onClick={onRetry}>Retry</button>
         </div>
     );
 }
@@ -44,6 +61,11 @@ export function AuthGate({ children }: { children: ReactNode }) {
     const latest = useRef(0);                         // only the newest look at /auth/me counts
     const channel = useRef<BroadcastChannel | null>(null);
     const enforcementOff = useRef(false);
+    const [passwordStatus, setPasswordStatus] = useState<string | null>(null);
+    const returnFocus = useRef<HTMLElement | null>(null);   // the account button, for the dialog
+    const giveFocusBack = useRef(false);               // when the dialog closes, the cursor returns to its opener
+    const focusAsk = useRef(false);                   // after signing in, the cursor goes to the Ask box
+    const [troubleSeq, setTroubleSeq] = useState(0);
     const leaving = useRef(false);
     const announce = () => channel.current?.postMessage("changed");
 
@@ -53,6 +75,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
             // nothing of the old user stays usable.
             setView((now) => (now.kind === "user" || now.kind === "off" ? now : result));
             setBlocked(result);
+            setTroubleSeq((n) => n + 1);
             return;
         }
         enforcementOff.current = result.kind === "off";
@@ -63,6 +86,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
             setAuthSession(null);
             setChanging(false);
             setNotice(null);
+            setPasswordStatus(null);
             setView({ kind: result.kind });
         }
         setBlocked(null);
@@ -100,7 +124,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
 
     const signIn = async (username: string, password: string): Promise<AuthOutcome> => {
         const result = await login(username, password);
-        if (result.ok) { setNotice(null); announce(); await check(); }
+        if (result.ok) { setNotice(null); focusAsk.current = true; announce(); await check(); }
         return result;
     };
 
@@ -119,41 +143,79 @@ export function AuthGate({ children }: { children: ReactNode }) {
         else if (turn === latest.current) setNotice(`Sign out failed: ${result.message}`);
     };
 
+    const closePassword = () => {
+        giveFocusBack.current = true;
+        setChanging(false);
+    };
+
     const submitPassword = async (current: string, next: string): Promise<AuthOutcome> => {
         const result = await changePassword(current, next);
-        if (result.ok) { announce(); setChanging(false); await check(); }
+        if (result.ok) {
+            if (view.kind === "user" && view.me.mustChangePassword) focusAsk.current = true;
+            announce();
+            if (!focusAsk.current) { giveFocusBack.current = true; setPasswordStatus("Password changed"); }
+            setChanging(false);
+            await check();
+        }
         return result;
     };
+
+    // Once the dialog is gone and the app behind it is reachable again (no longer inert).
+    useEffect(() => {
+        if (!changing && giveFocusBack.current) {
+            giveFocusBack.current = false;
+            returnFocus.current?.focus();
+        }
+    }, [changing]);
+
+    useEffect(() => {
+        if (focusAsk.current && hasApp(view)) {
+            focusAsk.current = false;
+            document.querySelector<HTMLElement>(".query-input")?.focus();
+        }
+    }, [view]);
 
     const me = view.kind === "user" ? view.me : null;
     const trouble = view.kind === "limited" || view.kind === "error" ? view : null;
 
     return (
-        <AuthContext.Provider value={{ me, signOut, openPasswordForm: () => setChanging(true) }}>
+        <AuthContext.Provider value={{ me, signOut, openPasswordForm: () => setChanging(true), returnFocusRef: returnFocus, blocked: !!blocked }}>
             {/* A different user gets a new app: nothing on screen or in flight carries over. */}
             {hasApp(view) && (
-                <div key={me?.name ?? ""} className="auth-app" inert={blocked ? true : undefined}>{children}</div>
+                <div key={me?.name ?? ""} className="auth-app" inert={blocked || changing ? true : undefined}>{children}</div>
             )}
-            {view.kind === "signedOut" && <main className="auth-screen"><LoginForm onSubmit={signIn} /></main>}
+            {view.kind === "loading" && (
+                <AuthShell>
+                    <div className="auth-card auth-loading" role="status">
+                        <span className="auth-spinner" aria-hidden="true" />
+                        <p>Checking your sign-in…</p>
+                    </div>
+                </AuthShell>
+            )}
+            {view.kind === "signedOut" && <AuthShell><LoginForm onSubmit={signIn} /></AuthShell>}
             {me?.mustChangePassword && (
-                <main className="auth-screen" inert={blocked ? true : undefined}>
-                    <PasswordForm forced onSubmit={submitPassword} onSignOut={signOut} />
-                </main>
+                <AuthShell inert={!!blocked}>
+                    <PasswordForm forced user={me.name} onSubmit={submitPassword} onSignOut={signOut} />
+                </AuthShell>
             )}
             {/* Under the cover during a re-check, not removed: what was typed stays. */}
             {changing && hasApp(view) && (
-                <div key={`password-${me?.name ?? ""}`} className="auth-screen auth-overlay" inert={blocked ? true : undefined}>
-                    <PasswordForm forced={false} onSubmit={submitPassword} onCancel={() => setChanging(false)} />
+                <div key={`password-${me?.name ?? ""}`} className="auth-screen auth-overlay" role="dialog"
+                     aria-modal="true" aria-labelledby="password-dialog-title" inert={blocked ? true : undefined}
+                     onKeyDown={(e) => { if (e.key === "Escape") closePassword(); }}>
+                    <PasswordForm forced={false} headingId="password-dialog-title" onSubmit={submitPassword}
+                                  onCancel={closePassword} />
                 </div>
             )}
-            {trouble && <main className="auth-screen"><TroubleNotice trouble={trouble} onRetry={recheck} /></main>}
+            {trouble && <AuthShell><TroubleNotice key={troubleSeq} trouble={trouble} onRetry={recheck} /></AuthShell>}
             {blocked && !trouble && (
-                <div className="auth-screen auth-cover" role="status" aria-label="Checking your sign-in">
+                <div className="auth-screen auth-cover">
                     {blocked.kind === "checking"
-                        ? <p>Checking your sign-in…</p>
-                        : <TroubleNotice trouble={blocked} onRetry={recheck} />}
+                        ? <p role="status" aria-label="Checking your sign-in">Checking your sign-in…</p>
+                        : <TroubleNotice key={troubleSeq} trouble={blocked} onRetry={recheck} />}
                 </div>
             )}
+            <p className="sr-only" role="status" aria-live="polite">{passwordStatus}</p>
             {notice && <div className="auth-notice"><p className="error-banner" role="alert">{notice}</p></div>}
         </AuthContext.Provider>
     );

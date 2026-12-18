@@ -100,6 +100,10 @@ describe("errorText", () => {
         expect(errorText(reply(429, {}, { "Retry-After": "30" }))).toBe("Too many requests; try again in 30 s");
         expect(errorText(reply(500))).toBe("HTTP 500");
     });
+
+    it.each([["soon", 60], ["-1", 60], ["86400", 300]])("shows a sane wait for Retry-After %j", (header, shown) => {
+        expect(errorText(reply(429, {}, { "Retry-After": header }))).toBe(`Too many requests; try again in ${shown} s`);
+    });
 });
 
 describe("a 401 that may be late", () => {

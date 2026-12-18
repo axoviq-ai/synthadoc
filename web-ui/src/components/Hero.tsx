@@ -26,7 +26,7 @@ export function Hero({ mode, resolvedDark }: Props) {
                 <h2 className="hero-title">Synthadoc</h2>
                 <p className="hero-subtitle">
                     An open-source LLM knowledge compilation engine that turns raw
-                    documents into structured, local-first wikis.<br />
+                    documents into structured wikis.<br />
                     A transparent, human-readable alternative to traditional RAG,
                     which can be self-managed and self-improved.
                 </p>
@@ -34,8 +34,8 @@ export function Hero({ mode, resolvedDark }: Props) {
                     <div className="hero-feature">
                         <span className="hero-feature-icon"><ShieldIcon /></span>
                         <div className="hero-feature-text">
-                            <strong>Local-First</strong>
-                            <p>Your data stays local. No third-party dependencies.</p>
+                            <strong>Self-hosted</strong>
+                            <p>You run the server; your wiki stays on your machines.</p>
                         </div>
                     </div>
                     <div className="hero-feature">

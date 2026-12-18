@@ -38,14 +38,15 @@ function stubFetch(answers: Record<string, Answer[]>) {
 let mounts = 0;
 let unmounts = 0;
 function FakeApp() {
-    const { me: user, signOut, openPasswordForm } = useAuth();
+    const { me: user, signOut, openPasswordForm, returnFocusRef } = useAuth();
     useEffect(() => { mounts++; return () => { unmounts++; }; }, []);
     return (
         <div>
             <p>app for {user?.name ?? "anyone"}</p>
             <button onClick={() => { apiFetch("/status").catch(() => {}); }}>request</button>
             <button onClick={() => { signOut(); }}>leave</button>
-            <button onClick={openPasswordForm}>password</button>
+            <button ref={(el) => { if (returnFocusRef) returnFocusRef.current = el; }} onClick={openPasswordForm}>password</button>
+            <textarea className="query-input" aria-label="Ask" />
         </div>
     );
 }
@@ -98,7 +99,7 @@ describe("what /auth/me answers", () => {
         show();
         await act(async () => { await vi.advanceTimersByTimeAsync(0); });
         const retry = screen.getByRole("button", { name: "Retry" }) as HTMLButtonElement;
-        expect(screen.getByText(/try again in 7 s/)).toBeDefined();
+        expect(screen.getByText(/You can retry in 7 s\./)).toBeDefined();
         expect(retry.disabled).toBe(true);
         await act(async () => { await vi.advanceTimersByTimeAsync(7000); });
         expect(retry.disabled).toBe(false);
@@ -130,14 +131,34 @@ describe("what /auth/me answers", () => {
 });
 
 describe("signing in", () => {
-    it("says what Synthadoc is, under the heading", async () => {
+    it("says what this is for under the heading, in words that hold for a shared server", async () => {
         stubFetch({ "/auth/me": [reply(401)] });
         show();
         await screen.findByRole("button", { name: "Sign in" });
-        const heading = screen.getByRole("heading", { name: "Sign in to Synthadoc" });
-        expect(heading.nextElementSibling?.textContent).toBe(
-            "An open-source LLM knowledge compilation engine that turns raw documents into "
-            + "structured, local-first wikis.");
+        const heading = screen.getByRole("heading", { name: "Sign in" });
+        expect(heading.nextElementSibling?.textContent).toBe("Sign in to your team's knowledge wiki.");
+        expect(document.body.textContent).not.toMatch(/local-first/i);
+    });
+
+    it("shows the product and the copyright line but no version, and asks for nothing else", async () => {
+        stubFetch({ "/auth/me": [reply(401)] });
+        show();
+        await screen.findByRole("button", { name: "Sign in" });
+        const line = document.querySelector(".about-line")!;
+        expect(line.textContent).toMatch(/^Synthadoc · © \d{4}/);
+        expect(line.textContent).not.toMatch(/\d+\.\d+\.\d+/);
+        expect(screen.getByRole("link", { name: "Source" })).toBeDefined();
+        expect(calls.map((c) => c.url)).toEqual(["/auth/me"]);
+    });
+
+    it("puts the cursor in the Ask box after signing in", async () => {
+        stubFetch({ "/auth/me": [reply(401), me()], "/auth/login": [reply(200)] });
+        show();
+        await screen.findByRole("button", { name: "Sign in" });
+        type("User name", "ann"); type("Password", "right words here");
+        fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+        await screen.findByText("app for ann");
+        await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText("Ask")));
     });
 
     it("shows the failure, keeps the name, and sends one request per submit", async () => {
@@ -320,7 +341,8 @@ describe("another tab changed the session", () => {
     it.each([[429], [500]])("stays covered when the re-check fails with %i", async (status) => {
         await mounted(reply(status, {}, { "Retry-After": "5" }), me());
         await otherTabChanged();
-        expect(covered()).not.toBeNull();
+        expect(document.querySelector(".auth-cover")).not.toBeNull();   // a cover, but not labelled "Checking"
+        expect(covered()).toBeNull();
         expect(appHidden()).toBe(true);
         expect(screen.getByRole("button", { name: "Retry" })).toBeDefined();
     });
@@ -337,5 +359,139 @@ describe("another tab changed the session", () => {
         await screen.findByRole("button", { name: "Change password" });
         await otherTabChanged();
         expect(screen.getByText("app for ann")).toBeDefined();
+    });
+});
+
+
+describe("while /auth/me is pending and when it cannot be read", () => {
+    it("says it is checking, not a blank page, and still mounts no app", async () => {
+        stubFetch({ "/auth/me": [new Promise<Response>(() => {})] });
+        show();
+        expect(screen.getByText("Checking your sign-in…").closest("[role=status]")).not.toBeNull();
+        expect(screen.queryByText(/app for/)).toBeNull();
+        expect(calls.map((c) => c.url)).toEqual(["/auth/me"]);
+    });
+
+    it("an unreadable answer says what to do and puts the cursor on Retry", async () => {
+        stubFetch({ "/auth/me": [reply(503)] });
+        show();
+        const retry = await screen.findByRole("button", { name: "Retry" });
+        expect(screen.getByText("Cannot reach the Synthadoc server. Check that it is running, then try again.")).toBeDefined();
+        await waitFor(() => expect(document.activeElement).toBe(retry));
+    });
+
+    it("counts the wait down once a second and opens Retry at zero", async () => {
+        vi.useFakeTimers();
+        stubFetch({ "/auth/me": [reply(429, {}, { "Retry-After": "3" })] });
+        show();
+        await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+        const retry = screen.getByRole("button", { name: "Retry" }) as HTMLButtonElement;
+        expect(screen.getByText("Too many attempts from this address. You can retry in 3 s.")).toBeDefined();
+        await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+        expect(screen.getByText(/You can retry in 2 s\./)).toBeDefined();
+        expect(retry.disabled).toBe(true);
+        await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+        expect(retry.disabled).toBe(false);
+    });
+
+    it.each([
+        ["missing", undefined, 60], ["zero", "0", 60], ["negative", "-5", 60], ["text", "soon", 60],
+        ["a whole day", "86400", 300],
+    ])("a Retry-After that is %s gives a sane wait", async (_name, header, shown) => {
+        vi.useFakeTimers();
+        stubFetch({ "/auth/me": [reply(429, {}, header === undefined ? {} : { "Retry-After": header })] });
+        show();
+        await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+        expect(screen.getByText(`Too many attempts from this address. You can retry in ${shown} s.`)).toBeDefined();
+        expect(document.body.textContent).not.toMatch(/NaN/);
+    });
+});
+
+describe("the forced password screen", () => {
+    it("says who is signed in, puts the cursor on Current password and offers Sign out", async () => {
+        stubFetch({ "/auth/me": [me("ann", true)] });
+        show();
+        const current = await screen.findByLabelText("Current password");
+        expect(screen.getByText("ann", { selector: "strong" })).toBeDefined();
+        expect(screen.getByText(/Signed in as/)).toBeDefined();
+        await waitFor(() => expect(document.activeElement).toBe(current));
+        expect(screen.getByRole("button", { name: "Sign out" })).toBeDefined();
+    });
+});
+
+
+describe("the change-password dialog", () => {
+    const openDialog = async () => {
+        stubFetch({ "/auth/me": [me("ann"), me("ann", false, "t2")], "/auth/password": [reply(200)] });
+        show();
+        await screen.findByText("app for ann");
+        fireEvent.click(screen.getByRole("button", { name: "password" }));
+        return screen.getByRole("dialog", { name: "Change password" });
+    };
+
+    it("is a modal dialog with a name, and the app behind it cannot be reached", async () => {
+        const dialog = await openDialog();
+        expect(dialog.getAttribute("aria-modal")).toBe("true");
+        expect(appHidden()).toBe(true);
+        fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+        expect(screen.queryByRole("dialog")).toBeNull();
+        expect(appHidden()).toBe(false);
+    });
+
+    it("puts the cursor on Current password when it opens", async () => {
+        await openDialog();
+        await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText("Current password")));
+    });
+
+    it("Escape and Cancel close it and put the cursor back on the control that opened it", async () => {
+        const dialog = await openDialog();
+        fireEvent.keyDown(dialog, { key: "Escape" });
+        expect(screen.queryByRole("dialog")).toBeNull();
+        await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "password" })));
+        (document.activeElement as HTMLElement).blur();
+        fireEvent.click(screen.getByRole("button", { name: "password" }));
+        fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+        await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "password" })));
+    });
+
+    it("ignores a press on the backdrop: a half-typed form is not lost to a stray click", async () => {
+        const dialog = await openDialog();
+        type("New password", "half typed");
+        fireEvent.click(dialog);
+        expect(screen.getByRole("dialog")).toBeDefined();
+        expect((screen.getByLabelText("New password") as HTMLInputElement).value).toBe("half typed");
+    });
+
+    it("after a change, gives the cursor back and says so politely", async () => {
+        await openDialog();
+        changeTo("old words here", "new words here");
+        await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+        await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "password" })));
+        const status = screen.getByText("Password changed");
+        expect(status.getAttribute("aria-live")).toBe("polite");
+    });
+});
+
+
+describe("what a screen reader hears while waiting", () => {
+    it("is told the wait in seconds once, as an alert, and told again when Retry opens", async () => {
+        vi.useFakeTimers();
+        stubFetch({ "/auth/me": [reply(429, {}, { "Retry-After": "3" })] });
+        show();
+        await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+        expect(screen.getByRole("alert").textContent).toBe("Too many attempts from this address. You can retry in 3 seconds.");
+        expect(screen.queryByText("You can retry now.")).toBeNull();
+        await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+        expect(screen.getByText("You can retry now.").closest("[role=status]")).not.toBeNull();
+        expect(screen.getByRole("alert").textContent).toContain("3 seconds");   // unchanged: no per-second chatter
+    });
+
+    it("a re-check that is limited is not wrapped in a 'Checking your sign-in' status", async () => {
+        stubFetch({ "/auth/me": [me("ann"), reply(429, {}, { "Retry-After": "9" })] });
+        show();
+        await screen.findByText("app for ann");
+        await otherTabChanged();
+        await screen.findByRole("button", { name: "Retry" });
+        expect(screen.queryByRole("status", { name: "Checking your sign-in" })).toBeNull();
     });
 });

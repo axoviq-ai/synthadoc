@@ -5,7 +5,7 @@
 // CSRF token and notices when the session is gone or has become someone else's. Without one
 // (enforcement off) it is plain fetch.
 
-import { fetchMe } from "./authApi";
+import { fetchMe, waitSeconds } from "./authApi";
 
 export interface AuthSession { name: string; csrf: string }
 export interface AuthHandlers {
@@ -78,6 +78,6 @@ export async function apiFetch(input: string, init?: RequestInit): Promise<Respo
 
 /** What to show for a failed response. */
 export function errorText(resp: Response): string {
-    const wait = resp.status === 429 ? resp.headers.get("Retry-After") : null;
-    return wait ? `Too many requests; try again in ${wait} s` : `HTTP ${resp.status}`;
+    const header = resp.status === 429 ? resp.headers.get("Retry-After") : null;
+    return header !== null ? `Too many requests; try again in ${waitSeconds(header)} s` : `HTTP ${resp.status}`;
 }

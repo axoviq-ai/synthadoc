@@ -12,6 +12,12 @@ export type MeResult =
     | { kind: "limited"; retryAfter: number } | { kind: "error" };
 export type AuthOutcome = { ok: true } | { ok: false; message: string; status?: number };
 
+/** A Retry-After header as seconds to show: 60 when it is missing or makes no sense, never above 5 minutes. */
+export function waitSeconds(header: string | null): number {
+    const seconds = Number(header);
+    return Number.isFinite(seconds) && seconds > 0 ? Math.min(Math.ceil(seconds), 300) : 60;
+}
+
 const UNREACHABLE: AuthOutcome = { ok: false, message: "Could not reach the server" };
 
 export async function fetchMe(): Promise<MeResult> {
@@ -20,7 +26,7 @@ export async function fetchMe(): Promise<MeResult> {
         if (resp.status === 409) return { kind: "off" };
         if (resp.status === 401) return { kind: "signedOut" };
         if (resp.status === 429) {
-            return { kind: "limited", retryAfter: Number(resp.headers.get("Retry-After")) || 60 };
+            return { kind: "limited", retryAfter: waitSeconds(resp.headers.get("Retry-After")) };
         }
         if (!resp.ok) return { kind: "error" };
         const body = await resp.json();
@@ -47,7 +53,8 @@ async function outcome(request: Promise<Response>): Promise<AuthOutcome> {
         }
         const body = await resp.json().catch(() => null);
         const detail = typeof body?.detail === "string" ? body.detail : `HTTP ${resp.status}`;
-        const wait = resp.status === 429 ? resp.headers.get("Retry-After") : null;
+        const header = resp.status === 429 ? resp.headers.get("Retry-After") : null;
+        const wait = header === null ? null : waitSeconds(header);
         return { ok: false, message: wait ? `${detail} (${wait} s)` : detail, status: resp.status };
     } catch {
         return UNREACHABLE;
