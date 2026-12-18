@@ -415,6 +415,17 @@ body {
 }
 
 .history-item:hover { background: var(--accent-bg); }
+
+/* A session row is a button that fills its row (the ::after covers the padding too), so
+   the keyboard can reach it and the look stays as it was. */
+.history-item, .session-child { position: relative; }
+.session-select {
+    display: flex; flex: 1; min-width: 0; gap: inherit; align-items: inherit;
+    padding: 0; font: inherit; color: inherit; text-align: left; cursor: pointer;
+    background: none; border: none;
+}
+.session-select::after { content: ""; position: absolute; inset: 0; border-radius: inherit; }
+.session-expand-btn { position: relative; z-index: 1; }
 .history-item-active { background: var(--accent-bg-active) !important; }
 
 .history-icon {

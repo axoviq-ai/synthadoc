@@ -75,13 +75,10 @@ export function Sidebar({ wikiName, connected, sessions, activeSessionId, onSele
                         return (
                             <li key={session.session_id} className="session-group">
                                 {/* Session root row */}
-                                <div
-                                    className={`history-item session-root${isActive ? " history-item-active" : ""}`}
-                                    onClick={() => onSelectSession(session.session_id, session.mode)}
-                                    title={session.first_q}
-                                >
-                                    {hasChildren ? (
+                                <div className={`history-item session-root${isActive ? " history-item-active" : ""}`}>
+                                    {hasChildren && (
                                         <button
+                                            type="button"
                                             className="session-expand-btn"
                                             onClick={(e) => toggleExpand(session.session_id, e)}
                                             aria-label={isExpanded ? "Collapse" : "Expand"}
@@ -89,20 +86,27 @@ export function Sidebar({ wikiName, connected, sessions, activeSessionId, onSele
                                         >
                                             {isExpanded ? "▾" : "▸"}
                                         </button>
-                                    ) : (
-                                        <span className="history-icon"><RunIcon /></span>
                                     )}
-                                    <span className="history-details">
-                                        <span className="history-question">{session.first_q}</span>
-                                        <span className="history-time">
-                                            {formatRelativeTime(session.last_active)}
-                                            {hasChildren && (
-                                                <span className="session-turn-badge">
-                                                    {session.turn_count} turns
-                                                </span>
-                                            )}
+                                    {/* A button, so the keyboard reaches it; it stretches over the whole row. */}
+                                    <button
+                                        type="button"
+                                        className="session-select"
+                                        onClick={() => onSelectSession(session.session_id, session.mode)}
+                                        title={session.first_q}
+                                    >
+                                        {!hasChildren && <span className="history-icon"><RunIcon /></span>}
+                                        <span className="history-details">
+                                            <span className="history-question">{session.first_q}</span>
+                                            <span className="history-time">
+                                                {formatRelativeTime(session.last_active)}
+                                                {hasChildren && (
+                                                    <span className="session-turn-badge">
+                                                        {session.turn_count} turns
+                                                    </span>
+                                                )}
+                                            </span>
                                         </span>
-                                    </span>
+                                    </button>
                                 </div>
 
                                 {/* Child turns */}
@@ -112,11 +116,16 @@ export function Sidebar({ wikiName, connected, sessions, activeSessionId, onSele
                                             <li
                                                 key={idx}
                                                 className={`session-child${isActive ? " session-child-active" : ""}`}
-                                                onClick={() => onSelectSession(session.session_id, session.mode)}
-                                                title={turn}
                                             >
-                                                <span className="session-child-icon">↳</span>
-                                                <span className="session-child-text">{turn}</span>
+                                                <button
+                                                    type="button"
+                                                    className="session-select"
+                                                    onClick={() => onSelectSession(session.session_id, session.mode)}
+                                                    title={turn}
+                                                >
+                                                    <span className="session-child-icon">↳</span>
+                                                    <span className="session-child-text">{turn}</span>
+                                                </button>
                                             </li>
                                         ))}
                                     </ul>
