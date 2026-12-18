@@ -4,6 +4,8 @@ import { useState, useEffect } from "react";
 import sidebarBg from "../assets/sidebar-bg.png";
 import type { SessionSummary } from "../useSessions";
 import { AccountMenu } from "../auth/AccountMenu";
+import { AboutLine } from "./AboutLine";
+import { useAbout } from "../useAbout";
 
 function formatRelativeTime(ts: string): string {
     const ms = new Date(ts.includes("T") ? ts : ts + "Z").getTime();
@@ -30,6 +32,7 @@ interface Props {
 
 export function Sidebar({ wikiName, connected, sessions, activeSessionId, onSelectSession, onNewRun, resolvedDark }: Props) {
     const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set());
+    const { version } = useAbout();
 
     // Auto-expand the active session
     useEffect(() => {
@@ -141,6 +144,8 @@ export function Sidebar({ wikiName, connected, sessions, activeSessionId, onSele
                     className={`sidebar-dot ${connected ? "sidebar-dot-ok" : "sidebar-dot-connecting"}`}
                     title={connected ? "Connected" : "Connecting…"}
                 />
+                {/* "Open Source" above is the source link; this line adds product, release and licence. */}
+                <AboutLine version={version} showSource={false} />
             </div>
         </aside>
     );
