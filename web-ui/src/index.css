@@ -1367,9 +1367,10 @@ text.node-label { fill: var(--graph-label-fill); stroke: var(--graph-label-strok
     .sidebar {
         position: fixed; top: 0; bottom: 0; left: 0; z-index: 70; width: min(280px, 86vw);
         transform: translateX(-100%); visibility: hidden;
-        transition: transform 0.2s ease, visibility 0.2s;
+        /* Hidden only after it has slid out; visible at once on opening, so focus can move in */
+        transition: transform 0.2s ease, visibility 0s linear 0.2s;
     }
-    .sidebar.sidebar-open { transform: none; visibility: visible; }
+    .sidebar.sidebar-open { transform: none; visibility: visible; transition: transform 0.2s ease, visibility 0s; }
     /* The account bar shows its avatar only; name and role are in the menu */
     .account-button { padding: 2px; gap: 0; }
     .account-button .account-name, .account-button .role-badge, .account-button .chevron { display: none; }
