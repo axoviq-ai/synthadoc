@@ -6,16 +6,9 @@
 
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { useAuth } from "./authContext";
+import { initialOf } from "./initialOf";
 
 const ROLES = ["viewer", "contributor", "operator", "admin"];
-
-/** The first character a person would see (a whole emoji, an accented letter), upper case. */
-export function initialOf(name: string): string {
-    const trimmed = name.trim();
-    if (!trimmed) return "?";
-    const first = [...new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(trimmed)][0].segment;
-    return first.toLocaleUpperCase();
-}
 
 export function AccountBar() {
     const { me, signOut, openPasswordForm, returnFocusRef, blocked = false } = useAuth();

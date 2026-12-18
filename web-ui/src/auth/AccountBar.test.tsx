@@ -3,7 +3,8 @@
 // Copyright (C) 2026 Peter White / axoviq.com
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { render, screen, cleanup, fireEvent } from "@testing-library/react";
-import { AccountBar, initialOf } from "./AccountBar";
+import { AccountBar } from "./AccountBar";
+import { initialOf } from "./initialOf";
 import { AuthContext, type Auth } from "./authContext";
 import type { Me } from "./authApi";
 
