@@ -401,7 +401,7 @@ See **[docs/docker-deploy.md](docs/docker-deploy.md)** for the full deployment g
 
 For developers modifying the Python engine, running the test suite, or developing the Obsidian plugin TypeScript.
 
-**Additional prerequisites:** Git (any). Node.js 18+ only if modifying the plugin TypeScript source.
+**Additional prerequisites:** Git (any). Node.js 22 or later (CI builds with 24) only if modifying the plugin TypeScript source.
 
 #### Step 1 — Clone and install
 
