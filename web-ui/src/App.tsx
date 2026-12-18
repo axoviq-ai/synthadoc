@@ -24,10 +24,7 @@ import { maintenancePrompt } from "./maintenancePrompt";
 const GRAPH_HINT_PIN_TURNS = 3;
 
 export default function App() {
-    const { mode: themeMode, cycle: cycleTheme } = useTheme();
-    const resolvedDark =
-        themeMode === "dark" ||
-        (themeMode === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches);
+    const { mode: themeMode, cycle: cycleTheme, resolvedDark } = useTheme();
     const { session, hints, updateHints, sessionError, resetSession, resumeSession } = useSession();
     const { sessions, refresh: refreshSessions } = useSessions();
     const [resetKey, setResetKey] = useState(0);

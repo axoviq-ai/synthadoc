@@ -26,8 +26,18 @@ export function useTheme() {
         try { localStorage.setItem(STORAGE_KEY, mode); } catch { /* ignore */ }
     }, [mode]);
 
+    // What the OS prefers, kept current: "System" must follow a change made while the app is open.
+    const [osDark, setOsDark] = useState(() => window.matchMedia("(prefers-color-scheme: dark)").matches);
+    useEffect(() => {
+        const query = window.matchMedia("(prefers-color-scheme: dark)");
+        const onChange = (e: { matches: boolean }) => setOsDark(e.matches);
+        query.addEventListener("change", onChange);
+        return () => query.removeEventListener("change", onChange);
+    }, []);
+    const resolvedDark = mode === "dark" || (mode === "system" && osDark);
+
     const cycle = () =>
         setMode(m => m === "system" ? "dark" : m === "dark" ? "light" : "system");
 
-    return { mode, cycle };
+    return { mode, cycle, resolvedDark };
 }
