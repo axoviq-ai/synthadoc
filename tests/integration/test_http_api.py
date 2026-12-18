@@ -22,6 +22,15 @@ def test_status_returns_page_count(tmp_wiki):
     assert "pages" in data
 
 
+def test_status_names_the_product_and_version(tmp_wiki):
+    import synthadoc
+    from synthadoc.integration.http_server import create_app
+    with TestClient(create_app(wiki_root=tmp_wiki)) as client:
+        data = client.get("/status").json()
+    assert data["product"] == "Synthadoc"
+    assert data["version"] == synthadoc.__version__
+
+
 def test_query_endpoint(tmp_wiki):
     from synthadoc.integration.http_server import create_app
     from synthadoc.agents.query_agent import QueryResult

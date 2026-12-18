@@ -1405,6 +1405,8 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
             "pages": len(pages),
             "jobs_pending": pending,
             "jobs_total": len(jobs),
+            "product": "Synthadoc",
+            "version": synthadoc.__version__,
         }
 
     @app.get("/registry")
