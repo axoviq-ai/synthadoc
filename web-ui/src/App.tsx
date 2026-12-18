@@ -26,6 +26,29 @@ const GRAPH_HINT_PIN_TURNS = 3;
 
 export default function App() {
     const { mode: themeMode, cycle: cycleTheme, resolvedDark } = useTheme();
+    // Below 768 px the sidebar is a drawer: opened from the menu button, closed by Escape, the
+    // backdrop or a choice, and the cursor goes back to the button.
+    const [drawerOpen, setDrawerOpen] = useState(false);
+    const menuButton = useRef<HTMLButtonElement>(null);
+    const refocusMenu = useRef(false);
+    const closeDrawer = () => { refocusMenu.current = true; setDrawerOpen(false); };
+    useEffect(() => {
+        if (drawerOpen) {
+            document.querySelector<HTMLElement>(".sidebar .new-run-btn")?.focus();
+        } else if (refocusMenu.current) {
+            refocusMenu.current = false;
+            menuButton.current?.focus();
+        }
+    }, [drawerOpen]);
+    useEffect(() => {
+        if (!drawerOpen) return;
+        const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") closeDrawer(); };
+        const wide = window.matchMedia("(min-width: 768px)");
+        const onWide = (e: { matches: boolean }) => { if (e.matches) setDrawerOpen(false); };
+        document.addEventListener("keydown", onKey);
+        wide.addEventListener("change", onWide);
+        return () => { document.removeEventListener("keydown", onKey); wide.removeEventListener("change", onWide); };
+    }, [drawerOpen]);
     const { session, hints, updateHints, sessionError, resetSession, resumeSession } = useSession();
     const { sessions, refresh: refreshSessions } = useSessions();
     const [resetKey, setResetKey] = useState(0);
@@ -177,12 +200,20 @@ export default function App() {
                 onSelectSession={handleSelectSession}
                 onNewRun={handleNewRun}
                 resolvedDark={resolvedDark}
+                open={drawerOpen}
+                onClose={() => { if (drawerOpen) closeDrawer(); }}
             />
-            <main className="main-panel" style={resolvedDark ? { backgroundImage: `url(${heroBg})` } : undefined}>
+            {drawerOpen && <div className="drawer-backdrop" onClick={closeDrawer} />}
+            <main className="main-panel" inert={drawerOpen ? true : undefined}
+                  style={resolvedDark ? { backgroundImage: `url(${heroBg})` } : undefined}>
                 {sessionError && (
                     <p className="error-banner error-banner-top" role="alert">{sessionError}</p>
                 )}
                 <div className="tab-nav">
+                    <button type="button" ref={menuButton} className="drawer-btn" aria-label="Navigation"
+                            aria-expanded={drawerOpen} aria-controls="sidebar" onClick={() => setDrawerOpen(true)}>
+                        <span aria-hidden="true">☰</span>
+                    </button>
                     <button
                         className={`tab-btn${activeTab === "chat" ? " active" : ""}`}
                         onClick={() => setActiveTab("chat")}

@@ -14,10 +14,11 @@ const session = (over: Partial<SessionSummary> = {}): SessionSummary => ({
     turn_count: 3, questions: ["What is a transformer?", "And attention?", "And positional encoding?"], ...over,
 } as SessionSummary);
 
-function show(sessions: SessionSummary[], onSelectSession = vi.fn()) {
+function show(sessions: SessionSummary[], onSelectSession = vi.fn(), onClose = vi.fn(), onNewRun = vi.fn()) {
     const view = render(<Sidebar wikiName="w" connected sessions={sessions} activeSessionId={null}
-                                 onSelectSession={onSelectSession} onNewRun={() => {}} resolvedDark />);
-    return { onSelectSession, ...view };
+                                 onSelectSession={onSelectSession} onNewRun={onNewRun} resolvedDark
+                                 open={false} onClose={onClose} />);
+    return { onSelectSession, onClose, onNewRun, ...view };
 }
 
 describe("session rows are buttons the keyboard can reach", () => {
@@ -50,5 +51,30 @@ describe("session rows are buttons the keyboard can reach", () => {
         const { onSelectSession } = show([session()]);
         fireEvent.click(screen.getByRole("button", { name: "Expand" }));
         expect(onSelectSession).not.toHaveBeenCalled();
+    });
+});
+
+
+describe("the drawer closes when something is chosen", () => {
+    it("choosing a session, a later question or New Run all close it", () => {
+        const { onClose, onNewRun } = show([session()]);
+        fireEvent.click(screen.getByRole("button", { name: /What is a transformer\?/ }));
+        expect(onClose).toHaveBeenCalledTimes(1);
+        fireEvent.click(screen.getByRole("button", { name: "Expand" }));
+        fireEvent.click(screen.getByRole("button", { name: /And attention\?/ }));
+        expect(onClose).toHaveBeenCalledTimes(2);
+        fireEvent.click(screen.getByRole("button", { name: /New Run/ }));
+        expect(onNewRun).toHaveBeenCalledTimes(1);
+        expect(onClose).toHaveBeenCalledTimes(3);
+    });
+
+    it("is the navigation target of the menu button and shows open or closed", () => {
+        const { container, rerender } = show([session()]);
+        const aside = container.querySelector("aside")!;
+        expect(aside.id).toBe("sidebar");
+        expect(aside.classList.contains("sidebar-open")).toBe(false);
+        rerender(<Sidebar wikiName="w" connected sessions={[]} activeSessionId={null} onSelectSession={() => {}}
+                          onNewRun={() => {}} resolvedDark open onClose={() => {}} />);
+        expect(aside.classList.contains("sidebar-open")).toBe(true);
     });
 });

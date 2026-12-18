@@ -75,7 +75,8 @@ describe("Sidebar footer", () => {
     it("shows the version once /status has answered, and survives its failure", async () => {
         vi.stubGlobal("fetch", vi.fn(json({ product: "Synthadoc", version: "9.9.9" })));
         const props = { wikiName: "w", connected: true, sessions: [], activeSessionId: null,
-                        onSelectSession: () => {}, onNewRun: () => {}, resolvedDark: true };
+                        onSelectSession: () => {}, onNewRun: () => {}, resolvedDark: true,
+                        open: false, onClose: () => {} };
         render(<Sidebar {...props} />);
         await waitFor(() => expect(screen.getByText(/Synthadoc 9\.9\.9/)).toBeTruthy());
         cleanup();

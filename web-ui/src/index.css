@@ -1352,3 +1352,36 @@ text.node-label { fill: var(--graph-label-fill); stroke: var(--graph-label-strok
 .hint-chip.review-chip { border-color: #f59e0b; color: var(--text-primary); }
 
 .queued-question { margin: 0; padding: 2px 16px; color: var(--text-muted); font-size: 0.8rem; }
+
+/* ─── Narrow windows (below 768 px): the sidebar becomes a drawer ─────────────────────────
+   One breakpoint: the width at which the main panel stops being usable. At 768 px and above
+   nothing here applies. */
+.drawer-btn, .drawer-backdrop { display: none; }
+@media (max-width: 767px) {
+    .drawer-btn {
+        display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
+        width: 36px; height: 36px; font-size: 1.1rem; cursor: pointer;
+        color: var(--text-primary); background: transparent; border: 1px solid var(--border-input); border-radius: 8px;
+    }
+    .drawer-backdrop { display: block; position: fixed; inset: 0; z-index: 65; background: var(--dialog-backdrop); }
+    .sidebar {
+        position: fixed; top: 0; bottom: 0; left: 0; z-index: 70; width: min(280px, 86vw);
+        transform: translateX(-100%); visibility: hidden;
+        transition: transform 0.2s ease, visibility 0.2s;
+    }
+    .sidebar.sidebar-open { transform: none; visibility: visible; }
+    /* The account bar shows its avatar only; name and role are in the menu */
+    .account-button { padding: 2px; gap: 0; }
+    .account-button .account-name, .account-button .role-badge, .account-button .chevron { display: none; }
+    /* The theme toggle shows its icon only (it keeps its aria-label) */
+    .theme-toggle span { display: none; }
+    .hero-content { padding: 1.25rem 1rem 1rem; }
+    .hero-title { font-size: 2rem; }
+    .hero-features { flex-direction: column; }
+    .hero-feature { max-width: none; }
+    .hint-chips { flex-wrap: nowrap; overflow-x: auto; }
+    .hint-chip { flex-shrink: 0; }
+}
+@media (max-width: 767px) and (prefers-reduced-motion: reduce) {
+    .sidebar { transition: none; }
+}

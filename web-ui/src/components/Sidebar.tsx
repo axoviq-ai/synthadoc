@@ -28,9 +28,11 @@ interface Props {
     onSelectSession: (sessionId: string, mode: string) => void;
     onNewRun: () => void;
     resolvedDark: boolean;
+    open: boolean;                       // narrow windows: the sidebar is a drawer
+    onClose: () => void;
 }
 
-export function Sidebar({ wikiName, connected, sessions, activeSessionId, onSelectSession, onNewRun, resolvedDark }: Props) {
+export function Sidebar({ wikiName, connected, sessions, activeSessionId, onSelectSession, onNewRun, resolvedDark, open, onClose }: Props) {
     const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set());
     const { version } = useAbout();
 
@@ -51,13 +53,13 @@ export function Sidebar({ wikiName, connected, sessions, activeSessionId, onSele
     };
 
     return (
-        <aside className="sidebar" style={resolvedDark ? { backgroundImage: `url(${sidebarBg})` } : undefined}>
+        <aside id="sidebar" className={`sidebar${open ? " sidebar-open" : ""}`} style={resolvedDark ? { backgroundImage: `url(${sidebarBg})` } : undefined}>
             <div className="sidebar-logo">
                 <SynthadocLogo />
                 <span className="sidebar-brand">Synthadoc</span>
             </div>
 
-            <button className="new-run-btn" onClick={onNewRun}>
+            <button className="new-run-btn" onClick={() => { onNewRun(); onClose(); }}>
                 <span className="new-run-plus">+</span>
                 New Run
             </button>
@@ -91,7 +93,7 @@ export function Sidebar({ wikiName, connected, sessions, activeSessionId, onSele
                                     <button
                                         type="button"
                                         className="session-select"
-                                        onClick={() => onSelectSession(session.session_id, session.mode)}
+                                        onClick={() => { onSelectSession(session.session_id, session.mode); onClose(); }}
                                         title={session.first_q}
                                     >
                                         {!hasChildren && <span className="history-icon"><RunIcon /></span>}
@@ -120,7 +122,7 @@ export function Sidebar({ wikiName, connected, sessions, activeSessionId, onSele
                                                 <button
                                                     type="button"
                                                     className="session-select"
-                                                    onClick={() => onSelectSession(session.session_id, session.mode)}
+                                                    onClick={() => { onSelectSession(session.session_id, session.mode); onClose(); }}
                                                     title={turn}
                                                 >
                                                     <span className="session-child-icon">↳</span>
