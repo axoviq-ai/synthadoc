@@ -38,14 +38,14 @@ function stubFetch(answers: Record<string, Answer[]>) {
 let mounts = 0;
 let unmounts = 0;
 function FakeApp() {
-    const { me: user, signOut, openPasswordForm } = useAuth();
+    const { me: user, signOut, openPasswordForm, returnFocusRef } = useAuth();
     useEffect(() => { mounts++; return () => { unmounts++; }; }, []);
     return (
         <div>
             <p>app for {user?.name ?? "anyone"}</p>
             <button onClick={() => { apiFetch("/status").catch(() => {}); }}>request</button>
             <button onClick={() => { signOut(); }}>leave</button>
-            <button onClick={openPasswordForm}>password</button>
+            <button ref={(el) => { if (returnFocusRef) returnFocusRef.current = el; }} onClick={openPasswordForm}>password</button>
             <textarea className="query-input" aria-label="Ask" />
         </div>
     );
@@ -366,7 +366,7 @@ describe("while /auth/me is pending and when it cannot be read", () => {
     it("says it is checking, not a blank page, and still mounts no app", async () => {
         stubFetch({ "/auth/me": [new Promise<Response>(() => {})] });
         show();
-        expect(screen.getByRole("status").textContent).toContain("Checking your sign-in…");
+        expect(screen.getByText("Checking your sign-in…").closest("[role=status]")).not.toBeNull();
         expect(screen.queryByText(/app for/)).toBeNull();
         expect(calls.map((c) => c.url)).toEqual(["/auth/me"]);
     });
@@ -415,5 +415,58 @@ describe("the forced password screen", () => {
         expect(screen.getByText(/Signed in as/)).toBeDefined();
         await waitFor(() => expect(document.activeElement).toBe(current));
         expect(screen.getByRole("button", { name: "Sign out" })).toBeDefined();
+    });
+});
+
+
+describe("the change-password dialog", () => {
+    const openDialog = async () => {
+        stubFetch({ "/auth/me": [me("ann"), me("ann", false, "t2")], "/auth/password": [reply(200)] });
+        show();
+        await screen.findByText("app for ann");
+        fireEvent.click(screen.getByRole("button", { name: "password" }));
+        return screen.getByRole("dialog", { name: "Change password" });
+    };
+
+    it("is a modal dialog with a name, and the app behind it cannot be reached", async () => {
+        const dialog = await openDialog();
+        expect(dialog.getAttribute("aria-modal")).toBe("true");
+        expect(appHidden()).toBe(true);
+        fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+        expect(screen.queryByRole("dialog")).toBeNull();
+        expect(appHidden()).toBe(false);
+    });
+
+    it("puts the cursor on Current password when it opens", async () => {
+        await openDialog();
+        await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText("Current password")));
+    });
+
+    it("Escape and Cancel close it and put the cursor back on the control that opened it", async () => {
+        const dialog = await openDialog();
+        fireEvent.keyDown(dialog, { key: "Escape" });
+        expect(screen.queryByRole("dialog")).toBeNull();
+        await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "password" })));
+        (document.activeElement as HTMLElement).blur();
+        fireEvent.click(screen.getByRole("button", { name: "password" }));
+        fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+        await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "password" })));
+    });
+
+    it("ignores a press on the backdrop: a half-typed form is not lost to a stray click", async () => {
+        const dialog = await openDialog();
+        type("New password", "half typed");
+        fireEvent.click(dialog);
+        expect(screen.getByRole("dialog")).toBeDefined();
+        expect((screen.getByLabelText("New password") as HTMLInputElement).value).toBe("half typed");
+    });
+
+    it("after a change, gives the cursor back and says so politely", async () => {
+        await openDialog();
+        changeTo("old words here", "new words here");
+        await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+        await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "password" })));
+        const status = screen.getByText("Password changed");
+        expect(status.getAttribute("aria-live")).toBe("polite");
     });
 });

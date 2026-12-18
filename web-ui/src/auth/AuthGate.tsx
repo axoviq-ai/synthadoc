@@ -60,7 +60,9 @@ export function AuthGate({ children }: { children: ReactNode }) {
     const latest = useRef(0);                         // only the newest look at /auth/me counts
     const channel = useRef<BroadcastChannel | null>(null);
     const enforcementOff = useRef(false);
+    const [passwordStatus, setPasswordStatus] = useState<string | null>(null);
     const returnFocus = useRef<HTMLElement | null>(null);   // the account button, for the dialog
+    const giveFocusBack = useRef(false);               // when the dialog closes, the cursor returns to its opener
     const focusAsk = useRef(false);                   // after signing in, the cursor goes to the Ask box
     const [troubleSeq, setTroubleSeq] = useState(0);
     const leaving = useRef(false);
@@ -83,6 +85,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
             setAuthSession(null);
             setChanging(false);
             setNotice(null);
+            setPasswordStatus(null);
             setView({ kind: result.kind });
         }
         setBlocked(null);
@@ -139,14 +142,30 @@ export function AuthGate({ children }: { children: ReactNode }) {
         else if (turn === latest.current) setNotice(`Sign out failed: ${result.message}`);
     };
 
+    const closePassword = () => {
+        giveFocusBack.current = true;
+        setChanging(false);
+    };
+
     const submitPassword = async (current: string, next: string): Promise<AuthOutcome> => {
         const result = await changePassword(current, next);
         if (result.ok) {
             if (view.kind === "user" && view.me.mustChangePassword) focusAsk.current = true;
-            announce(); setChanging(false); await check();
+            announce();
+            if (!focusAsk.current) { giveFocusBack.current = true; setPasswordStatus("Password changed"); }
+            setChanging(false);
+            await check();
         }
         return result;
     };
+
+    // Once the dialog is gone and the app behind it is reachable again (no longer inert).
+    useEffect(() => {
+        if (!changing && giveFocusBack.current) {
+            giveFocusBack.current = false;
+            returnFocus.current?.focus();
+        }
+    }, [changing]);
 
     useEffect(() => {
         if (focusAsk.current && hasApp(view)) {
@@ -162,7 +181,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
         <AuthContext.Provider value={{ me, signOut, openPasswordForm: () => setChanging(true), returnFocusRef: returnFocus, blocked: !!blocked }}>
             {/* A different user gets a new app: nothing on screen or in flight carries over. */}
             {hasApp(view) && (
-                <div key={me?.name ?? ""} className="auth-app" inert={blocked ? true : undefined}>{children}</div>
+                <div key={me?.name ?? ""} className="auth-app" inert={blocked || changing ? true : undefined}>{children}</div>
             )}
             {view.kind === "loading" && (
                 <AuthShell>
@@ -180,8 +199,11 @@ export function AuthGate({ children }: { children: ReactNode }) {
             )}
             {/* Under the cover during a re-check, not removed: what was typed stays. */}
             {changing && hasApp(view) && (
-                <div key={`password-${me?.name ?? ""}`} className="auth-screen auth-overlay" inert={blocked ? true : undefined}>
-                    <PasswordForm forced={false} onSubmit={submitPassword} onCancel={() => setChanging(false)} />
+                <div key={`password-${me?.name ?? ""}`} className="auth-screen auth-overlay" role="dialog"
+                     aria-modal="true" aria-labelledby="password-dialog-title" inert={blocked ? true : undefined}
+                     onKeyDown={(e) => { if (e.key === "Escape") closePassword(); }}>
+                    <PasswordForm forced={false} headingId="password-dialog-title" onSubmit={submitPassword}
+                                  onCancel={closePassword} />
                 </div>
             )}
             {trouble && <AuthShell><TroubleNotice key={troubleSeq} trouble={trouble} onRetry={recheck} /></AuthShell>}
@@ -192,6 +214,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
                         : <TroubleNotice key={troubleSeq} trouble={blocked} onRetry={recheck} />}
                 </div>
             )}
+            <p className="sr-only" role="status" aria-live="polite">{passwordStatus}</p>
             {notice && <div className="auth-notice"><p className="error-banner" role="alert">{notice}</p></div>}
         </AuthContext.Provider>
     );

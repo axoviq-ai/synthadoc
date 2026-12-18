@@ -104,6 +104,7 @@
     /* Border of an input: 3:1 against the field (non-text contrast) */
     --border-input: #64748b;
     --focus-ring:   #a78bfa;
+    --dialog-backdrop: rgba(0, 0, 0, 0.55);
 
     /* Role badges: text and tinted fill (composited over --bg-secondary) */
     --role-viewer-fg:      #cbd5e1; --role-viewer-bg:      rgba(148, 163, 184, 0.18);
@@ -193,6 +194,7 @@
         --danger-text:  #b91c1c;
         --border-input: #8b93a1;
         --focus-ring:   #6d28d9;
+        --dialog-backdrop: rgba(15, 23, 42, 0.35);
 
         --role-viewer-fg:      #334155; --role-viewer-bg:      rgba(100, 116, 139, 0.14);
         --role-contributor-fg: #115e59; --role-contributor-bg: rgba(20, 184, 166, 0.14);
@@ -278,6 +280,7 @@
     --danger-text:  #b91c1c;
     --border-input: #8b93a1;
     --focus-ring:   #6d28d9;
+    --dialog-backdrop: rgba(15, 23, 42, 0.35);
 
     --role-viewer-fg:      #334155; --role-viewer-bg:      rgba(100, 116, 139, 0.14);
     --role-contributor-fg: #115e59; --role-contributor-bg: rgba(20, 184, 166, 0.14);
@@ -1224,7 +1227,7 @@ text.node-label { fill: var(--graph-label-fill); stroke: var(--graph-label-strok
     padding: 16px; overflow: auto;
     background: var(--bg-page); color: var(--text-primary);
 }
-.auth-overlay { background: var(--sidebar-overlay); }
+.auth-overlay { background: var(--dialog-backdrop); }
 .auth-shell {
     display: flex; flex-direction: column; align-items: center; gap: 16px;
     width: min(360px, 100%); margin: auto;
