@@ -632,3 +632,20 @@ def test_read_wiki_id_of_an_unreadable_file_is_none(wiki, monkeypatch):
     assert P.read_wiki_id(wiki) is None
     monkeypatch.undo()
     assert P.read_wiki_id(wiki) == wid
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows access lists")
+def test_private_dir_tolerates_a_check_made_while_another_process_rewrites_the_acl(
+        tmp_path, monkeypatch):
+    """Processes meeting at a new folder all rewrite its access list; a check made
+    mid-write can fail once. That must be retried, not reported as a broken folder."""
+    real, calls = P._private_ok_windows, []
+
+    def flaky(path):
+        calls.append(path)
+        return False if len(calls) <= 3 else real(path)    # 1 initial + 2 after restrict
+
+    monkeypatch.setattr(P, "_private_ok_windows", flaky)
+    target = tmp_path / "area"
+    assert P._ensure_private_dir(target) == target
+    assert real(target)

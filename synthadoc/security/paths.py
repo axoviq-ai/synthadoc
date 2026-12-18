@@ -311,12 +311,21 @@ def _ensure_private_dir(path: Path) -> Path:
             if existed:
                 logger.warning("access list of %s was not private; repaired", path)
             from synthadoc.security import _winacl
-            try:
-                _winacl.restrict_to_current_user(str(path))
-            except _winacl.AclError as exc:
-                raise SecretPathError(f"cannot restrict {path}: {exc}") from exc
-            if not _private_ok_windows(path):
-                raise SecretPathError(f"cannot verify the ACL of {path}")
+            # Several processes can reach a brand-new folder together; each rewrites the
+            # same access list, and a check made while another process is mid-write can
+            # fail for an instant. Restrict and check again a few times before giving up.
+            for attempt in range(8):
+                try:
+                    _winacl.restrict_to_current_user(str(path))
+                except _winacl.AclError as exc:
+                    if attempt == 7:
+                        raise SecretPathError(f"cannot restrict {path}: {exc}") from exc
+                else:
+                    if _private_ok_windows(path):
+                        break
+                    if attempt == 7:
+                        raise SecretPathError(f"cannot verify the ACL of {path}")
+                time.sleep(0.05 * (attempt + 1))
     else:
         if path.lstat().st_uid != os.getuid():
             raise SecretPathError(f"{path} is owned by another user")
