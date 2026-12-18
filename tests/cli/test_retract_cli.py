@@ -669,3 +669,29 @@ def test_retract_backfill_continues_after_one_slug_fails(tmp_path):
     assert "3 sidecar(s)" in result.output
     # Output flags that one slug failed.
     assert "fail" in result.output.lower()
+
+
+def test_scan_reports_and_apply_masks_staged_candidates(tmp_path):
+    """scan covers wiki/candidates/ (dry-run lists it, --apply masks it locally)."""
+    import httpx
+    from synthadoc.cli._credentials import Target
+    wiki_root = _make_wiki(tmp_path, {"pg": "# Clean\n"})
+    cand = wiki_root / "wiki" / "candidates"
+    cand.mkdir()
+    (cand / "staged.md").write_text("# S\n\nemail: user@example.com\n", encoding="utf-8")
+    fake_target = Target(url="http://127.0.0.1:9999")
+    fake_cfg = MagicMock(server=MagicMock(client_timeout_seconds=30))
+    from synthadoc.config import SecurityConfig
+    with patch("synthadoc.cli.retract._resolve_wiki_root", return_value=wiki_root), \
+         patch("synthadoc.cli.retract._load_wiki_config") as mock_cfg, \
+         patch("synthadoc.cli.retract._get_audit_db") as mock_db, \
+         patch("synthadoc.cli._http._call_target", return_value=(fake_target, fake_cfg)), \
+         patch("httpx.post", side_effect=httpx.ConnectError("refused")):
+        mock_cfg.return_value = MagicMock(security=SecurityConfig(sensitive_scan_enabled=True))
+        mock_db.return_value = MagicMock(init=AsyncMock(), record_retract_event=AsyncMock())
+        dry = runner.invoke(retract_app, ["scan", "-w", "wiki"])
+        assert "candidates/staged" in dry.output
+        assert "user@example.com" in (cand / "staged.md").read_text(encoding="utf-8")
+        done = runner.invoke(retract_app, ["scan", "-w", "wiki", "--apply", "--yes"])
+    assert done.exit_code == 0, done.output
+    assert "user@example.com" not in (cand / "staged.md").read_text(encoding="utf-8")

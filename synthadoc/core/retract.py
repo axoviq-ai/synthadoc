@@ -467,3 +467,61 @@ async def apply_retract(
             )
             continue
     return result
+
+
+async def apply_retract_candidates(
+    audit_db: "AuditDB",
+    wiki_root: Path,
+    scanner: SensitiveScanner,
+    slugs: list[str],
+) -> RetractResult:
+    """Mask staged pages under ``wiki/candidates/`` (and the sidecars their sources name).
+
+    Staged pages are never replaced by a live page of the same slug, so they are
+    addressed by file, not through WikiStorage. Only the matched substrings change;
+    the page stays staged (nothing is promoted or discarded). Staged pages have no
+    lifecycle snapshots or claim citations, so only the page and its sidecars are
+    masked. A slug that is not a plain file name, a missing page, or a clean page
+    contributes nothing, which keeps repeated calls idempotent.
+    """
+    from synthadoc.storage.wiki import SourceRef, WikiStorage
+    from synthadoc.utils import load_yaml, split_frontmatter
+
+    result = RetractResult()
+    folder = wiki_root / "wiki" / "candidates"
+    if not folder.is_dir():   # WikiStorage creates its folder; do not create an empty one
+        return result
+    # WikiStorage turns a slug into a path only through its confinement check (no
+    # separators, real path inside the folder), so no path is built here from input.
+    store = WikiStorage(folder)
+    for slug in slugs:
+        try:
+            raw = store.read_raw_text(slug)
+        except PermissionError:
+            continue
+        if raw is None:
+            continue
+        matches = scanner.scan_page(slug, raw)
+        if not matches:
+            continue
+        # Sources come from the page as it was BEFORE masking (the mask may rewrite
+        # a source file name that happens to look sensitive).
+        try:
+            parts = split_frontmatter(raw)
+            meta = (load_yaml(parts[0]) if parts else {}) or {}
+            sources = [SourceRef(file=str(s["file"]), hash="", size=0, ingested="")
+                       for s in (meta.get("sources") or []) if isinstance(s, dict) and s.get("file")]
+        except Exception:
+            sources = []
+        masked, lines_changed = scanner.mask_page(slug, raw, matches)
+        if lines_changed == 0:
+            continue
+        store.write_raw_text(slug, masked)
+        result.pages_masked += 1
+        result.lines_changed += lines_changed
+        await audit_db.record_retract_event(
+            slug=f"candidates/{slug}", matches_count=len(matches),
+            pattern_names=list({m.pattern_name for m in matches}), applied=True,
+        )
+        result.sidecars_masked += await _mask_sidecars_for_sources(wiki_root, sources, scanner)
+    return result

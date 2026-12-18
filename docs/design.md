@@ -4677,6 +4677,18 @@ automatically on the configured interval whenever the server is running.
 Each cycle is incremental — only pages modified since the previous cycle are
 checked.
 
+#### Staged pages
+
+Pages staged for review under `wiki/candidates/` are covered by all three
+paths (the CLI scan, the post-ingest scan and the background cycle). They are
+masked in place and stay staged; they are never promoted or discarded by
+retract, and a staged page is addressed by file because it can share a slug
+with a live page. A staged page has no lifecycle snapshots or claim citations,
+so only the page and the sidecars its sources name are masked. Retract events
+for them are recorded with a `candidates/` slug prefix. Staged pages are
+readable through the Review view, so a value left in one would be exposed to
+contributors.
+
 #### What retract does not remove
 
 Retract masks values in place (the page's raw text, frontmatter included) and

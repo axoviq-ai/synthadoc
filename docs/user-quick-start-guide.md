@@ -3578,6 +3578,10 @@ pattern = "INTERNAL-[A-Z0-9]{16}"
 
 Matched lines are redacted the same way as built-in patterns.
 
+**Staged pages**
+
+If you use staging, pages waiting in `wiki/candidates/` are scanned and redacted too. They show up in the scan table as `candidates/<slug>`, are masked in place, and stay staged; retract never promotes or discards them. This matters because staged pages can be read in the Review view.
+
 **What retract does not remove**
 
 Retract masks sensitive values in your wiki pages (frontmatter and body), their lifecycle snapshots, their claim citations, and their sidecars (the extracted text copies kept in `.synthadoc/extracted/`); it does not delete anything. Places it does not touch include:

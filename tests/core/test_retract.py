@@ -756,3 +756,91 @@ async def test_run_retract_backfill_once_catches_bad_scanner_construction(tmp_pa
     await _run_retract_backfill_once(store, audit_db, wiki_root, bad_config)
 
     assert await audit_db.has_retract_backfill_run() is False
+
+
+# ---------------------------------------------------------------------------
+# apply_retract_candidates: staged pages under wiki/candidates/
+# ---------------------------------------------------------------------------
+
+def _staged(tmp_path, slug, text):
+    cand = tmp_path / "wiki" / "candidates"
+    cand.mkdir(parents=True, exist_ok=True)
+    (cand / f"{slug}.md").write_text(text, encoding="utf-8")
+    return cand / f"{slug}.md"
+
+
+@pytest.mark.asyncio
+async def test_apply_retract_candidates_masks_staged_page_and_sidecar(tmp_path):
+    from synthadoc.core.retract import apply_retract_candidates
+    from synthadoc.storage.log import AuditDB
+
+    audit_db = AuditDB(tmp_path / ".synthadoc" / "audit.db")
+    await audit_db.init()
+    path = _staged(tmp_path, "staged",
+                   "---\nstatus: candidate\nsources:\n- file: report.pdf\n  hash: h\n"
+                   f"  size: 1\n  ingested: '2026-01-01'\n---\n# Staged\n\napi_key: {_SECRET}\n")
+    extracted = tmp_path / ".synthadoc" / "extracted"
+    extracted.mkdir(parents=True)
+    (extracted / "report.txt").write_text(f"text api_key: {_SECRET}", encoding="utf-8")
+
+    result = await apply_retract_candidates(audit_db, tmp_path, _scanner(), ["staged"])
+
+    assert result.pages_masked == 1
+    assert result.sidecars_masked == 1
+    assert _SECRET not in path.read_text(encoding="utf-8")
+    assert "status: candidate" in path.read_text(encoding="utf-8")
+    assert _SECRET not in (extracted / "report.txt").read_text(encoding="utf-8")
+
+
+@pytest.mark.asyncio
+async def test_apply_retract_candidates_leaves_live_page_alone(tmp_path):
+    """A staged page and a live page can share a slug; only the staged copy is touched."""
+    from synthadoc.core.retract import apply_retract_candidates
+    from synthadoc.storage.log import AuditDB
+
+    audit_db = AuditDB(tmp_path / ".synthadoc" / "audit.db")
+    await audit_db.init()
+    live = tmp_path / "wiki" / "same.md"
+    live.parent.mkdir(parents=True)
+    live.write_text(f"# Live\n\napi_key: {_SECRET}\n", encoding="utf-8")
+    _staged(tmp_path, "same", f"# Staged\n\napi_key: {_SECRET}\n")
+
+    await apply_retract_candidates(audit_db, tmp_path, _scanner(), ["same"])
+
+    assert _SECRET in live.read_text(encoding="utf-8")
+
+
+@pytest.mark.asyncio
+async def test_apply_retract_candidates_missing_clean_and_idempotent(tmp_path):
+    from synthadoc.core.retract import apply_retract_candidates
+    from synthadoc.storage.log import AuditDB
+
+    audit_db = AuditDB(tmp_path / ".synthadoc" / "audit.db")
+    await audit_db.init()
+    _staged(tmp_path, "clean", "# Clean\n\nNothing here.\n")
+    _staged(tmp_path, "leaky", f"# Leaky\n\napi_key: {_SECRET}\n")
+    scanner = _scanner()
+
+    first = await apply_retract_candidates(audit_db, tmp_path, scanner, ["clean", "gone", "leaky"])
+    second = await apply_retract_candidates(audit_db, tmp_path, scanner, ["clean", "gone", "leaky"])
+
+    assert first.pages_masked == 1
+    assert second.pages_masked == 0
+
+
+@pytest.mark.asyncio
+async def test_apply_retract_candidates_refuses_path_slugs(tmp_path):
+    from synthadoc.core.retract import apply_retract_candidates
+    from synthadoc.storage.log import AuditDB
+
+    audit_db = AuditDB(tmp_path / ".synthadoc" / "audit.db")
+    await audit_db.init()
+    outside = tmp_path / "wiki" / "outside.md"
+    outside.parent.mkdir(parents=True)
+    outside.write_text(f"api_key: {_SECRET}\n", encoding="utf-8")
+    _staged(tmp_path, "x", "# x\n")
+
+    result = await apply_retract_candidates(audit_db, tmp_path, _scanner(), ["../outside"])
+
+    assert result.pages_masked == 0
+    assert _SECRET in outside.read_text(encoding="utf-8")
