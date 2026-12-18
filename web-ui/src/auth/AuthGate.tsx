@@ -10,26 +10,42 @@ import { setAuthHandlers, setAuthSession } from "./apiFetch";
 import { AuthContext } from "./authContext";
 import { LoginForm } from "./LoginForm";
 import { PasswordForm } from "./PasswordForm";
+import { AuthShell } from "./AuthShell";
 
 type Trouble = { kind: "limited"; retryAfter: number } | { kind: "error" };
 type View = { kind: "loading" } | { kind: "off" } | { kind: "signedOut" } | { kind: "user"; me: Me } | Trouble;
 type Blocked = { kind: "checking" } | Trouble;
 
-/** The wait or failure, with a retry that opens once the wait is over. */
+/** The wait or failure, with a retry that opens once the wait is over. Keyed by the caller: a
+ *  second 429 is a new answer, with a wait of its own. */
 function TroubleNotice({ trouble, onRetry }: { trouble: Trouble; onRetry(): void }) {
     const wait = trouble.kind === "limited" ? trouble.retryAfter : 0;
-    // Which answer's wait is over: a second 429 is a new answer, with a wait of its own.
-    const [waited, setWaited] = useState<Trouble | null>(null);
-    const ready = wait === 0 || waited === trouble;
+    const [endsAt] = useState(() => Date.now() + wait * 1000);
+    const [now, setNow] = useState(() => Date.now());
     useEffect(() => {
         if (wait === 0) return;
-        const timer = setTimeout(() => setWaited(trouble), wait * 1000);
-        return () => clearTimeout(timer);
-    }, [trouble, wait]);
+        const timer = setInterval(() => setNow(Date.now()), 1000);
+        return () => clearInterval(timer);
+    }, [wait]);
+    const left = Math.max(0, Math.ceil((endsAt - now) / 1000));
+    const retry = useRef<HTMLButtonElement>(null);
+    useEffect(() => { if (wait === 0) retry.current?.focus(); }, [wait]);
     return (
         <div className="auth-card">
-            <p role="alert">{wait ? `Too many requests; try again in ${wait} s` : "Could not check your sign-in."}</p>
-            <button type="button" className="auth-primary" disabled={!ready} onClick={onRetry}>Retry</button>
+            {trouble.kind === "limited" ? (
+                <>
+                    {/* Said once and again at zero; the second-by-second count is for the eyes only. */}
+                    <p className="sr-only" aria-live="polite">
+                        {left === 0 ? "You can retry now." : "Too many attempts from this address."}
+                    </p>
+                    <p aria-hidden="true">
+                        Too many attempts from this address. You can retry in {left} s.
+                    </p>
+                </>
+            ) : (
+                <p role="alert">Cannot reach the Synthadoc server. Check that it is running, then try again.</p>
+            )}
+            <button type="button" ref={retry} className="auth-primary" disabled={left > 0} onClick={onRetry}>Retry</button>
         </div>
     );
 }
@@ -44,6 +60,8 @@ export function AuthGate({ children }: { children: ReactNode }) {
     const latest = useRef(0);                         // only the newest look at /auth/me counts
     const channel = useRef<BroadcastChannel | null>(null);
     const enforcementOff = useRef(false);
+    const focusAsk = useRef(false);                   // after signing in, the cursor goes to the Ask box
+    const [troubleSeq, setTroubleSeq] = useState(0);
     const leaving = useRef(false);
     const announce = () => channel.current?.postMessage("changed");
 
@@ -53,6 +71,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
             // nothing of the old user stays usable.
             setView((now) => (now.kind === "user" || now.kind === "off" ? now : result));
             setBlocked(result);
+            setTroubleSeq((n) => n + 1);
             return;
         }
         enforcementOff.current = result.kind === "off";
@@ -100,7 +119,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
 
     const signIn = async (username: string, password: string): Promise<AuthOutcome> => {
         const result = await login(username, password);
-        if (result.ok) { setNotice(null); announce(); await check(); }
+        if (result.ok) { setNotice(null); focusAsk.current = true; announce(); await check(); }
         return result;
     };
 
@@ -121,9 +140,19 @@ export function AuthGate({ children }: { children: ReactNode }) {
 
     const submitPassword = async (current: string, next: string): Promise<AuthOutcome> => {
         const result = await changePassword(current, next);
-        if (result.ok) { announce(); setChanging(false); await check(); }
+        if (result.ok) {
+            if (view.kind === "user" && view.me.mustChangePassword) focusAsk.current = true;
+            announce(); setChanging(false); await check();
+        }
         return result;
     };
+
+    useEffect(() => {
+        if (focusAsk.current && hasApp(view)) {
+            focusAsk.current = false;
+            document.querySelector<HTMLElement>(".query-input")?.focus();
+        }
+    }, [view]);
 
     const me = view.kind === "user" ? view.me : null;
     const trouble = view.kind === "limited" || view.kind === "error" ? view : null;
@@ -134,11 +163,19 @@ export function AuthGate({ children }: { children: ReactNode }) {
             {hasApp(view) && (
                 <div key={me?.name ?? ""} className="auth-app" inert={blocked ? true : undefined}>{children}</div>
             )}
-            {view.kind === "signedOut" && <main className="auth-screen"><LoginForm onSubmit={signIn} /></main>}
+            {view.kind === "loading" && (
+                <AuthShell>
+                    <div className="auth-card auth-loading" role="status">
+                        <span className="auth-spinner" aria-hidden="true" />
+                        <p>Checking your sign-in…</p>
+                    </div>
+                </AuthShell>
+            )}
+            {view.kind === "signedOut" && <AuthShell><LoginForm onSubmit={signIn} /></AuthShell>}
             {me?.mustChangePassword && (
-                <main className="auth-screen" inert={blocked ? true : undefined}>
-                    <PasswordForm forced onSubmit={submitPassword} onSignOut={signOut} />
-                </main>
+                <AuthShell inert={!!blocked}>
+                    <PasswordForm forced user={me.name} onSubmit={submitPassword} onSignOut={signOut} />
+                </AuthShell>
             )}
             {/* Under the cover during a re-check, not removed: what was typed stays. */}
             {changing && hasApp(view) && (
@@ -146,12 +183,12 @@ export function AuthGate({ children }: { children: ReactNode }) {
                     <PasswordForm forced={false} onSubmit={submitPassword} onCancel={() => setChanging(false)} />
                 </div>
             )}
-            {trouble && <main className="auth-screen"><TroubleNotice trouble={trouble} onRetry={recheck} /></main>}
+            {trouble && <AuthShell><TroubleNotice key={troubleSeq} trouble={trouble} onRetry={recheck} /></AuthShell>}
             {blocked && !trouble && (
                 <div className="auth-screen auth-cover" role="status" aria-label="Checking your sign-in">
                     {blocked.kind === "checking"
                         ? <p>Checking your sign-in…</p>
-                        : <TroubleNotice trouble={blocked} onRetry={recheck} />}
+                        : <TroubleNotice key={troubleSeq} trouble={blocked} onRetry={recheck} />}
                 </div>
             )}
             {notice && <div className="auth-notice"><p className="error-banner" role="alert">{notice}</p></div>}

@@ -21,11 +21,8 @@ export function LoginForm({ onSubmit }: { onSubmit(username: string, password: s
 
     return (
         <form className="auth-card" onSubmit={submit}>
-            <h1>Sign in to Synthadoc</h1>
-            <p className="auth-hint">
-                An open-source LLM knowledge compilation engine that turns raw documents into
-                structured, local-first wikis.
-            </p>
+            <h1>Sign in</h1>
+            <p className="auth-hint">Sign in to your team's knowledge wiki.</p>
             <label>User name
                 <input value={username} onChange={(e) => setUsername(e.target.value)}
                        autoComplete="username" autoCapitalize="none" autoFocus />

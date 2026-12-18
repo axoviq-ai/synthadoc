@@ -46,6 +46,7 @@ function FakeApp() {
             <button onClick={() => { apiFetch("/status").catch(() => {}); }}>request</button>
             <button onClick={() => { signOut(); }}>leave</button>
             <button onClick={openPasswordForm}>password</button>
+            <textarea className="query-input" aria-label="Ask" />
         </div>
     );
 }
@@ -98,7 +99,7 @@ describe("what /auth/me answers", () => {
         show();
         await act(async () => { await vi.advanceTimersByTimeAsync(0); });
         const retry = screen.getByRole("button", { name: "Retry" }) as HTMLButtonElement;
-        expect(screen.getByText(/try again in 7 s/)).toBeDefined();
+        expect(screen.getByText(/You can retry in 7 s/)).toBeDefined();
         expect(retry.disabled).toBe(true);
         await act(async () => { await vi.advanceTimersByTimeAsync(7000); });
         expect(retry.disabled).toBe(false);
@@ -130,14 +131,34 @@ describe("what /auth/me answers", () => {
 });
 
 describe("signing in", () => {
-    it("says what Synthadoc is, under the heading", async () => {
+    it("says what this is for under the heading, in words that hold for a shared server", async () => {
         stubFetch({ "/auth/me": [reply(401)] });
         show();
         await screen.findByRole("button", { name: "Sign in" });
-        const heading = screen.getByRole("heading", { name: "Sign in to Synthadoc" });
-        expect(heading.nextElementSibling?.textContent).toBe(
-            "An open-source LLM knowledge compilation engine that turns raw documents into "
-            + "structured, local-first wikis.");
+        const heading = screen.getByRole("heading", { name: "Sign in" });
+        expect(heading.nextElementSibling?.textContent).toBe("Sign in to your team's knowledge wiki.");
+        expect(document.body.textContent).not.toMatch(/local-first/i);
+    });
+
+    it("shows the product and the copyright line but no version, and asks for nothing else", async () => {
+        stubFetch({ "/auth/me": [reply(401)] });
+        show();
+        await screen.findByRole("button", { name: "Sign in" });
+        const line = document.querySelector(".about-line")!;
+        expect(line.textContent).toMatch(/^Synthadoc · © \d{4}/);
+        expect(line.textContent).not.toMatch(/\d+\.\d+\.\d+/);
+        expect(screen.getByRole("link", { name: "Source" })).toBeDefined();
+        expect(calls.map((c) => c.url)).toEqual(["/auth/me"]);
+    });
+
+    it("puts the cursor in the Ask box after signing in", async () => {
+        stubFetch({ "/auth/me": [reply(401), me()], "/auth/login": [reply(200)] });
+        show();
+        await screen.findByRole("button", { name: "Sign in" });
+        type("User name", "ann"); type("Password", "right words here");
+        fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+        await screen.findByText("app for ann");
+        await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText("Ask")));
     });
 
     it("shows the failure, keeps the name, and sends one request per submit", async () => {
@@ -337,5 +358,62 @@ describe("another tab changed the session", () => {
         await screen.findByRole("button", { name: "Change password" });
         await otherTabChanged();
         expect(screen.getByText("app for ann")).toBeDefined();
+    });
+});
+
+
+describe("while /auth/me is pending and when it cannot be read", () => {
+    it("says it is checking, not a blank page, and still mounts no app", async () => {
+        stubFetch({ "/auth/me": [new Promise<Response>(() => {})] });
+        show();
+        expect(screen.getByRole("status").textContent).toContain("Checking your sign-in…");
+        expect(screen.queryByText(/app for/)).toBeNull();
+        expect(calls.map((c) => c.url)).toEqual(["/auth/me"]);
+    });
+
+    it("an unreadable answer says what to do and puts the cursor on Retry", async () => {
+        stubFetch({ "/auth/me": [reply(503)] });
+        show();
+        const retry = await screen.findByRole("button", { name: "Retry" });
+        expect(screen.getByText("Cannot reach the Synthadoc server. Check that it is running, then try again.")).toBeDefined();
+        await waitFor(() => expect(document.activeElement).toBe(retry));
+    });
+
+    it("counts the wait down once a second and opens Retry at zero", async () => {
+        vi.useFakeTimers();
+        stubFetch({ "/auth/me": [reply(429, {}, { "Retry-After": "3" })] });
+        show();
+        await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+        const retry = screen.getByRole("button", { name: "Retry" }) as HTMLButtonElement;
+        expect(screen.getByText("Too many attempts from this address. You can retry in 3 s.")).toBeDefined();
+        await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+        expect(screen.getByText(/You can retry in 2 s\./)).toBeDefined();
+        expect(retry.disabled).toBe(true);
+        await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+        expect(retry.disabled).toBe(false);
+    });
+
+    it.each([
+        ["missing", undefined, 60], ["zero", "0", 60], ["negative", "-5", 60], ["text", "soon", 60],
+        ["a whole day", "86400", 300],
+    ])("a Retry-After that is %s gives a sane wait", async (_name, header, shown) => {
+        vi.useFakeTimers();
+        stubFetch({ "/auth/me": [reply(429, {}, header === undefined ? {} : { "Retry-After": header })] });
+        show();
+        await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+        expect(screen.getByText(`Too many attempts from this address. You can retry in ${shown} s.`)).toBeDefined();
+        expect(document.body.textContent).not.toMatch(/NaN/);
+    });
+});
+
+describe("the forced password screen", () => {
+    it("says who is signed in, puts the cursor on Current password and offers Sign out", async () => {
+        stubFetch({ "/auth/me": [me("ann", true)] });
+        show();
+        const current = await screen.findByLabelText("Current password");
+        expect(screen.getByText("ann", { selector: "strong" })).toBeDefined();
+        expect(screen.getByText(/Signed in as/)).toBeDefined();
+        await waitFor(() => expect(document.activeElement).toBe(current));
+        expect(screen.getByRole("button", { name: "Sign out" })).toBeDefined();
     });
 });
