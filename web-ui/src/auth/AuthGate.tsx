@@ -60,6 +60,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
     const latest = useRef(0);                         // only the newest look at /auth/me counts
     const channel = useRef<BroadcastChannel | null>(null);
     const enforcementOff = useRef(false);
+    const returnFocus = useRef<HTMLElement | null>(null);   // the account button, for the dialog
     const focusAsk = useRef(false);                   // after signing in, the cursor goes to the Ask box
     const [troubleSeq, setTroubleSeq] = useState(0);
     const leaving = useRef(false);
@@ -158,7 +159,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
     const trouble = view.kind === "limited" || view.kind === "error" ? view : null;
 
     return (
-        <AuthContext.Provider value={{ me, signOut, openPasswordForm: () => setChanging(true) }}>
+        <AuthContext.Provider value={{ me, signOut, openPasswordForm: () => setChanging(true), returnFocusRef: returnFocus, blocked: !!blocked }}>
             {/* A different user gets a new app: nothing on screen or in flight carries over. */}
             {hasApp(view) && (
                 <div key={me?.name ?? ""} className="auth-app" inert={blocked ? true : undefined}>{children}</div>

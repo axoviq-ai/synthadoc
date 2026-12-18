@@ -2,10 +2,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 Peter White / axoviq.com
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { render, screen, cleanup, fireEvent, waitFor } from "@testing-library/react";
+import { render, screen, cleanup, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { AuthContext, type Auth } from "./authContext";
-import { AccountMenu } from "./AccountMenu";
 import { GraphSidebar } from "../components/GraphSidebar";
 import { MessageBubble } from "../components/MessageBubble";
 import App from "../App";
@@ -66,22 +65,25 @@ describe.each(ROWS)("%s", (_name, me, mayIngest, mayMaintain) => {
     });
 });
 
-describe("account menu", () => {
-    it("is absent without a user", () => {
-        const { container } = within(null, <AccountMenu />);
-        expect(container.textContent).toBe("");
+describe("the account bar in the app", () => {
+    const stub = () => vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+        const body = url === "/sessions" ? { session_id: "s", mode: "POWER_USER", initial_hints: [] }
+            : url.startsWith("/sessions?") ? [] : {};
+        return new Response(JSON.stringify(body));
+    }));
+
+    it("is in the top bar for a signed-in user, with the theme toggle still there", async () => {
+        stub();
+        within(user("operator"), <App />);
+        await waitFor(() => expect(document.querySelector(".tab-nav .account-bar")).not.toBeNull());
+        expect(document.querySelector(".tab-nav .theme-toggle")).not.toBeNull();
     });
 
-    it("names the user and role, and offers password and sign out", () => {
-        const signOut = vi.fn(async () => {});
-        const openPasswordForm = vi.fn();
-        within(user("viewer"), <AccountMenu />, { signOut, openPasswordForm });
-        expect(screen.getByText("ann")).toBeDefined();
-        expect(screen.getByText("viewer")).toBeDefined();
-        fireEvent.click(screen.getByRole("button", { name: "Change password" }));
-        fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
-        expect(openPasswordForm).toHaveBeenCalledTimes(1);
-        expect(signOut).toHaveBeenCalledTimes(1);
+    it("is not there with enforcement off, and the theme toggle stays", async () => {
+        stub();
+        within(null, <App />);
+        await waitFor(() => expect(document.querySelector(".tab-nav .theme-toggle")).not.toBeNull());
+        expect(document.querySelector(".account-bar")).toBeNull();
     });
 });
 

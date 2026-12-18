@@ -1266,22 +1266,49 @@ text.node-label { fill: var(--graph-label-fill); stroke: var(--graph-label-strok
 .auth-card button:disabled { opacity: 0.5; cursor: default; }
 /* Fixed: #root is a row, so a banner in the flow would become a column beside the app. */
 .auth-notice {
-    position: fixed; top: 0; left: 0; right: 0; z-index: 99;
-    text-align: center; background: var(--bg-card); border-bottom: 1px solid var(--border-color);
+    position: fixed; bottom: 16px; right: 16px; z-index: 99; max-width: min(360px, calc(100vw - 32px));
+    background: var(--bg-card); border: 1px solid var(--border-color); border-radius: 10px;
+    box-shadow: var(--shadow-lg);
 }
 .auth-hint { color: var(--text-muted); font-size: 0.8rem; }
 .auth-error { color: var(--danger-text); }
-.account-menu {
-    display: flex; flex-wrap: wrap; gap: 6px; align-items: center;
-    padding: 0.6rem 1rem; border-top: 1px solid var(--border-subtle);
+/* ─── Account bar (top right of the top bar) ───────── */
+.account-bar { position: relative; flex-shrink: 0; }
+.account-button {
+    display: flex; align-items: center; gap: 8px; max-width: 280px; padding: 3px 8px 3px 4px;
+    font: inherit; font-size: 0.85rem; color: var(--text-primary); cursor: pointer;
+    background: transparent; border: 1px solid var(--border-input); border-radius: 999px;
 }
-.account-who { display: flex; flex: 1 0 100%; gap: 8px; align-items: baseline; min-width: 0; }
-.account-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.account-role { color: var(--text-muted); font-size: 0.75rem; }
-.account-menu button {
-    padding: 3px 8px; font: inherit; font-size: 0.75rem; cursor: pointer; color: var(--text-secondary);
-    background: transparent; border: 1px solid var(--border-strong); border-radius: 6px;
+.account-button:hover, .account-button[aria-expanded="true"] { background: var(--bg-active); }
+.avatar {
+    display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
+    width: 28px; height: 28px; border-radius: 50%; font-size: 0.8rem; font-weight: 700;
+    color: #fff; background: var(--accent);
 }
+.account-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 160px; }
+.chevron { font-size: 0.7rem; color: var(--text-muted); }
+.role-badge {
+    flex-shrink: 0; padding: 1px 8px; border-radius: 999px; font-size: 0.75rem; font-weight: 600; line-height: 1.5;
+}
+.role-viewer      { color: var(--role-viewer-fg);      background: var(--role-viewer-bg); }
+.role-contributor { color: var(--role-contributor-fg); background: var(--role-contributor-bg); }
+.role-operator    { color: var(--role-operator-fg);    background: var(--role-operator-bg); }
+.role-admin       { color: var(--role-admin-fg);       background: var(--role-admin-bg); }
+.account-list {
+    position: absolute; right: 0; top: calc(100% + 6px); z-index: 60;
+    min-width: 220px; max-width: calc(100vw - 16px); padding: 6px;
+    display: flex; flex-direction: column; gap: 2px;
+    background: var(--bg-card); border: 1px solid var(--border-color); border-radius: 10px;
+    box-shadow: var(--shadow-lg);
+}
+.account-head { display: flex; align-items: center; gap: 8px; padding: 6px 10px 8px; border-bottom: 1px solid var(--border-subtle); min-width: 0; }
+.account-head .account-name { font-weight: 600; max-width: none; flex: 1; }
+.account-list [role="menuitem"] {
+    min-height: 36px; padding: 0 10px; text-align: left; font: inherit; font-size: 0.85rem; cursor: pointer;
+    color: var(--text-primary); background: transparent; border: none; border-radius: 6px;
+}
+.account-list [role="menuitem"]:hover, .account-list [role="menuitem"]:focus-visible { background: var(--bg-active); }
+.account-list hr { margin: 2px 0; border: none; border-top: 1px solid var(--border-subtle); }
 
 /* ─── Review: staged pages ─────────────────────── */
 .review-view { flex: 1; min-height: 0; overflow-y: auto; padding: 16px; color: var(--text-primary); background: var(--messages-bg); }

@@ -9,6 +9,7 @@ import { Sidebar } from "./components/Sidebar";
 import { ChatWindow } from "./components/ChatWindow";
 import { GraphView } from "./components/GraphView";
 import { ThemeToggle } from "./components/ThemeToggle";
+import { AccountBar } from "./auth/AccountBar";
 import { useTheme } from "./useTheme";
 import type { Message } from "./useQueryStream";
 import heroBg from "./assets/hero-bg.png";
@@ -203,6 +204,7 @@ export default function App() {
                         </button>
                     )}
                     <ThemeToggle mode={themeMode} onCycle={cycleTheme} />
+                    <AccountBar />
                 </div>
                 {/* Hidden, not removed, on the other tabs: the conversation on screen, a half-typed
                     question and a streaming answer must survive a look at Review or Graph. */}

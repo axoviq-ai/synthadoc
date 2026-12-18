@@ -3,7 +3,6 @@
 import { useState, useEffect } from "react";
 import sidebarBg from "../assets/sidebar-bg.png";
 import type { SessionSummary } from "../useSessions";
-import { AccountMenu } from "../auth/AccountMenu";
 import { AboutLine } from "./AboutLine";
 import { SynthadocLogo } from "./SynthadocLogo";
 import { useAbout } from "../useAbout";
@@ -127,8 +126,6 @@ export function Sidebar({ wikiName, connected, sessions, activeSessionId, onSele
                     })}
                 </ul>
             </section>
-
-            <AccountMenu />
 
             <div className="sidebar-footer">
                 <a
