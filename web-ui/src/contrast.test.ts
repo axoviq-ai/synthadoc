@@ -4,6 +4,7 @@
 // Reads index.css and checks the colour pairs the UI really uses (WCAG 2.x: 4.5:1 for text,
 // 3:1 for the border of an input) in both themes. Computed, not judged by eye.
 
+/// <reference types="node" />
 import { readFileSync } from "node:fs";
 import { describe, it, expect } from "vitest";
 
