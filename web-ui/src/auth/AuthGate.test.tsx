@@ -99,7 +99,7 @@ describe("what /auth/me answers", () => {
         show();
         await act(async () => { await vi.advanceTimersByTimeAsync(0); });
         const retry = screen.getByRole("button", { name: "Retry" }) as HTMLButtonElement;
-        expect(screen.getByText(/You can retry in 7 s/)).toBeDefined();
+        expect(screen.getByText(/You can retry in 7 s\./)).toBeDefined();
         expect(retry.disabled).toBe(true);
         await act(async () => { await vi.advanceTimersByTimeAsync(7000); });
         expect(retry.disabled).toBe(false);
@@ -341,7 +341,8 @@ describe("another tab changed the session", () => {
     it.each([[429], [500]])("stays covered when the re-check fails with %i", async (status) => {
         await mounted(reply(status, {}, { "Retry-After": "5" }), me());
         await otherTabChanged();
-        expect(covered()).not.toBeNull();
+        expect(document.querySelector(".auth-cover")).not.toBeNull();   // a cover, but not labelled "Checking"
+        expect(covered()).toBeNull();
         expect(appHidden()).toBe(true);
         expect(screen.getByRole("button", { name: "Retry" })).toBeDefined();
     });
@@ -468,5 +469,29 @@ describe("the change-password dialog", () => {
         await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "password" })));
         const status = screen.getByText("Password changed");
         expect(status.getAttribute("aria-live")).toBe("polite");
+    });
+});
+
+
+describe("what a screen reader hears while waiting", () => {
+    it("is told the wait in seconds once, as an alert, and told again when Retry opens", async () => {
+        vi.useFakeTimers();
+        stubFetch({ "/auth/me": [reply(429, {}, { "Retry-After": "3" })] });
+        show();
+        await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+        expect(screen.getByRole("alert").textContent).toBe("Too many attempts from this address. You can retry in 3 seconds.");
+        expect(screen.queryByText("You can retry now.")).toBeNull();
+        await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+        expect(screen.getByText("You can retry now.").closest("[role=status]")).not.toBeNull();
+        expect(screen.getByRole("alert").textContent).toContain("3 seconds");   // unchanged: no per-second chatter
+    });
+
+    it("a re-check that is limited is not wrapped in a 'Checking your sign-in' status", async () => {
+        stubFetch({ "/auth/me": [me("ann"), reply(429, {}, { "Retry-After": "9" })] });
+        show();
+        await screen.findByText("app for ann");
+        await otherTabChanged();
+        await screen.findByRole("button", { name: "Retry" });
+        expect(screen.queryByRole("status", { name: "Checking your sign-in" })).toBeNull();
     });
 });

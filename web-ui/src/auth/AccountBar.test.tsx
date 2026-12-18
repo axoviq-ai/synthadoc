@@ -137,6 +137,26 @@ describe("the menu", () => {
     });
 });
 
+describe("what a screen reader hears", () => {
+    it("the button says who is signed in even when only the avatar is shown (narrow window)", () => {
+        setup(user("ann", "operator"));
+        expect(trigger().getAttribute("aria-label")).toBe("ann operator, account menu");
+    });
+});
+
+describe("initialOf where Intl.Segmenter is missing (Firefox before 125)", () => {
+    it("still gives the first character instead of throwing", () => {
+        const real = Object.getOwnPropertyDescriptor(Intl, "Segmenter")!;
+        Object.defineProperty(Intl, "Segmenter", { value: undefined, configurable: true });   // an older browser
+        try {
+            expect(initialOf("alice")).toBe("A");
+            expect(initialOf("   ")).toBe("?");
+        } finally {
+            Object.defineProperty(Intl, "Segmenter", real);
+        }
+    });
+});
+
 it("hands the dialog a place to return the cursor to", () => {
     const returnFocusRef = { current: null as HTMLElement | null };
     setup(user(), { returnFocusRef });

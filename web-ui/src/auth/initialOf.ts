@@ -5,6 +5,9 @@
 export function initialOf(name: string): string {
     const trimmed = name.trim();
     if (!trimmed) return "?";
-    const first = [...new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(trimmed)][0].segment;
+    // Intl.Segmenter is missing in older browsers (Firefox before 125): fall back to the first code point.
+    const first = typeof Intl.Segmenter === "function"
+        ? [...new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(trimmed)][0].segment
+        : [...trimmed][0];
     return first.toLocaleUpperCase();
 }

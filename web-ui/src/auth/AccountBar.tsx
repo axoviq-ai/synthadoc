@@ -77,7 +77,7 @@ export function AccountBar() {
     return (
         <div className="account-bar" ref={root}>
             <button type="button" ref={trigger} className="account-button" aria-haspopup="menu"
-                    aria-expanded={open} aria-controls={menuId}
+                    aria-label={`${me.name} ${me.role}, account menu`} aria-expanded={open} aria-controls={menuId}
                     onClick={() => { setStart("first"); setOpen((o) => !o); }} onKeyDown={onTriggerKey}>
                 <span className="avatar" aria-hidden="true">{initialOf(me.name)}</span>
                 <span className="account-name" title={me.name}>{me.name}</span>

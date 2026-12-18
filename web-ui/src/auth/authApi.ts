@@ -53,7 +53,8 @@ async function outcome(request: Promise<Response>): Promise<AuthOutcome> {
         }
         const body = await resp.json().catch(() => null);
         const detail = typeof body?.detail === "string" ? body.detail : `HTTP ${resp.status}`;
-        const wait = resp.status === 429 ? resp.headers.get("Retry-After") : null;
+        const header = resp.status === 429 ? resp.headers.get("Retry-After") : null;
+        const wait = header === null ? null : waitSeconds(header);
         return { ok: false, message: wait ? `${detail} (${wait} s)` : detail, status: resp.status };
     } catch {
         return UNREACHABLE;

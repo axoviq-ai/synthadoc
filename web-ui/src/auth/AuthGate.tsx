@@ -34,10 +34,11 @@ function TroubleNotice({ trouble, onRetry }: { trouble: Trouble; onRetry(): void
         <div className="auth-card">
             {trouble.kind === "limited" ? (
                 <>
-                    {/* Said once and again at zero; the second-by-second count is for the eyes only. */}
-                    <p className="sr-only" aria-live="polite">
-                        {left === 0 ? "You can retry now." : "Too many attempts from this address."}
+                    {/* Said once with the wait, and once more at zero; the count itself is for the eyes only. */}
+                    <p className="sr-only" role="alert">
+                        Too many attempts from this address. You can retry in {wait} seconds.
                     </p>
+                    {left === 0 && <p className="sr-only" role="status">You can retry now.</p>}
                     <p aria-hidden="true">
                         Too many attempts from this address. You can retry in {left} s.
                     </p>
@@ -208,9 +209,9 @@ export function AuthGate({ children }: { children: ReactNode }) {
             )}
             {trouble && <AuthShell><TroubleNotice key={troubleSeq} trouble={trouble} onRetry={recheck} /></AuthShell>}
             {blocked && !trouble && (
-                <div className="auth-screen auth-cover" role="status" aria-label="Checking your sign-in">
+                <div className="auth-screen auth-cover">
                     {blocked.kind === "checking"
-                        ? <p>Checking your sign-in…</p>
+                        ? <p role="status" aria-label="Checking your sign-in">Checking your sign-in…</p>
                         : <TroubleNotice key={troubleSeq} trouble={blocked} onRetry={recheck} />}
                 </div>
             )}
