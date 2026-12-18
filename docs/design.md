@@ -2745,6 +2745,8 @@ Stored in `audit.db`. Written by `AuditDB.record_claim_citations()` after each a
 | `claim_excerpt` | TEXT       | First ~100 chars of the annotated paragraph |
 | `ingested_at`   | TEXT       | UTC ISO-8601                                |
 
+**Pages that arrive already written.** Ingest is what fills this table, so a page that was not ingested here (a bundled demo, an imported wiki) carries `^[file:L-L]` markers in its body but has no rows, and the provenance view would show nothing for it. `synthadoc install --demo` therefore reads the markers back after copying the demo's pages, and `synthadoc audit backfill-citations` does the same for any existing wiki. One row is recorded per distinct marker; the excerpt is the claim line the marker sits on (list and heading lead-ins removed, first ~100 chars), which is the page's own text rather than the model's, so it can differ from what ingest would have stored. A page that already has rows is never touched, so the command is safe to re-run and cannot overwrite what ingest recorded. Malformed markers and reversed ranges are skipped. `synthadoc templates sync` does not backfill; run the command after a sync that brings in new pages.
+
 ### HTTP API
 
 ```
@@ -2768,6 +2770,7 @@ Response: `{total: int, citations: [CitationRow]}`
 | `synthadoc audit citations -w <wiki>`               | Last 50 citations across the whole wiki     |
 | `synthadoc audit citations -w <wiki> --page <slug>` | All citations for one page                  |
 | `synthadoc audit citations -w <wiki> --broken`      | Citations that failed line-range validation |
+| `synthadoc audit backfill-citations -w <wiki>`      | Record citations for pages whose markers have no rows yet |
 
 ### Obsidian plugin
 
