@@ -534,6 +534,25 @@ async def test_job_list_empty(tmp_path):
     assert "No jobs" in result.message
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("action", ["job_list", "job_status"])
+@pytest.mark.parametrize("scopes,expected,absent", [
+    (frozenset({"read"}), "viewer role cannot submit jobs", "only see jobs you submitted"),
+    (frozenset({"read", "write"}), "only see jobs you submitted", "cannot submit jobs"),
+    (frozenset({"read", "write", "operate"}), None, "submit"),
+])
+async def test_empty_job_list_says_why_by_role(tmp_path, action, scopes, expected, absent):
+    agent, _ = _make_agent(tmp_path, '{"action": "%s", "params": {}}' % action)
+    agent._scopes = scopes
+    agent._orch.queue.list_jobs = AsyncMock(return_value=[])
+    result = await agent.run("list jobs")
+    assert result.message.startswith("No ")
+    assert "jobs found." in result.message
+    if expected:
+        assert expected in result.message
+    assert absent not in result.message
+
+
+@pytest.mark.asyncio
 async def test_job_list_with_jobs(tmp_path):
     job = MagicMock()
     job.id = "abc-123"

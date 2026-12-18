@@ -1444,6 +1444,15 @@ class ActionAgent(BaseAgent):
         jobs = await self._orch.queue.list_jobs()
         return visible_jobs(jobs, submitter=self._owner, scopes=self._scopes)
 
+    def _why_no_jobs(self) -> str:
+        """Why an empty job list may not mean "nothing has run": only an operator sees every
+        job, so say so to the others instead of leaving it to look like an error."""
+        if "operate" in self._scopes:
+            return ""
+        if "write" in self._scopes:
+            return " You can only see jobs you submitted."
+        return " The viewer role cannot submit jobs, so there is nothing to list."
+
     @staticmethod
     def _fmt_job_status(status) -> str:
         val = status.value if hasattr(status, "value") else str(status)
@@ -1463,7 +1472,7 @@ class ActionAgent(BaseAgent):
         label = "/".join(s.value for s in statuses) + " " if statuses else ""
         if not jobs:
             return ActionResult(action_type="job_list", success=True,
-                                message=f"No {label}jobs found.")
+                                message=f"No {label}jobs found.{self._why_no_jobs()}")
         has_errors = any(j.error for j in jobs)
         if has_errors:
             lines = ["| ID | Operation | Status | Started | Error |", "|---|---|---|---|---|"]
@@ -1487,7 +1496,7 @@ class ActionAgent(BaseAgent):
         jobs = await self._fetch_jobs()
         if not jobs:
             return ActionResult(action_type="job_status", success=True,
-                                message="No jobs found.")
+                                message=f"No jobs found.{self._why_no_jobs()}")
 
         if job_id:
             job = next((j for j in jobs if j.id == job_id), None)
