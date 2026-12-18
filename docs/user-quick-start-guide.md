@@ -2159,6 +2159,14 @@ synthadoc audit citations --page alan-turing
 
 ![CLI output of audit citations for the alan-turing page — table of source file, line range, and claim excerpt for every recorded citation](png/audit-citation.png)
 
+The two bundled demos arrive with their citations already in the pages, and `synthadoc install --demo` fills the provenance view from them, so **View Page Provenance** is populated from the first launch. If a wiki has pages with citations but the provenance view is empty (pages copied in by hand, or a demo installed with an older version), fill it with:
+
+```bash
+synthadoc audit backfill-citations -w my-wiki
+```
+
+It only adds rows for pages that have none, so it is safe to run again.
+
 The lint report also shows a **Citation Issues** section listing any broken, out-of-range, or malformed markers:
 
 ```bash

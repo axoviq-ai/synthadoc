@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Paul Chen / axoviq.com
+import pytest
 from typer.testing import CliRunner
 from synthadoc.cli.main import app
 
@@ -258,3 +259,67 @@ def test_demo_list_shows_available_templates(tmp_path, monkeypatch):
     assert result.exit_code == 0
     assert "history-of-computing" in result.output
     assert "installed" in result.output.lower()
+
+
+def test_install_demo_fills_provenance_from_the_pages_own_citations(tmp_path, monkeypatch):
+    """A demo ships pages that already carry ^[file:lines] markers; the provenance view reads
+    claim_citations, so install must fill it or the view is empty for every demo page."""
+    import asyncio
+    import synthadoc.cli.install as install_mod
+    import synthadoc.cli.plugin as plugin_mod
+    from synthadoc.storage.log import AuditDB
+
+    source = tmp_path / "tpl"
+    (source / "wiki").mkdir(parents=True)
+    (source / "wiki" / "page-a.md").write_text(
+        "---\ntitle: A\n---\nA claim. ^[src.txt:1-2]\n", encoding="utf-8")
+    monkeypatch.setattr(install_mod, "_DEMOS", {"my-demo": source})
+    monkeypatch.setattr(install_mod, "_REGISTRY", tmp_path / "wikis.json")
+    monkeypatch.setattr(install_mod, "_assign_wiki_port", lambda reserved, start=7070: 7070)
+    monkeypatch.setattr(plugin_mod, "_install_dataview", lambda wiki_path: "skipped")
+
+    result = runner.invoke(app, ["install", "my-demo", "--target", str(tmp_path), "--demo"])
+    assert result.exit_code == 0, result.output
+
+    db = AuditDB(tmp_path / "my-demo" / ".synthadoc" / "audit.db")
+    rows = asyncio.run(db.list_citations(page_slug="page-a"))
+    assert [(r["source_file"], r["line_start"], r["line_end"]) for r in rows] == [("src.txt", 1, 2)]
+
+
+@pytest.mark.parametrize("demo", ["history-of-computing", "ai-research"])
+def test_every_bundled_demo_page_with_citations_gets_provenance_rows(demo, tmp_path):
+    """The real bundled demos: each page that has markers ends up with rows."""
+    import asyncio, re, shutil
+    from synthadoc.agents.citations import CITATION_RE
+    from synthadoc.cli.install import _DEMOS
+    from synthadoc.core.citation_backfill import backfill_claim_citations
+    from synthadoc.storage.log import AuditDB
+
+    dest = tmp_path / demo
+    shutil.copytree(_DEMOS[demo], dest, ignore=shutil.ignore_patterns("_*", "__pycache__"))
+    (dest / ".synthadoc").mkdir(exist_ok=True)
+    asyncio.run(backfill_claim_citations(dest))
+    db = AuditDB(dest / ".synthadoc" / "audit.db")
+    expected = {p.stem for p in (dest / "wiki").glob("*.md")
+                if CITATION_RE.search(p.read_text(encoding="utf-8"))}
+    assert expected, "demo should carry citations"
+    for slug in expected:
+        assert asyncio.run(db.count_citations(page_slug=slug)) > 0, slug
+
+
+def test_audit_backfill_citations_command(tmp_path, monkeypatch):
+    """`synthadoc audit backfill-citations` repairs an existing wiki and is safe to re-run."""
+    import synthadoc.cli.install as install_mod
+    monkeypatch.setattr(install_mod, "_REGISTRY", tmp_path / "wikis.json")
+    root = tmp_path / "w"
+    (root / "wiki").mkdir(parents=True)
+    (root / ".synthadoc").mkdir()
+    (root / "wiki" / "p.md").write_text("Claim. ^[s.txt:1-1]\n", encoding="utf-8")
+    install_mod._write_registry({"w": {"path": str(root), "port": 7070, "installed": "2026-01-01"}})
+
+    first = runner.invoke(app, ["audit", "backfill-citations", "-w", "w"])
+    assert first.exit_code == 0, first.output
+    assert "1 citation" in first.output and "1 page" in first.output
+    second = runner.invoke(app, ["audit", "backfill-citations", "-w", "w"])
+    assert second.exit_code == 0
+    assert "Nothing to backfill" in second.output

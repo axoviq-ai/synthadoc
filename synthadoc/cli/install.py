@@ -2,6 +2,7 @@
 # Copyright (C) 2026 Paul Chen / axoviq.com
 from __future__ import annotations
 
+import asyncio
 import json
 import shutil
 from datetime import date
@@ -13,6 +14,7 @@ import typer
 from synthadoc.cli._port import assign_wiki_port as _assign_wiki_port, _DEFAULT_PORT
 from synthadoc.cli._wiki import _normalise_wiki_name, extract_purpose_summary
 from synthadoc import errors as E
+from synthadoc.core.citation_backfill import backfill_claim_citations
 from synthadoc.core.state_home import state_path
 
 _REGISTRY = state_path("wikis.json")
@@ -269,6 +271,13 @@ def install_cmd(
                                 display_name=_toml_escape(dest.name)),
             encoding="utf-8", newline="\n",
         )
+        # The demo's pages already carry ^[file:lines] citations but the audit database is
+        # new and empty, so the provenance view would show none of them. Read them back.
+        try:
+            asyncio.run(backfill_claim_citations(dest))
+        except Exception as exc:
+            typer.echo(f"Warning: could not fill provenance for the demo pages ({exc}). "
+                       f"Run: synthadoc audit backfill-citations -w {name}", err=True)
     else:
         init_wiki(dest, domain, port=effective_port)
 

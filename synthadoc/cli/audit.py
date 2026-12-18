@@ -480,6 +480,26 @@ def lifecycle_purge(
     typer.echo("Lifecycle events purged.")
 
 
+@audit_app.command("backfill-citations")
+def backfill_citations_cmd(
+    wiki: Optional[str] = typer.Option(None, "--wiki", "-w"),
+):
+    """Fill the provenance view from the ^[file:lines] citations already in the pages.
+
+    Pages that arrive already written (a demo, an imported wiki) carry citations but have no
+    provenance rows. Pages that already have rows are left alone, so this is safe to re-run.
+    """
+    from synthadoc.cli._wiki import resolve_wiki
+    from synthadoc.cli.install import resolve_wiki_path
+    from synthadoc.core.citation_backfill import backfill_claim_citations
+    root = resolve_wiki_path(resolve_wiki(wiki))
+    result = asyncio.run(backfill_claim_citations(root))
+    if not result.citations:
+        typer.echo("Nothing to backfill: every page with citations already has provenance rows.")
+        return
+    typer.echo(f"Recorded {result.citations} citation(s) for {result.pages} page(s).")
+
+
 @audit_app.command("events")
 def events_cmd(
     wiki: Optional[str] = typer.Option(None, "--wiki", "-w"),
