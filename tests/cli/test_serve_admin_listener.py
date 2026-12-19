@@ -422,6 +422,19 @@ def test_enforcement_on_with_an_admin_listener_writes_both(tmp_path):
     assert saved["adminUrl"] == "http://127.0.0.1:17070" and saved["keyFile"] == str(key)
 
 
+def test_tls_on_still_writes_the_admin_url_and_the_key_file(tmp_path):
+    """With built-in HTTPS the plugin on the server's machine reaches the server through the
+    plain loopback admin listener (an admin key plus a loopback adminUrl), so both are written."""
+    from synthadoc.auth.admin_key import AdminKeyStatus
+    from synthadoc.cli.serve import _sync_plugin
+    data_json = _plugin(tmp_path, {"serverUrl": "http://127.0.0.1:7070"})
+    key = tmp_path / "home" / "admin-key"
+    _sync_plugin(tmp_path, _cfg(True, tls_cert="/c/a.pem", tls_key="/c/a.key"), 7070,
+                 AdminKeyStatus(key, True))
+    saved = json.loads(data_json.read_text())
+    assert saved["adminUrl"] == "http://127.0.0.1:17070" and saved["keyFile"] == str(key)
+
+
 def test_a_missing_plugin_or_a_broken_data_file_never_blocks_startup(tmp_path):
     from synthadoc.cli.serve import _sync_plugin
     _sync_plugin(tmp_path, _cfg(False), 7070, None)               # no plugin installed

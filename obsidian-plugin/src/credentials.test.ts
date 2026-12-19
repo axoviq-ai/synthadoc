@@ -96,6 +96,19 @@ describe("configureConnection and authHeaders", () => {
         expect(configureConnection(settings(""))).toBe("http://127.0.0.1:7070");
     });
 
+    it("sends a user key to an https server URL (a plugin on another machine, behind built-in TLS)", () => {
+        const url = "https://wiki.example.com";
+        const base = configureConnection({ serverUrl: url, keyFile: write("u", API) });
+        expect(base).toBe(url);
+        expect(authHeaders(`${url}/status`)).toEqual({ Authorization: `Bearer ${API}` });
+    });
+
+    it("never sends an admin key to an https server URL", () => {
+        const url = "https://wiki.example.com";
+        configureConnection({ serverUrl: url, keyFile: write("a2", ADMIN) });
+        expect(authHeaders(`${url}/status`)).toEqual({});
+    });
+
     it("sends no admin key to a non-loopback admin URL (a hostile vault)", () => {
         const base = configureConnection(settings(write("a", ADMIN), "http://evil.example:17070"));
         expect(base).toBe("http://127.0.0.1:7070");
