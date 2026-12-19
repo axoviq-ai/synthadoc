@@ -141,3 +141,18 @@ def test_the_command_check_can_fail(monkeypatch):
     root = _command_tree()
     assert "frobnicate" not in root.commands and "user" in root.commands
     assert "--nonsense" not in {o for p in root.commands["user"].commands["add"].params for o in p.opts}
+
+
+def test_every_screenshot_is_used_and_every_embedded_image_exists():
+    images = ROOT / "docs" / "images" / "auth"
+    used = set(re.findall(r"!\[[^\]]*\]\(images/auth/([^)]+)\)", TEXT))
+    assert used and used == {p.name for p in images.glob("*.png")}
+
+
+def test_the_tls_section_states_the_proxy_conditions_the_server_really_applies():
+    """The section's three conditions are the ones transport.py applies; if the code changes,
+    revisit the text."""
+    source = (ROOT / "synthadoc" / "auth" / "transport.py").read_text(encoding="utf-8")
+    assert "x-forwarded-proto" in source.lower() and "x-forwarded-for" in source.lower()
+    assert "allowed_hosts" in TEXT and "X-Forwarded-Proto" in TEXT and "X-Forwarded-For" in TEXT
+    assert "trusted_proxies" not in TEXT                   # not a setting this server has

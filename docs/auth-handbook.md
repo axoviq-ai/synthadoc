@@ -289,23 +289,36 @@ synthadoc key revoke probe -w history-of-computing
 ```
 
 In the web UI, sign in as each role and check the table: a viewer sees no ingest or lint controls,
-a contributor sees Ingest and Review but cannot promote, an operator can promote and run lint, an
-admin sees the audit views. The server enforces it either way; the UI only hides what you cannot
-use.
+a contributor can open Review, but the server refuses Promote and Discard; an operator can promote
+and run lint; an admin sees the audit views. The server enforces the table whatever the console
+shows.
 
 ---
 
 ## 5. Each role's first day
 
+![The sign-in screen](images/auth/01-sign-in.png)
+
 **Viewer.** Sign in with the temporary password you were given. The page asks for a new password:
-choose a passphrase of at least 12 characters. Then explore: ask questions in the chat, open pages,
+choose a passphrase of at least 12 characters.
+
+![Choosing a new password after a temporary one](images/auth/02-temporary-password.png)
+
+Then explore: ask questions in the chat, open pages,
 look at the graph. A viewer cannot add or change anything; asking the chat to do so is refused
-with a message that says why.
+with a message that says why. The account menu (top right) changes the password and signs out.
+
+![A viewer's console](images/auth/03-viewer.png)
+
+![The account menu](images/auth/04-account-menu.png)
 
 **Contributor.** Everything a viewer does, plus **ingest**: add a file, a URL or a search from the
 chat or the Ingest control. New pages may be *staged* for review instead of going straight in
 (the admin's staging policy decides). A contributor can open the Review view and *read* what is
-waiting, but cannot promote or discard it.
+waiting. Promote and Discard need `operate`: the server refuses them for a contributor with
+`403 Not permitted`, even though the console shows the buttons.
+
+![Review, as a contributor](images/auth/05-contributor-review.png)
 
 **Operator.** Everything a contributor does, plus the upkeep: **promote or discard** staged pages;
 run **lint** and the maintenance **workflows** (each shows a diff and waits for confirmation);
@@ -313,27 +326,194 @@ change page lifecycle (activate, archive, restore, roll back); export; retract s
 and manage every job. A promoted page stays a *draft* until lint publishes it, and drafts are left
 out of answers, so after promoting, run lint.
 
+![Review, as an operator](images/auth/06-operator-review.png)
+
 **Admin.** Everything above, plus the audit log and costs, staging policy and routing, scheduling
 from chat, and stopping the server. Admins also use the CLI on the server's machine
 ([section 9](#9-operating-it)).
 
-> Screenshots of these screens are added with the next part of this handbook.
+![The console, signed in as an admin](images/auth/07-admin.png)
+
+These images are made by `python scripts/auth_screens.py` from a throwaway demo wiki, so they can
+be retaken after a UI change.
+
 
 ---
 
 ## 6. TLS for `serve`
 
-> 🚧 **In progress:** the full TLS section (proxies, tunnels, internal CAs and built-in HTTPS,
-> step by step) is added in the next part of this handbook. What you need to know now:
+Sign-in sends a password and a session cookie, so beyond your own machine it must travel over
+HTTPS. Pick one way to get HTTPS, then check it ([Check your setup](#check-your-setup)).
 
-- A server used only from its own machine needs no TLS; sign-in works over plain HTTP from the
-  same machine, and the cookie is marked `Secure` only over HTTPS.
-- Beyond loopback you need a certificate your clients already trust (a browser's self-signed
-  warning cannot be removed from the server's side). Either put a reverse proxy or tunnel with TLS
-  in front of the server and list its public name in `[server] allowed_hosts`, or let the server
-  serve HTTPS itself with `[server] tls_cert` and `tls_key` (it needs `[auth] enforce = true`;
-  see [Docker](docker-deploy.md#f-security) for a container).
-- Do not expose the plain port.
+**What the server needs to see.** Synthadoc never terminates anyone else's TLS; it trusts a
+proxy only when **all** of these hold, and ignores the proxy's headers otherwise:
+
+- the proxy runs **on the same machine** and connects over loopback (`127.0.0.1` or `::1`);
+- the request's `Host` is a name you listed in `[server] allowed_hosts`;
+- the proxy sends `X-Forwarded-Proto: https` (so sign-in is accepted and the cookie is `Secure`)
+  and `X-Forwarded-For` (the **last** entry is taken as the client's address, which the sign-in
+  limit counts; it must be the real visitor, so the proxy must append, not pass along a header the
+  client wrote).
+
+```toml
+[server]
+allowed_hosts = ["wiki.example.com"]     # every name the proxy serves the wiki under
+```
+
+Keep `host = "127.0.0.1"` (the default) so the plain port is not reachable except through the
+proxy. A request for any other `Host` is refused (`403 Request refused: unknown host name`).
+
+| Where the wiki runs | Choose |
+|---|---|
+| Public or cloud, you own a domain, no open port wanted | **a. Cloudflare Tunnel** |
+| A server with a public name and ports 80/443 open | **b. Caddy** or nginx |
+| Private intranet | **c. an internal CA or `mkcert`**, Let's Encrypt with the DNS challenge, or `tailscale serve` |
+| A host with a trusted certificate and no proxy (including Docker) | **d. Built-in HTTPS** |
+| A lab | **e. Self-signed** |
+
+### a. Cloudflare Tunnel
+
+Free, a real certificate, and no inbound port: `cloudflared` on the server's machine makes an
+outbound connection and Cloudflare serves the public name.
+
+```bash
+cloudflared tunnel --url http://127.0.0.1:7070          # quick test: prints a temporary public name
+```
+
+For a permanent tunnel, create one in the Cloudflare dashboard, point the public hostname at
+`http://127.0.0.1:7070`, and list that hostname in `allowed_hosts`. Run `cloudflared` on the same
+host as the server (not in a separate container), so it connects over loopback.
+
+Know that **Cloudflare terminates TLS and can read the traffic**, including passwords and page
+content. If that is not acceptable, use (b) or (d). Cloudflare adds the visitor's address to
+`X-Forwarded-For` and sets `X-Forwarded-Proto`; check that the sign-in audit shows visitors'
+addresses, not `127.0.0.1`.
+
+### b. Caddy and nginx
+
+**Caddy** obtains and renews a Let's Encrypt certificate by itself and sets the forwarding headers:
+
+```
+wiki.example.com {
+    reverse_proxy 127.0.0.1:7070
+    header Strict-Transport-Security "max-age=31536000"
+}
+```
+
+**nginx** (with a certificate from certbot or your own):
+
+```nginx
+server {
+    listen 443 ssl;
+    server_name wiki.example.com;
+    ssl_certificate     /etc/letsencrypt/live/wiki.example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/wiki.example.com/privkey.pem;
+    add_header Strict-Transport-Security "max-age=31536000" always;
+
+    location / {
+        proxy_pass http://127.0.0.1:7070;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;   # appends the real client
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_buffering off;                                           # answers stream as they are written
+    }
+}
+```
+
+Both are shown as the usual configuration; they were not run for this handbook, so use
+[Check your setup](#check-your-setup) on yours. HSTS tells browsers to refuse plain HTTP for the
+name from then on; add it once HTTPS works.
+
+### c. A private intranet
+
+Browsers trust a certificate only when a CA they know signed it, and no one can remove a browser's
+self-signed warning from the server's side. On an intranet:
+
+- **An internal CA.** Your organization's CA signs a certificate for the wiki's name; its root is
+  already (or is installed) on every machine. For a small team, [`mkcert`](https://github.com/FiloSottile/mkcert)
+  makes a local CA and installs its root on the machines you run it on.
+- **Let's Encrypt with the DNS challenge.** Works for a name that is not reachable from the
+  internet: you prove you own the domain through a DNS record. Use any ACME client that supports
+  your DNS provider.
+- **`tailscale serve`.** For a tailnet, it serves the wiki at `https://<machine>.<tailnet>.ts.net`
+  with a real certificate. Whether it sends the headers above depends on the version; run
+  [Check your setup](#check-your-setup).
+
+Then use the certificate with Caddy or nginx (b), or with built-in HTTPS (d).
+
+### d. Built-in HTTPS
+
+For a server that has a certificate its clients already trust and no proxy in front of it
+(typically one name, one machine, or a container). Add two settings under `[server]` and restart:
+
+```toml
+[server]
+tls_cert = "/etc/ssl/wiki/fullchain.pem"     # a chain file is fine
+tls_key  = "/etc/ssl/wiki/privkey.pem"
+host     = "0.0.0.0"                          # now safe to listen beyond loopback
+
+[auth]
+enforce = true                                # required
+```
+
+- **Both paths are absolute**, set together, and the key has no passphrase.
+- **TLS 1.2 or later**, and for 1.2 only ECDHE suites with AES-GCM or ChaCha20-Poly1305. The port
+  speaks only HTTPS: a plain `http://` request to it gets no answer.
+- **The server refuses to start** (`ERR-CFG-007`, with the fix) when only one of the two is set,
+  when `enforce` is off, when a file is missing or unreadable, when the key has a passphrase, when
+  the pair does not match, or when the key is readable or writable by every user of the machine.
+  Group access is allowed (Debian's `ssl-cert` group). A Docker or Compose secret under
+  `/run/secrets`, and a Kubernetes secret under `/var/run/secrets`, are accepted as they are mounted;
+  for a Kubernetes volume elsewhere, set `defaultMode: 0440`, since a read-only volume cannot be
+  changed with `chmod`.
+- **The admin listener stays plain HTTP on loopback.** The CLI, `status`, `stop`, the Obsidian
+  plugin and cross-wiki calls on the same machine keep working with no extra setup: they reach the
+  public port at `https://127.0.0.1`, without a name check, because the certificate names the
+  public address and not `127.0.0.1`.
+- **Renewal.** The certificate is read when the server starts: **restart after each renewal.** The
+  server warns at start-up, and once a day, when the certificate has 14 days or fewer left.
+- **Edit TLS settings with the server stopped.** Commands that look at several wikis (`status
+  --all`, `serve --all`) take the scheme from the config file, so editing it while the server runs
+  makes them look for the old one.
+- **`synthadoc web`** prints the address instead of opening a browser, because the certificate does
+  not name `127.0.0.1`. Open the public name.
+
+**Docker.** Mount the certificate and key read-only and publish the port on the address your
+clients use; `allow_plain_http` is not needed. The image's health check follows `tls_cert`. See
+[HTTPS without a proxy](docker-deploy.md#f-security).
+
+Why not a proxy inside a container? A proxy in another container connects from the container
+network, not from loopback, so Synthadoc ignores its `X-Forwarded-Proto` and refuses sign-in unless
+you set `allow_plain_http` (and then the cookie is not marked `Secure`). Built-in HTTPS, or a proxy
+on the host, avoids that.
+
+### e. Self-signed (labs only)
+
+```bash
+openssl req -x509 -newkey rsa:2048 -nodes -days 365 -keyout key.pem -out cert.pem \
+  -subj "/CN=localhost" -addext "subjectAltName=DNS:localhost,IP:127.0.0.1"
+chmod 600 key.pem
+```
+
+Use them as in (d). Every browser warns, and every client other than the server's own machine has
+to be given `cert.pem` to trust: `curl --cacert cert.pem https://localhost:7070/health` works; the
+Obsidian plugin and a remote CLI do not trust it. Do not use this for a team.
+
+### Check your setup
+
+Sign in through the public name, then ask the server who it thought you were:
+
+```bash
+synthadoc audit events -w history-of-computing -n 5
+```
+
+- `signin_ok` is recorded with your **real address**, not `127.0.0.1`. If you see the proxy's
+  address, the proxy is not sending `X-Forwarded-For` as above, and the sign-in limit will treat
+  every visitor as one.
+- The browser's cookie for the site has the **Secure** flag (developer tools, Application,
+  Cookies). If it does not, the proxy is not sending `X-Forwarded-Proto: https`.
+- `403 Sign-in needs HTTPS or a connection from this machine` means the proxy's request was not
+  recognised: check the three conditions at the top of this section.
 
 ---
 
