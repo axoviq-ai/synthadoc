@@ -561,7 +561,8 @@ class CrossWikiQueryAgent(BaseAgent):
     ) -> _RetrieveResponse:
         import httpx
         payload = {"question": question, "sub_questions": sub_questions, "top_k": 10}
-        async with httpx.AsyncClient(timeout=self._http_timeout,
+        from synthadoc.cli._local import verify_for
+        async with httpx.AsyncClient(timeout=self._http_timeout, verify=verify_for(base_url),
                                      trust_env=not peers.is_loopback_url(base_url)) as client:
             resp = await client.post(f"{base_url}/retrieve", json=payload, headers=headers or None)
             if resp.status_code in (401, 403):

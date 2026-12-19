@@ -58,15 +58,33 @@ def url_host(host: str) -> str:
     return f"[{host}]" if ":" in host and not host.startswith("[") else host
 
 
+def peer_server(entry: dict):
+    """The URL and ``verify`` value for a registry entry's server (a ``LocalServer``).
+
+    An entry with a non-loopback ``host`` stays plain HTTP and verified: such a peer is not
+    supported with TLS in 1.6.0 (cross-wiki peers are same-machine only). Otherwise the peer's
+    own ``config.toml`` says whether it serves TLS; a config that is missing, unreadable or
+    invalid means plain HTTP, and never an error.
+    """
+    from synthadoc.cli._local import LocalServer, local_server, wiki_uses_tls
+    host = entry.get("host", LOOPBACK_HOST)
+    port = entry["port"]
+    if host != LOOPBACK_HOST:
+        return LocalServer(f"http://{url_host(host)}:{port}", True)
+    tls = wiki_uses_tls(Path(entry["path"])) if entry.get("path") else None
+    return local_server(port, bool(tls))
+
+
 def peer_base_url(entry: dict) -> str:
     """Return the base URL for a registry entry, e.g. 'http://192.0.2.1:7071'.
 
     Uses the optional ``host`` field (default ``127.0.0.1``) so remote peers
-    registered with an explicit host are reachable without code changes.
+    registered with an explicit host are reachable without code changes. The string carries
+    its ``verify`` value (see ``_local.LocalUrl``): pass it to ``verify_for`` when calling it.
     """
-    host = entry.get("host", LOOPBACK_HOST)
-    port = entry["port"]
-    return f"http://{url_host(host)}:{port}"
+    from synthadoc.cli._local import LocalUrl
+    server = peer_server(entry)
+    return LocalUrl(server.url, server.verify)
 
 
 def probe_port(port: int, timeout: float = 1.0, tls: bool | None = None) -> bool:

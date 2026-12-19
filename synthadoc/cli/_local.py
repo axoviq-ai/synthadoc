@@ -26,6 +26,24 @@ class LocalServer:
     verify: bool      # the ``verify=`` argument for httpx
 
 
+class LocalUrl(str):
+    """A base URL string that remembers its own ``verify`` value, so it can travel through code
+    that passes plain strings (the cross-wiki agent's target list) without the two being
+    separated. Any plain ``str`` has no such attribute and is verified: only a URL built by
+    this module is ever relaxed."""
+    verify: bool
+
+    def __new__(cls, url: str, verify: bool) -> "LocalUrl":
+        obj = super().__new__(cls, url)
+        obj.verify = verify
+        return obj
+
+
+def verify_for(url: str) -> bool:
+    """The ``verify=`` value for a call to *url*: relaxed only for a :class:`LocalUrl`."""
+    return bool(getattr(url, "verify", True))
+
+
 def local_server(port: int, tls: bool) -> LocalServer:
     if tls:
         return LocalServer(f"https://127.0.0.1:{port}", False)
