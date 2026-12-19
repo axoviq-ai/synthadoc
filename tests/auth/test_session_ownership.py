@@ -105,6 +105,18 @@ def test_an_administrator_lists_all_and_reads_but_does_not_continue(two_keys):
     assert stream.status_code == 404
 
 
+def test_the_session_list_says_which_runs_the_caller_may_continue(two_keys):
+    """The web UI opens a run the caller cannot continue as read-only, so it must be told."""
+    client, a, _b, admin, audit = two_keys
+    theirs = _new_session(client, a)
+    _chat(audit, theirs)
+    own = _new_session(client, admin)
+    _chat(audit, own)
+    mine = {r["session_id"]: r["mine"] for r in client.get("/sessions", headers=admin).json()}
+    assert mine == {theirs: False, own: True}
+    assert {r["session_id"]: r["mine"] for r in client.get("/sessions", headers=a).json()} == {theirs: True}
+
+
 def test_sessions_that_predate_owners_are_for_administrators(two_keys):
     client, a, _b, admin, audit = two_keys
     asyncio.run(audit.create_session("old", "POWER_USER"))

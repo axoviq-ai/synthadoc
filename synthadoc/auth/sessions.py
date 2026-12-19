@@ -91,13 +91,15 @@ def mask_messages(messages: list[dict]) -> list[dict]:
 
 def mask_session_rows(rows: list[dict], principal: Principal) -> list[dict]:
     """The session list as *principal* may see it: text from other principals' sessions
-    is masked, their own is shown as it is."""
+    is masked, their own is shown as it is. Every row says whether the caller may continue
+    it (``mine``): an administrator lists and reads other people's runs but cannot continue
+    them, and the web UI needs to know that before the user types into one."""
     from synthadoc.skills.masking import redact_credentials
 
     if principal.type == "local":
-        return rows
-    return [r if r.get("owner") == principal.subject else {
-        **r, "first_q": redact_credentials(r.get("first_q") or ""),
+        return [{**r, "mine": True} for r in rows]
+    return [{**r, "mine": True} if r.get("owner") == principal.subject else {
+        **r, "mine": False, "first_q": redact_credentials(r.get("first_q") or ""),
         "questions": [redact_credentials(q) for q in r.get("questions") or []]} for r in rows]
 
 
