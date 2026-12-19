@@ -235,7 +235,7 @@ def scan_cmd(
             resp = httpx.post(
                 f"{target.url}/retract/apply", json={"slugs": slugs, "candidate_slugs": staged},
                 headers=target.headers or None,
-                timeout=t, trust_env=False,
+                timeout=t, trust_env=False, verify=target.verify,
             )
             resp.raise_for_status()
             data = resp.json()

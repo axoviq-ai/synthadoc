@@ -589,13 +589,14 @@ async def _cw_fetch_peer_epochs(
     import asyncio as _asyncio
     import httpx as _httpx
     from synthadoc.auth.peers import is_loopback_url
+    from synthadoc.cli._local import verify_for
     from synthadoc.cli._wiki import peer_base_url as _peer_base_url
 
     epochs: dict[str, int] = {own_wiki_name: own_epoch}
 
     async def _fetch_one(name: str, base_url: str) -> tuple[str, int]:
         try:
-            async with _httpx.AsyncClient(timeout=http_timeout,
+            async with _httpx.AsyncClient(timeout=http_timeout, verify=verify_for(base_url),
                                           trust_env=not is_loopback_url(base_url)) as client:
                 resp = await client.get(f"{base_url}/epoch", headers=(headers or {}).get(name) or None)
                 resp.raise_for_status()
@@ -1216,6 +1217,12 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
         if cfg.auth.enforce:
             from synthadoc.auth import key_age
             key_watch = asyncio.create_task(key_age.watch_expiring_keys(wiki_root))
+        # Warns daily when the TLS certificate is close to its end: the server reads it only at
+        # start, so a renewal needs a restart.
+        cert_watch = None
+        if cfg.server.tls_cert:
+            from synthadoc.auth import tls as _tls
+            cert_watch = asyncio.create_task(_tls.watch_certificate(cfg))
 
         try:
             yield
@@ -1227,11 +1234,15 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
                 retract_backfill.cancel()
             if key_watch is not None:
                 key_watch.cancel()
+            if cert_watch is not None:
+                cert_watch.cancel()
             tasks_to_await = [worker, scheduler, scan_loop]
             if retract_backfill:
                 tasks_to_await.append(retract_backfill)
             if key_watch is not None:
                 tasks_to_await.append(key_watch)
+            if cert_watch is not None:
+                tasks_to_await.append(cert_watch)
             try:
                 await asyncio.wait_for(
                     asyncio.gather(*tasks_to_await, return_exceptions=True),
@@ -1412,12 +1423,14 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
     @app.get("/registry")
     async def registry_endpoint():
         """Return all registered wikis with their port and running state."""
+        from synthadoc.cli._local import wiki_uses_tls
         from synthadoc.cli._wiki import read_registry_all, probe_port
         reg = read_registry_all()
         result = {}
         for name, entry in reg.items():
             port = entry.get("port")
-            result[name] = {"port": port, "running": probe_port(port) if port else False}
+            tls = wiki_uses_tls(Path(entry["path"])) if entry.get("path") else None
+            result[name] = {"port": port, "running": probe_port(port, tls=tls) if port else False}
         return JSONResponse(content={"wikis": result}, headers=_NO_STORE)
 
     @app.get("/config")

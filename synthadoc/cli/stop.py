@@ -36,7 +36,7 @@ def _stop_wiki(wiki_name: str, *, allow_env: bool = True) -> bool:
             cfg = load_config(project_config=config_path)
             target = target_for(path, cfg, allow_env=allow_env)
             resp = httpx.post(f"{target.url}/shutdown", headers=target.headers or None,
-                              timeout=5, trust_env=False)
+                              timeout=5, trust_env=False, verify=target.verify)
             if resp.status_code in (200, 204):
                 typer.echo(f"  {wiki_name}: stopped")
                 if pid_file.exists():

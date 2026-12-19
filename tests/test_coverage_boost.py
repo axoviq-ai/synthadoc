@@ -609,26 +609,26 @@ async def test_run_ingest_vector_embed_on_complete(tmp_wiki):
 
 # ── cli/_http.py — server_url and happy paths ─────────────────────────────────
 
-def test_server_url_reads_port_from_config(tmp_path):
-    """server_url returns the correct URL from config.toml."""
-    from synthadoc.cli._http import server_url
+def test_server_local_reads_port_from_config(tmp_path):
+    """server_local returns the correct URL from config.toml."""
+    from synthadoc.cli._http import server_local
     sd = tmp_path / ".synthadoc"
     sd.mkdir()
     (sd / "config.toml").write_text("[server]\nport = 7777\n", encoding="utf-8")
 
     with patch("synthadoc.cli._http.resolve_wiki_path", return_value=tmp_path):
-        url = server_url("my-wiki")
+        local, _cfg = server_local("my-wiki")
 
-    assert url == "http://127.0.0.1:7777"
+    assert local.url == "http://127.0.0.1:7777" and local.verify is True
 
 
-def test_server_url_missing_config_exits(tmp_path):
-    """server_url raises Exit when config.toml does not exist."""
+def test_server_local_missing_config_exits(tmp_path):
+    """server_local raises Exit when config.toml does not exist."""
     import typer
-    from synthadoc.cli._http import server_url
+    from synthadoc.cli._http import server_local
     with patch("synthadoc.cli._http.resolve_wiki_path", return_value=tmp_path):
         with pytest.raises((SystemExit, typer.Exit, Exception)):
-            server_url("no-wiki")
+            server_local("no-wiki")
 
 
 def test_http_get_happy_path():

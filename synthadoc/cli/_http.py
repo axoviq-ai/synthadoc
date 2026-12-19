@@ -14,14 +14,16 @@ from typing import NoReturn
 from synthadoc.config import load_config, Config as _Config
 from synthadoc.cli._credentials import NoCredential, Target, target_for
 from synthadoc.cli._wiki import (
-    resolve_wiki_path, LOOPBACK_HOST, _raise_wiki_not_registered,
+    resolve_wiki_path, _raise_wiki_not_registered,
 )
 from synthadoc import errors as E
 
 
-def server_url(wiki: str) -> str:
-    """Return the base URL for the wiki's server."""
-    return _server_info(wiki)[0]
+def server_local(wiki: str):
+    """Return (LocalServer, config): the base URL and the ``verify`` value that go with it."""
+    from synthadoc.cli._local import local_server_for
+    _url, cfg = _server_info(wiki)
+    return local_server_for(cfg), cfg
 
 
 def _server_info(wiki: str) -> tuple[str, _Config]:
@@ -34,7 +36,8 @@ def _server_info(wiki: str) -> tuple[str, _Config]:
         cfg = load_config(project_config=config_path)
     except E.ConfigError as exc:
         E.cli_error(exc.code, str(exc), exc.hint)
-    return f"http://{LOOPBACK_HOST}:{cfg.server.port}", cfg
+    from synthadoc.cli._local import local_server_for
+    return local_server_for(cfg).url, cfg
 
 
 def _call_target(wiki: str) -> tuple[Target, _Config]:
@@ -42,17 +45,18 @@ def _call_target(wiki: str) -> tuple[Target, _Config]:
     is off, which is the behaviour before authentication existed)."""
     url, cfg = _server_info(wiki)
     if cfg.auth.enforce is not True:
-        return Target(url), cfg
+        from synthadoc.cli._local import local_server_for
+        return Target(url, verify=local_server_for(cfg).verify), cfg
     try:
         return target_for(resolve_wiki_path(wiki), cfg), cfg
     except NoCredential as exc:
         E.cli_error(E.SRV_NO_CREDENTIAL, exc.message, exc.hint)
 
 
-def call_target(wiki: str) -> tuple[str, dict[str, str], str]:
-    """``(url, headers, kind)`` for commands that make their own request (export)."""
+def call_target(wiki: str) -> tuple[str, dict[str, str], str, bool]:
+    """``(url, headers, kind, verify)`` for commands that make their own request (export)."""
     target, _cfg = _call_target(wiki)
-    return target.url, target.headers, target.kind
+    return target.url, target.headers, target.kind, target.verify
 
 
 def http_error(exc: httpx.HTTPStatusError, kind: str) -> NoReturn:
@@ -90,7 +94,7 @@ def get(wiki: str, path: str, timeout: int | None = None, **params) -> dict:
     t = timeout if timeout is not None else cfg.server.client_timeout_seconds
     try:
         resp = httpx.get(f"{target.url}{path}", params=params, headers=target.headers or None,
-                         timeout=t, trust_env=False)
+                         timeout=t, trust_env=False, verify=target.verify)
         resp.raise_for_status()
         return resp.json()
     except httpx.ConnectError:
@@ -119,7 +123,7 @@ def post(wiki: str, path: str, body: dict, timeout: int | None = None,
         t = cfg.server.client_timeout_seconds
     try:
         resp = httpx.post(f"{target.url}{path}", json=body, headers=target.headers or None,
-                          timeout=t, trust_env=False)
+                          timeout=t, trust_env=False, verify=target.verify)
         resp.raise_for_status()
         return resp.json()
     except httpx.ConnectError:
@@ -134,7 +138,7 @@ def delete(wiki: str, path: str) -> dict:
     target, cfg = _call_target(wiki)
     try:
         resp = httpx.delete(f"{target.url}{path}", headers=target.headers or None, timeout=10,
-                            trust_env=False)
+                            trust_env=False, verify=target.verify)
         resp.raise_for_status()
         return resp.json()
     except httpx.ConnectError:
@@ -157,7 +161,7 @@ def get_stream(wiki: str, path: str, timeout: int | None = None, **params):
     params.setdefault("timeout_seconds", t)
     full_url = f"{target.url}{path}"
     try:
-        with httpx.Client(timeout=t, trust_env=False) as client:
+        with httpx.Client(timeout=t, trust_env=False, verify=target.verify) as client:
             with client.stream("GET", full_url, params=params,
                                headers=target.headers or None) as resp:
                 resp.raise_for_status()

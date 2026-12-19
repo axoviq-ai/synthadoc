@@ -25,6 +25,7 @@ LEFT_OUT = {
     ("web_search", "provider"), ("security", "custom_patterns"),
     # Authentication settings are not offered until v1.6.0 ships.
     ("server", "admin_host"), ("server", "admin_port"), ("server", "allow_plain_http"),
+    ("server", "tls_cert"), ("server", "tls_key"),
 }
 SECTIONS = ["wiki", "server", "ingest", "query", "search", "lint", "content_health", "chat",
             "cost", "queue", "web_search", "audit", "logs", "security"]

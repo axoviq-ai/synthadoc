@@ -8,7 +8,7 @@ import typer
 
 from synthadoc.cli.main import app
 from synthadoc.cli._http import get
-from synthadoc.cli._wiki import read_registry_all, LOOPBACK_HOST
+from synthadoc.cli._wiki import read_registry_all
 from synthadoc.storage.wiki import LifecycleState
 
 
@@ -33,6 +33,8 @@ def _port_from_config(wiki_path: str, wiki_name: str) -> int | None:
 
 def render_status_all(registry: dict) -> None:
     """Print a running/stopped table for all registered wikis."""
+    from pathlib import Path as _P
+    from synthadoc.cli._local import local_server, wiki_uses_tls
     from synthadoc.cli._wiki import probe_port
     if not registry:
         typer.echo("No wikis registered.")
@@ -41,11 +43,16 @@ def render_status_all(registry: dict) -> None:
     typer.echo("-" * 60)
     for name, entry in registry.items():
         port = entry.get("port") or _port_from_config(entry.get("path", ""), name)
-        if port and probe_port(port):
+        tls = wiki_uses_tls(_P(entry["path"])) if entry.get("path") else None
+        if port and probe_port(port, tls=tls):
+            if tls is None:                               # config unreadable: use what answered
+                from synthadoc.cli._local import probe_scheme
+                tls = probe_scheme(port)
             try:
                 import httpx
                 from pathlib import Path as _Path
-                url, headers = f"http://{LOOPBACK_HOST}:{port}", None
+                local = local_server(port, bool(tls))
+                url, headers, verify = local.url, None, local.verify
                 try:
                     from synthadoc.cli._credentials import target_for
                     from synthadoc.config import load_config
@@ -54,11 +61,11 @@ def render_status_all(registry: dict) -> None:
                         cfg = load_config(project_config=cfg_file)
                         target = target_for(_Path(entry["path"]), cfg, allow_env=False)
                         if target.headers:
-                            url, headers = target.url, target.headers
+                            url, headers, verify = target.url, target.headers, target.verify
                 except Exception:
                     pass                      # no credential or unreadable config: ask without
                 resp = httpx.get(f"{url}/status", headers=headers, timeout=2,
-                                 trust_env=False)
+                                 trust_env=False, verify=verify)
                 data = resp.json()
                 # Verify the running server is actually this wiki, not a different
                 # wiki that happens to share the same port number in the registry.

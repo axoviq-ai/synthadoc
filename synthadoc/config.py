@@ -199,6 +199,10 @@ class ServerConfig:
     # browser, in addition to the Obsidian plugin and this server's own names. With
     # authentication on, the built-in dev-server origins are no longer allowed.
     cors_origins: list[str] = field(default_factory=list)
+    # Serve HTTPS from this process: absolute paths to a certificate (a chain file is fine) and
+    # its key. Both or neither. Needs [auth] enforce = true; restart after a renewal.
+    tls_cert: str = ""
+    tls_key: str = ""
 
     # Permit URL ingest and lint URL checks to reach private and loopback addresses
     # (intranet wikis, http://localhost docs). Cloud-metadata addresses and every local
@@ -495,6 +499,29 @@ def _parse_allowed_hosts(value: object) -> list[str]:
     return [v.lower() for v in value]
 
 
+def _parse_tls(sv: dict) -> tuple[str, str]:
+    """``[server] tls_cert`` and ``tls_key``: both absolute paths, or neither."""
+    from pathlib import Path
+    from synthadoc.errors import CFG_INVALID_TLS, ConfigError
+    hint = "Set both [server] tls_cert and tls_key to absolute file paths, or neither."
+    found: dict[str, str] = {}
+    for name in ("tls_cert", "tls_key"):
+        value = sv.get(name, "")
+        if not isinstance(value, str):
+            raise ConfigError(CFG_INVALID_TLS, f"[server] {name} must be a file path (text).", hint)
+        found[name] = value.strip()
+    given = [n for n, v in found.items() if v]
+    if len(given) == 1:
+        missing = "tls_key" if given[0] == "tls_cert" else "tls_cert"
+        raise ConfigError(CFG_INVALID_TLS,
+                          f"[server] {given[0]} is set but {missing} is not.", hint)
+    for name, value in found.items():
+        if value and not Path(value).is_absolute():
+            raise ConfigError(CFG_INVALID_TLS,
+                              f"[server] {name} must be an absolute path, got {value!r}.", hint)
+    return found["tls_cert"], found["tls_key"]
+
+
 def _parse_cors_origins(value: object) -> list[str]:
     """``[server] cors_origins``: full origins (scheme, host, optional port), no wildcard."""
     from urllib.parse import urlsplit
@@ -685,6 +712,7 @@ def _raw_to_config(raw: dict, source_has_agents: bool) -> Config:
 
     # --- server ---
     sv = raw.get("server", {})
+    tls_cert, tls_key = _parse_tls(sv)
     server = ServerConfig(
         host=sv.get("host", "127.0.0.1"),
         port=sv.get("port", 7070),
@@ -705,6 +733,8 @@ def _raw_to_config(raw: dict, source_has_agents: bool) -> Config:
         admin_port=_parse_admin_port(sv.get("admin_port", 0), sv.get("port", 7070)),
         allow_plain_http=_parse_server_flag(
             sv, "allow_plain_http", "SYNTHADOC_ALLOW_PLAIN_HTTP"),
+        tls_cert=tls_cert,
+        tls_key=tls_key,
     )
 
     # --- cache ---

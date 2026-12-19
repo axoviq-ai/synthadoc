@@ -24,7 +24,7 @@ ALLOWED = {
     "cli/_http.py": "CLI talking to its own server on loopback",
     "cli/_credentials.py":
         "CLI asking its own admin listener on loopback to prove it holds the admin key, ignoring proxy settings",
-    "cli/_wiki.py": "CLI health probe of its own server on loopback",
+    "cli/_local.py": "CLI health probe of its own server on loopback (plain or TLS, never sends a credential)",
     "cli/export.py": "CLI talking to its own server on loopback",
     "cli/status.py": "CLI talking to its own server on loopback",
     "cli/stop.py": "CLI talking to its own server on loopback",

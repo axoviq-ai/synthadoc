@@ -37,14 +37,14 @@ def export_cmd(
     timestamped folder. All other formats print to stdout when --output is omitted.
     """
     wiki_name = resolve_wiki(wiki)
-    url, headers, kind = call_target(wiki_name)
+    url, headers, kind, verify = call_target(wiki_name)
     body: dict = {"format": format, "status_filter": status}
     if context_pack:
         body["context_pack"] = context_pack
 
     try:
         resp = httpx.post(f"{url}/export", json=body, headers=headers or None, timeout=60,
-                          trust_env=False)
+                          trust_env=False, verify=verify)
         resp.raise_for_status()
     except httpx.ConnectError:
         E.cli_error(E.SRV_NOT_RUNNING,
