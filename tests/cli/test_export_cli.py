@@ -15,7 +15,7 @@ def _patch_resolve_wiki(name="my-wiki"):
 
 def _patch_server_url(url="http://127.0.0.1:7070", headers=None, kind=None):
     kind = kind or ("env" if headers else "none")
-    return patch("synthadoc.cli.export.call_target", return_value=(url, headers or {}, kind))
+    return patch("synthadoc.cli.export.call_target", return_value=(url, headers or {}, kind, True))
 
 
 def _patch_httpx_post_ok(content="wiki content"):

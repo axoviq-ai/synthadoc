@@ -214,7 +214,7 @@ def test_get_stream_default_timeout_uses_stream_timeout():
 
     captured = {}
 
-    def fake_client(timeout, trust_env):
+    def fake_client(timeout, trust_env, verify=True):
         captured.update(timeout=timeout, trust_env=trust_env)
         return mock_client
 

@@ -99,6 +99,6 @@ def test_export_goes_straight_to_the_server(net):
     port, at_wiki, at_proxy = net
     with patch("synthadoc.cli.export.resolve_wiki", return_value="w"), \
             patch("synthadoc.cli.export.call_target",
-                  return_value=(f"http://127.0.0.1:{port}", dict(HEADERS), "admin")):
+                  return_value=(f"http://127.0.0.1:{port}", dict(HEADERS), "admin", True)):
         CliRunner().invoke(app, ["export", "--format", "json", "-w", "w"])
     assert at_proxy == [] and at_wiki == ["Bearer FAKE"]

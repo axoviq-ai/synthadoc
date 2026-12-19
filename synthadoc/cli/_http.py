@@ -58,10 +58,10 @@ def _call_target(wiki: str) -> tuple[Target, _Config]:
         E.cli_error(E.SRV_NO_CREDENTIAL, exc.message, exc.hint)
 
 
-def call_target(wiki: str) -> tuple[str, dict[str, str], str]:
-    """``(url, headers, kind)`` for commands that make their own request (export)."""
+def call_target(wiki: str) -> tuple[str, dict[str, str], str, bool]:
+    """``(url, headers, kind, verify)`` for commands that make their own request (export)."""
     target, _cfg = _call_target(wiki)
-    return target.url, target.headers, target.kind
+    return target.url, target.headers, target.kind, target.verify
 
 
 def http_error(exc: httpx.HTTPStatusError, kind: str) -> NoReturn:

@@ -8,7 +8,7 @@ import httpx
 import typer
 
 from synthadoc.cli.main import app
-from synthadoc.cli._http import _call_target, http_error
+from synthadoc.cli._http import call_target, http_error
 from synthadoc.cli._wiki import resolve_wiki, resolve_wiki_path
 from synthadoc import errors as E
 
@@ -37,15 +37,14 @@ def export_cmd(
     timestamped folder. All other formats print to stdout when --output is omitted.
     """
     wiki_name = resolve_wiki(wiki)
-    target, _cfg = _call_target(wiki_name)
-    url, headers, kind = target.url, target.headers, target.kind
+    url, headers, kind, verify = call_target(wiki_name)
     body: dict = {"format": format, "status_filter": status}
     if context_pack:
         body["context_pack"] = context_pack
 
     try:
         resp = httpx.post(f"{url}/export", json=body, headers=headers or None, timeout=60,
-                          trust_env=False, verify=target.verify)
+                          trust_env=False, verify=verify)
         resp.raise_for_status()
     except httpx.ConnectError:
         E.cli_error(E.SRV_NOT_RUNNING,
