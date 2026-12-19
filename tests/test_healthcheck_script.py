@@ -76,6 +76,16 @@ def test_a_missing_config_is_unhealthy(tmp_path):
     assert _load().main([str(tmp_path / "none.toml")]) == 1
 
 
+def test_https_docs_tell_remote_clients_how_to_reach_the_port():
+    """The point of built-in HTTPS is clients on other machines: the section must not leave the
+    port published on this host only."""
+    text = (ROOT / "docs" / "docker-deploy.md").read_text(encoding="utf-8")
+    section = text[text.index("**HTTPS without a proxy.**"):]
+    section = section[:section.index("**`allow_external_paths`")]
+    assert "stays `127.0.0.1:7070:7070`" not in section
+    assert "0.0.0.0:7070:7070" in section or "0.0.0.0:443:7070" in section
+
+
 def test_dockerfile_copies_the_script_and_uses_it():
     text = (ROOT / "Dockerfile").read_text(encoding="utf-8")
     final = text.split("FROM ")[-1]                       # the runtime stage

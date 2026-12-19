@@ -153,6 +153,23 @@ def test_garbage_files_are_refused(tmp_path):
     _refused(_cfg(cert, key), "tls_cert")
 
 
+def test_a_garbage_key_names_tls_key_not_tls_cert(tmp_path):
+    """Python reports a bad cert file and a bad key file with the same message, so the
+    setting named in our error must come from looking at the files."""
+    cert, key = make_tls_pair(tmp_path)
+    key.write_text("not a key")
+    with pytest.raises(TlsError) as caught:
+        check_tls(_cfg(cert, key))
+    assert "tls_key" in caught.value.message and "tls_cert" not in caught.value.message
+
+
+def test_a_key_file_in_the_cert_setting_names_tls_cert(tmp_path):
+    cert, key = make_tls_pair(tmp_path)
+    with pytest.raises(TlsError) as caught:
+        check_tls(_cfg(key, key))                       # the key where the certificate belongs
+    assert "tls_cert" in caught.value.message
+
+
 def test_certificate_days_left(tmp_path):
     cert, _ = make_tls_pair(tmp_path / "ok", days=90)
     assert certificate_days_left(str(cert)) in (89, 90)

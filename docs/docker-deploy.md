@@ -1304,7 +1304,7 @@ tls_cert = "/certs/fullchain.pem"   # a chain file is fine
 tls_key  = "/certs/privkey.pem"
 ```
 
-Both paths are absolute, the key has no passphrase, and the key must not be readable by every user (`chmod 400`, owned by uid 1000; a Docker or Compose secret, which mounts at `/run/secrets`, is accepted as is). The server refuses to start with a message that names the fix otherwise. The published port stays `127.0.0.1:7070:7070` and the container's health check follows the setting. `synthadoc` commands run inside the container keep working. The certificate is read when the server starts, so restart the container after you renew it.
+Both paths are absolute, the key has no passphrase, and the key must not be readable by every user (`chmod 400`, owned by uid 1000; a Docker or Compose secret, which mounts at `/run/secrets`, is accepted as is). The server refuses to start with a message that names the fix otherwise. To let clients on other machines connect, publish the port on the address they reach (`0.0.0.0:7070:7070`, or `0.0.0.0:443:7070` for the standard HTTPS port); `allow_plain_http` is not needed, because the server speaks HTTPS itself. Publish on `127.0.0.1:7070:7070` only when a proxy or tunnel on the same host sits in front. The container's health check follows the setting. `synthadoc` commands run inside the container keep working. The certificate is read when the server starts, so restart the container after you renew it.
 
 > 🚧 **In progress (v1.6.0):** not yet available; may change before release.
 

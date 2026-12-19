@@ -97,6 +97,18 @@ def check_tls(cfg) -> None:
     if problem:
         raise TlsError(problem, f"Run: chmod 600 {key}  (the file may be owned by the service "
                                 "user, and group access is fine, but not other users).")
+    # Python words a bad certificate file and a bad key file the same way, so look at the files
+    # to name the right setting.
+    for setting, path, marker in (("tls_cert", cert, "-----BEGIN CERTIFICATE"),
+                                  ("tls_key", key, "PRIVATE KEY-----")):
+        try:
+            head = Path(path).read_bytes()[:1_000_000].decode("ascii", "ignore")
+        except OSError:
+            continue                                     # reported by the readability check
+        if marker not in head:
+            raise TlsError(f"[server] {setting} is not a usable PEM file (no "
+                           f"{'certificate' if setting == 'tls_cert' else 'private key'} found in it).",
+                           "Both files must be PEM text; the certificate file may hold a chain.")
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     try:
         context.load_cert_chain(cert, key, password=_refuse_passphrase)
