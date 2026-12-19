@@ -1158,6 +1158,7 @@ A user signs in with a name and password and stays signed in by cookie. API keys
 With enforcement on, the server also listens on a second, loopback-only port that accepts only a **local admin key**. The key is a secret kept in the per-user secret home, outside the wiki folder, and is made the first time the server starts with enforcement on. The public port does not know the key, so a reverse proxy, a published Docker port or a server-side fetch can never use it; a request is trusted because it holds the key, never because of where it came from. The Obsidian plugin reads the key from a file at run time and never stores it in the vault; it can also be pointed at an ordinary API key. The admin listener is for installs where the plugin and the server share a machine; running it inside Docker has not been verified yet.
 
 - **Plain HTTP.** With enforcement on, a server that would listen beyond loopback over plain HTTP does not start unless the operator accepts it on purpose (`allow_plain_http`), for example inside Docker behind a published loopback port. Behind a TLS proxy the server stays on loopback and nothing changes.
+- **Built-in HTTPS.** `[server] tls_cert` and `tls_key` (absolute paths, set together) make the public listener serve HTTPS directly, for a server that has a certificate its clients already trust and no proxy in front. It needs `[auth] enforce = true`; the server refuses to start when the files are unreadable, the key is encrypted or readable by every user of the machine (a Docker secret under `/run/secrets` is exempt), or the pair does not match, with `ERR-CFG-007` and the fix. Only TLS 1.2 and later with AEAD suites are offered. The admin listener stays plain HTTP on loopback, and the CLI, `status`, `stop` and cross-wiki calls on the same machine reach the public port at `https://127.0.0.1` without a name check, because the certificate names the public address, not the loopback one. The certificate is read at start-up: renew it and restart. The server warns at start-up and daily when 14 days or fewer remain.
 - **`/mcp`.** Message bodies are capped like every other request, and the server has one Host check, not two.
 
 ### Authorization: per-principal ownership and fairness
@@ -1526,6 +1527,8 @@ Every user-facing error carries a stable code in the format `[ERR-<CATEGORY>-<NN
 | `ERR-CFG-003`    | Duplicate TOML key (e.g. two active `default =` lines)     |
 | `ERR-CFG-004`    | TOML syntax error in config file                           |
 | `ERR-CFG-005`    | `[agents]` section present but every `default =` line is commented out |
+| `ERR-CFG-006`    | Unknown or mistyped `[auth]` setting                       |
+| `ERR-CFG-007`    | Unusable `[server]` TLS settings (`tls_cert` / `tls_key`)  |
 | `ERR-SKILL-001`  | No skill matched the source string                        |
 | `ERR-SKILL-002`  | Required pip package for skill not installed              |
 | `ERR-SKILL-003`  | URL returned 403 (bot/paywall protection)                 |
@@ -1693,6 +1696,10 @@ host = "127.0.0.1"
 
 # Names a reverse proxy serves this wiki under.
 allowed_hosts = []
+
+# Serve HTTPS directly (needs [auth] enforce = true): absolute paths, both or neither.
+# tls_cert = "/etc/ssl/wiki/fullchain.pem"
+# tls_key  = "/etc/ssl/wiki/privkey.pem"
 
 # Only for a server no one else can reach.
 allow_external_paths = false

@@ -4240,7 +4240,7 @@ Synthadoc binds to `127.0.0.1` (localhost) by default. This means:
 
 The server also refuses requests that a web browser makes on behalf of another website, and on its default address it answers only to `127.0.0.1` and `localhost`.
 
-If you need remote access (e.g. connecting from a different machine), add the public name to `[server] allowed_hosts` in the wiki's `.synthadoc/config.toml` (for example `allowed_hosts = ["wiki.example.com"]`), then put Synthadoc behind a reverse proxy (nginx, Caddy) and require authentication at the proxy layer — do not expose port 7070 directly.
+If you need remote access (e.g. connecting from a different machine), add the public name to `[server] allowed_hosts` in the wiki's `.synthadoc/config.toml` (for example `allowed_hosts = ["wiki.example.com"]`), then put Synthadoc behind a reverse proxy (nginx, Caddy) and require authentication at the proxy layer — do not expose port 7070 directly. If you have a certificate your clients already trust and sign-in is on (`[auth] enforce = true`), the server can also serve HTTPS itself: set `tls_cert` and `tls_key` (absolute paths) under `[server]` and restart after each renewal; the authentication handbook has the full steps.
 
 ---
 
