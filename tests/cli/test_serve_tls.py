@@ -86,6 +86,7 @@ def test_server_offers_only_modern_forward_secret_ciphers(pair):
 
 def _client_context(**limits):
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    context.minimum_version = ssl.TLSVersion.TLSv1_2          # never offer anything older
     context.check_hostname = False
     context.verify_mode = ssl.CERT_NONE
     for name, value in limits.items():

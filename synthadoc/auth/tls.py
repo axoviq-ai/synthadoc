@@ -109,6 +109,7 @@ def check_tls(cfg) -> None:
                            f"{'certificate' if setting == 'tls_cert' else 'private key'} found in it).",
                            "Both files must be PEM text; the certificate file may hold a chain.")
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.minimum_version = ssl.TLSVersion.TLSv1_2          # only used to load the pair; same floor as serving
     try:
         context.load_cert_chain(cert, key, password=_refuse_passphrase)
     except _NeedsPassphrase as exc:
