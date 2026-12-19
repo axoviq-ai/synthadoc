@@ -65,10 +65,7 @@ def test_main_is_healthy_for_a_tls_server_and_not_for_nothing(tmp_path):
 def test_main_is_healthy_for_a_plain_server(tmp_path):
     module = _load()
     with serve_in_thread(_app()) as port:
-        # uses "localhost"; skip when it does not resolve to the IPv4 loopback the test server binds
-        import socket
-        if socket.gethostbyname("localhost") != "127.0.0.1":
-            pytest.skip("localhost does not resolve to 127.0.0.1 here")
+        # "localhost" may resolve to ::1 first; urllib tries every address, so this works either way
         assert module.main([str(_config(tmp_path, f"[server]\nport = {port}\n"))]) == 0
 
 
