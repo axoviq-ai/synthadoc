@@ -115,6 +115,8 @@ def test_same_client_setup_reaches_a_tls12_server(pair):
                           maximum_version=ssl.TLSVersion.TLSv1_2)
 
 
+# Offering TLS 1.1 is the point of this test, so Python's deprecation notice for it is expected.
+@pytest.mark.filterwarnings("ignore:ssl.TLSVersion.TLSv1_1 is deprecated:DeprecationWarning")
 def test_tls11_client_is_refused(pair):
     cert, key = pair
     try:
