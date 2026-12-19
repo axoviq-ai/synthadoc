@@ -37,10 +37,13 @@ def web_cmd(
     except httpx.RequestError:
         pass  # connected but transport issue — server is running, proceed
     url = f"{base}/app"
-    typer.echo(f"Opening Synthadoc web UI at {url}")
     if not local.verify:
+        typer.echo(f"Synthadoc web UI: {url}")
         typer.echo("This server uses HTTPS. Its certificate names the address people use to reach it, "
-                   "not 127.0.0.1, so your browser may warn; open that address instead.")
+                   "not 127.0.0.1, so a browser opened here would warn every time: browser not opened. "
+                   "Open the web UI at that address (for example https://wiki.example.com/app).")
+        return
+    typer.echo(f"Opening Synthadoc web UI at {url}")
     if not no_browser:
         webbrowser.open(url)
     else:

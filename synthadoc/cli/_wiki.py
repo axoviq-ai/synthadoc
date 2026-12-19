@@ -69,7 +69,7 @@ def peer_server(entry: dict):
     from synthadoc.cli._local import LocalServer, local_server, wiki_uses_tls
     host = entry.get("host", LOOPBACK_HOST)
     port = entry["port"]
-    if host != LOOPBACK_HOST:
+    if host != LOOPBACK_HOST:   # `localhost` or `::1` may be all the peer listens on: keep its own URL
         return LocalServer(f"http://{url_host(host)}:{port}", True)
     tls = wiki_uses_tls(Path(entry["path"])) if entry.get("path") else None
     return local_server(port, bool(tls))

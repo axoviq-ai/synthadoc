@@ -19,11 +19,6 @@ from synthadoc.cli._wiki import (
 from synthadoc import errors as E
 
 
-def server_url(wiki: str) -> str:
-    """Return the base URL for the wiki's server."""
-    return _server_info(wiki)[0]
-
-
 def server_local(wiki: str):
     """Return (LocalServer, config): the base URL and the ``verify`` value that go with it."""
     from synthadoc.cli._local import local_server_for
@@ -143,7 +138,7 @@ def delete(wiki: str, path: str) -> dict:
     target, cfg = _call_target(wiki)
     try:
         resp = httpx.delete(f"{target.url}{path}", headers=target.headers or None, timeout=10,
-                            trust_env=False)
+                            trust_env=False, verify=target.verify)
         resp.raise_for_status()
         return resp.json()
     except httpx.ConnectError:

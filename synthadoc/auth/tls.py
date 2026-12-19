@@ -67,8 +67,11 @@ def _key_mode_problem(key: str) -> Optional[str]:
     Judged on the file a link points to. Not checked on Windows or under a secrets mount."""
     if not _IS_POSIX or _under_secret_mount(key):
         return None
-    if os.stat(key).st_mode & stat.S_IROTH:
+    mode = os.stat(key).st_mode
+    if mode & stat.S_IROTH:
         return f"[server] tls_key {key} is readable by every user of this machine."
+    if mode & stat.S_IWOTH:
+        return f"[server] tls_key {key} is writable by every user of this machine."
     return None
 
 

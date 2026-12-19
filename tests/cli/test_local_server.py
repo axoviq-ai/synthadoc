@@ -158,7 +158,8 @@ def tls_wiki(tmp_path, monkeypatch):
 
 def test_http_helpers_reach_a_tls_server(tls_wiki):
     assert _http.get("w", "/health") == {"status": "ok"}
-    assert _http.server_url("w") == f"https://127.0.0.1:{tls_wiki.port}"
+    local, _cfg_ = _http.server_local("w")
+    assert local.url == f"https://127.0.0.1:{tls_wiki.port}" and local.verify is False
 
 
 def test_stop_reaches_a_tls_server(tls_wiki, capsys):

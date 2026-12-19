@@ -166,6 +166,22 @@ def test_delete_connect_error_exits():
             _http_module.delete("my-wiki", "/jobs/abc")
 
 
+def test_delete_passes_the_targets_verify_value():
+    """The public URL of a TLS server is reached with verify off (literal 127.0.0.1 only)."""
+    from synthadoc.cli._credentials import Target
+    seen = {}
+
+    def fake_delete(url, **kwargs):
+        seen.update(kwargs)
+        return MagicMock(json=lambda: {"ok": True}, raise_for_status=lambda: None)
+
+    target = Target("https://127.0.0.1:7070", {}, "none", False)
+    with patch.object(_http_module, "_call_target", return_value=(target, _fake_server_info()[1])), \
+         patch.object(httpx, "delete", side_effect=fake_delete):
+        _http_module.delete("my-wiki", "/jobs/abc")
+    assert seen["verify"] is False
+
+
 def test_delete_http_status_error_exits():
     err = _make_status_error(404, "DELETE", "http://127.0.0.1:7070/jobs/abc")
     with patch.object(_http_module, "_server_info", return_value=_fake_server_info()), \

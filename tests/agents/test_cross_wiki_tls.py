@@ -51,6 +51,14 @@ def test_peer_with_tls_config_gets_https_and_no_verify(tmp_path):
     assert peer_server(entry) == LocalServer("https://127.0.0.1:7071", False)
 
 
+def test_peer_registered_as_ipv6_loopback_keeps_its_own_address_plain_and_verified(tmp_path):
+    """A server bound to ::1 is not reachable at 127.0.0.1, so its URL is not rewritten; TLS
+    peers are 127.0.0.1 only in 1.6.0 and this one fails closed, never unverified."""
+    cert, key = make_tls_pair(tmp_path / "tls")
+    entry = {"port": 7071, "host": "::1", "path": str(_config(tmp_path / "p", 7071, cert, key))}
+    assert peer_server(entry) == LocalServer("http://[::1]:7071", True)
+
+
 def test_peer_without_tls_stays_plain(tmp_path):
     entry = {"port": 7071, "path": str(_config(tmp_path / "p", 7071))}
     assert peer_server(entry) == LocalServer("http://127.0.0.1:7071", True)

@@ -45,6 +45,18 @@ def test_web_cmd_with_tls_checks_the_server_unverified_and_says_which_name_to_us
     assert "certificate" in result.output.lower()
 
 
+def test_web_cmd_with_tls_does_not_open_a_browser_that_would_warn():
+    """The certificate does not name 127.0.0.1, so the browser would warn every time: print
+    the address and the reason, and leave opening to the user."""
+    opened = []
+    mock = MagicMock(return_value=MagicMock(status_code=200))
+    with _patch_resolve_wiki(), _patch_server_url("https://127.0.0.1:7777"), \
+         patch("synthadoc.cli.web.httpx.get", mock), \
+         patch("synthadoc.cli.web.webbrowser.open", side_effect=lambda u: opened.append(u)):
+        result = runner.invoke(app, ["web", "-w", "my-wiki"])
+    assert opened == [] and "browser not opened" in result.output.lower()
+
+
 def test_web_cmd_opens_browser_by_default():
     """Without --no-browser, webbrowser.open must be called."""
     opened = []

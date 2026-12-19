@@ -150,6 +150,12 @@ def test_world_readable_mode_is_refused_on_any_platform(tmp_path, monkeypatch):
     _refused(_cfg(cert, key), "readable")
 
 
+def test_world_writable_mode_is_refused_on_any_platform(tmp_path, monkeypatch):
+    cert, key = make_tls_pair(tmp_path)
+    _fake_world(monkeypatch, key, mode=0o100602)          # rw- --- -w-: anyone can replace the key
+    _refused(_cfg(cert, key), "writable")
+
+
 def test_group_readable_mode_is_allowed_on_any_platform(tmp_path, monkeypatch):
     cert, key = make_tls_pair(tmp_path)
     _fake_world(monkeypatch, key, mode=0o100640)

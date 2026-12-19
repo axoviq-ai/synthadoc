@@ -1423,12 +1423,12 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
     @app.get("/registry")
     async def registry_endpoint():
         """Return all registered wikis with their port and running state."""
+        from synthadoc.cli._local import wiki_uses_tls
         from synthadoc.cli._wiki import read_registry_all, probe_port
         reg = read_registry_all()
         result = {}
         for name, entry in reg.items():
             port = entry.get("port")
-            from synthadoc.cli._local import wiki_uses_tls
             tls = wiki_uses_tls(Path(entry["path"])) if entry.get("path") else None
             result[name] = {"port": port, "running": probe_port(port, tls=tls) if port else False}
         return JSONResponse(content={"wikis": result}, headers=_NO_STORE)
