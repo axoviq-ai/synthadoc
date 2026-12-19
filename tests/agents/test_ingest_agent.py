@@ -3072,3 +3072,27 @@ async def test_new_page_reported_in_pages_staged_only_when_staged(
         assert result.pages_staged == result.pages_created
     else:
         assert result.pages_staged == []
+
+
+@pytest.mark.asyncio
+async def test_outside_path_gets_the_same_refusal_whether_or_not_it_exists(
+        tmp_wiki, tmp_path_factory, mock_provider, cache):
+    """A caller must not learn which files exist outside the wiki by comparing errors."""
+    store = WikiStorage(tmp_wiki / "wiki")
+    search = HybridSearch(store, tmp_wiki / ".synthadoc" / "embeddings.db")
+    log = LogWriter(tmp_wiki / "wiki" / "log.md")
+    audit = AuditDB(tmp_wiki / ".synthadoc" / "audit.db")
+    await audit.init()
+    agent = IngestAgent(provider=mock_provider, store=store, search=search,
+                        log_writer=log, audit_db=audit, cache=cache, max_pages=15,
+                        wiki_root=tmp_wiki)
+    outside = tmp_path_factory.mktemp("elsewhere") / "real.md"
+    outside.write_text("# Real\nContent.", encoding="utf-8")
+    missing = outside.parent / "missing.md"
+
+    messages = []
+    for src in (outside, missing):
+        with pytest.raises(PermissionError) as exc:
+            await agent.run(str(src))
+        messages.append(str(exc.value))
+    assert messages[0] == messages[1]
