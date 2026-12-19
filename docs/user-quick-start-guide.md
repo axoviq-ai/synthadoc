@@ -2648,6 +2648,10 @@ Assistant:  "Which page would you like to activate?
 You click chip "1" → page is activated
 ```
 
+**Ingesting from chat.** Say "ingest a URL" and the chat asks for the address and puts `ingest ` in the input box, ready for you to paste it. When an answer says some sources are still to be ingested, it offers a chip that does the same, so you never have to guess the command. With sign-in enforced, chat ingests URLs only; to add a file, put it in the wiki's raw sources folder and ingest it from the CLI or the Obsidian plugin.
+
+**Following a job.** Ingest, lint and scaffold run in the background. The chat answers at once with the job ID and a **Check job** chip, and you can keep working. When the job finishes, the result is posted into the chat on its own, whether it succeeded, failed or was cancelled. The chip sends "What is the status of job …?" if you want to look earlier, and the same question works in the CLI and Obsidian. If the wiki stages new pages for review, the result says how many are waiting and that lint won't see them until they are promoted. Use the **N pages waiting for review** chip to open them. A job still running after ten minutes gets a "still running" note, and the chat stops watching it.
+
 **Notice messages.** Long sessions automatically compress older turns into a `[Session summary]` to keep the context window manageable. When this first happens you see an inline notice:
 
 ```
@@ -2662,6 +2666,8 @@ The left navigation bar shows your recent runs grouped by session. Synthadoc per
 - **Multi-turn sessions** appear as a collapsible group with a turn count badge (e.g. `3 turns`). Click the **▸** chevron to expand and see each follow-up question indented below the root.
 - **Restoring a session** — click any session root or child turn to reload the full conversation history into the chat window. The context is fully restored so you can continue asking follow-up questions as if you never left.
 - **New Run** — click **+ New Run** at the top of the sidebar to start a fresh session with a new session ID.
+- **While an answer is running**, the sidebar is locked: New Run and every recent run are disabled until the answer finishes, because switching would discard the output in progress.
+- **Other people's runs.** An administrator sees everyone's runs. Runs that belong to someone else carry a **read only** badge. You can read them, but only the owner can continue one, so the input is replaced by a note and a **Start a new run** button.
 
 ### Settings — query timeout
 

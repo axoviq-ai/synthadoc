@@ -964,7 +964,7 @@ for example, Claude Code session transcripts at `~/.claude/projects/<hash>/<id>.
 | ------------------------------- | ------------------------------------------------------- |
 | CLI (`synthadoc ingest <path>`) | Only when server has `allow_external_paths = true`      |
 | Obsidian plugin                 | No — only sends wiki-relative paths and URLs            |
-| Web UI                          | No — only sends wiki-relative paths and URLs            |
+| Web UI                          | No — sends wiki-relative paths and URLs; with `[auth] enforce` on, chat ingests URLs only |
 | Lint / resolver re-ingest       | Only when server has `allow_external_paths = true`      |
 | Direct HTTP API (any client)    | Only when server config enables `allow_external_paths`  |
 
@@ -1114,6 +1114,7 @@ With enforcement on, every HTTP request needs an API key; with it off, requests 
 | admin | all | shutdown, registry, audit views, staging policy, routing, purges |
 
 - **Chat** is never wider than the equivalent route: the caller's scopes reach the action agent, so the check sits where an action runs, not where it is detected. An action or workflow not listed is refused, and the refusal names the missing scope.
+- **Chat ingest** takes URLs only when enforcement is on: a local path is refused before a job is queued. Whatever the setting, `IngestAgent` decides whether a path is allowed (protected, then outside the wiki root) before it checks that it exists, so the two errors cannot reveal which files exist on the server.
 - **Chat sessions** belong to the principal that made them. Only the owner can list, read, continue or confirm a session; another principal's id looks the same as an unknown one. An administrator can read other sessions, masked for credentials and recorded, but never continue them.
 - **Stored page text** (history, claim excerpts) can outlive an edit, so it needs `operate`; **server paths** are shown only to `admin`.
 - **MCP.** Connecting needs `read`, each tool call is checked against the sender's key, and a session belongs to the key that opened it.
@@ -3358,6 +3359,14 @@ If the answer text matches a topic pattern (e.g. the word "stale" in the answer 
 
 Hint chips are rendered below each answer and in the empty-state panel before the first question. Clicking a chip populates the text box without auto-submitting.
 
+### Ingest guidance and job follow-up (chat)
+
+A reply can carry a `pre_prompt` in the `done` event; the web UI puts it in the input box. Two cases are added for ingest: a bare "ingest a URL" (`ActionAgent._do_ingest` finds no source) returns the prompt `ingest `, and a query answer that lists sources still to ingest returns `Ingest the missing source: ` (`_build_pre_prompt`, lowest priority, so every existing pre-prompt wins). With `[auth] enforce` on, the missing-source message asks for a URL only.
+
+**Job follow-up.** When an ingest, lint or scaffold reply carries a `job_id`, the `done` event also carries `job_kind`, and the message gets a **Check job** chip that sends `What is the status of job {id}?`. The reply text itself says to ask that question, which works in every client. The web UI follows the job without blocking the input (`useJobFollowUp`): it polls `GET /jobs/{id}`, posts the outcome into the chat when the job ends, and gives up after ten minutes. Job IDs already reported are remembered in the browser so a job is never reported twice, and jobs named in a resumed run are tracked again. Results are not stored on the server.
+
+**Candidate staging.** The ingest job result lists `pages_staged`, the pages written to `wiki/candidates/` rather than live. The chat message separates live pages from staged ones and says lint will not see staged pages until they are promoted. It does not add a chip: the existing **N pages waiting for review** chip carries that, and the count is refreshed when an ingest finishes.
+
 ### Multi-turn Conversation
 
 Each `GET /query/stream` call may include a `session_id` (UUID from `POST /sessions`). When a session_id is present, the HTTP server loads conversation history from `audit.db` (up to `conversation_history_turns` most recent turns, default 5) and passes it to `QueryAgent.run_stream()`.
@@ -3382,6 +3391,10 @@ The left navigation bar in the web UI is driven by `GET /sessions` (returns up t
 **Session restore:** clicking any session root or child turn calls `GET /sessions/{session_id}/messages` to hydrate the full message list, then sets the active `session_id` in the query stream hook so subsequent questions continue the same conversation thread.
 
 **New Run:** the **+ New Run** button calls `POST /sessions` to allocate a fresh `session_id` and resets the chat window to the empty-state hero screen.
+
+**Busy lock.** While an answer is streaming, `ChatWindow` reports it through `onBusyChange` and the sidebar disables New Run and every session and turn button. Selecting either remounts the chat window, whose cleanup aborts the stream, so the output in progress would be lost.
+
+**Read-only runs.** `GET /sessions` includes `mine` on every row: true when the caller may continue the session (the owner, or any caller when enforcement is off), false for another user's run an administrator may only read. The sidebar badges those rows **read only**, and opening one replaces the input with a note and a **Start a new run** button, instead of letting a message fail with `404 Unknown session`.
 
 **API surface:**
 
