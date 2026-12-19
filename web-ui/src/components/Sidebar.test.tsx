@@ -14,10 +14,10 @@ const session = (over: Partial<SessionSummary> = {}): SessionSummary => ({
     turn_count: 3, questions: ["What is a transformer?", "And attention?", "And positional encoding?"], ...over,
 } as SessionSummary);
 
-function show(sessions: SessionSummary[], onSelectSession = vi.fn(), onClose = vi.fn(), onNewRun = vi.fn()) {
+function show(sessions: SessionSummary[], onSelectSession = vi.fn(), onClose = vi.fn(), onNewRun = vi.fn(), busy = false) {
     const view = render(<Sidebar wikiName="w" connected sessions={sessions} activeSessionId={null}
                                  onSelectSession={onSelectSession} onNewRun={onNewRun} resolvedDark
-                                 open={false} onClose={onClose} />);
+                                 open={false} onClose={onClose} busy={busy} />);
     return { onSelectSession, onClose, onNewRun, ...view };
 }
 
@@ -76,5 +76,30 @@ describe("the drawer closes when something is chosen", () => {
         rerender(<Sidebar wikiName="w" connected sessions={[]} activeSessionId={null} onSelectSession={() => {}}
                           onNewRun={() => {}} resolvedDark open onClose={() => {}} />);
         expect(aside.classList.contains("sidebar-open")).toBe(true);
+    });
+});
+
+describe("while the chat is working", () => {
+    it("recent runs and New Run cannot be used, so the running answer is not lost", () => {
+        const { onSelectSession, onNewRun } = show([session()], vi.fn(), vi.fn(), vi.fn(), true);
+        const row = screen.getByRole("button", { name: /What is a transformer\?/ });
+        const fresh = screen.getByRole("button", { name: /New Run/ });
+        expect((row as HTMLButtonElement).disabled).toBe(true);
+        expect((fresh as HTMLButtonElement).disabled).toBe(true);
+        fireEvent.click(row);
+        fireEvent.click(fresh);
+        expect(onSelectSession).not.toHaveBeenCalled();
+        expect(onNewRun).not.toHaveBeenCalled();
+        expect(row.getAttribute("title")).toMatch(/finish/i);
+    });
+
+    it("they work again once it is done", () => {
+        show([session()], vi.fn(), vi.fn(), vi.fn(), false);
+        expect((screen.getByRole("button", { name: /What is a transformer\?/ }) as HTMLButtonElement).disabled).toBe(false);
+    });
+
+    it("marks another person's run as read-only", () => {
+        show([session({ mine: false })]);
+        expect(screen.getByText(/read only/i)).toBeTruthy();
     });
 });

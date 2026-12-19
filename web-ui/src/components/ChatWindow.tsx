@@ -51,6 +51,9 @@ interface Props {
     draftPages?: number;                // waiting for lint; 0 for those who may not run it
     mayReview?: boolean;                // may open the Review tab (staged pages)
     onIngestFinished?: () => void;      // an ingest job ended: staged pages may have appeared
+    readOnly?: boolean;                 // another user's run: read it, cannot continue it
+    onNewRun?: () => void;
+    onBusyChange?: (busy: boolean) => void;   // an answer is running
 }
 
 /** How many of the latest replies are looked at again, after a reload, for jobs left running. */
@@ -64,7 +67,7 @@ export function ChatWindow({
     onScopedEditConfirmDecision,
     resolvedDark,
     waitingForReview = 0, onOpenReview, visible = true, draftPages = 0,
-    mayReview = false, onIngestFinished,
+    mayReview = false, onIngestFinished, readOnly = false, onNewRun, onBusyChange,
 }: Props) {
     // Cross-wiki state — must be declared before useQueryStream so setters are available
     const [crossWikiEnabled, setCrossWikiEnabled] = useState(() => {
@@ -97,6 +100,10 @@ export function ChatWindow({
     );
     const { track } = useJobFollowUp(appendMessage, () => onIngestFinished?.(), mayReview);
     useEffect(() => { trackJob.current = track; }, [track]);
+
+    useEffect(() => { onBusyChange?.(streaming); }, [streaming, onBusyChange]);
+    // Leaving the page or this chat ends the busy state with it.
+    useEffect(() => () => onBusyChange?.(false), [onBusyChange]);
 
     // After a reload the replies come back as text: pick up jobs they started that never reported.
     useEffect(() => {
@@ -329,6 +336,14 @@ export function ChatWindow({
                     </div>
                 </div>
             )}
+            {readOnly ? (
+                <div className="input-dock">
+                    <p className="session-resume-tip">
+                        This run belongs to another user. You can read it, but only its owner can continue it.
+                    </p>
+                    <button className="hint-chip" onClick={onNewRun}>Start a new run</button>
+                </div>
+            ) : (
             <div className="input-dock">
                 {(waitingForReview > 0 || draftPages > 0) && (
                     <div className="hint-chips">
@@ -434,6 +449,7 @@ export function ChatWindow({
                     </p>
                 )}
             </div>
+            )}
         </div>
     );
 }

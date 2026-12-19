@@ -83,6 +83,8 @@ export interface SessionSummary {
     last_active: string;
     turn_count: number;
     questions: string[];
+    /** false: another user's run, which this caller may read but not continue. Absent = continuable. */
+    mine?: boolean;
 }
 
 export interface SessionMessage {

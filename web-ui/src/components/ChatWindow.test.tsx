@@ -190,3 +190,31 @@ describe("ChatWindow: following a job a reply started", () => {
         expect(track).not.toHaveBeenCalled();
     });
 });
+
+describe("ChatWindow: a run the caller cannot continue", () => {
+    const props = { sessionId: "s1", mode: "POWER_USER", hints: ["a hint"], onHints: vi.fn(), wikiName: "w",
+        injectedQuery: null, onInjected: vi.fn(), onQuerySent: vi.fn(), showTip: false, resolvedDark: false,
+        initialMessages: [] };
+
+    it("replaces the question box with a note and a way to start a new run", () => {
+        const onNewRun = vi.fn();
+        render(<ChatWindow {...props} readOnly onNewRun={onNewRun} />);
+        expect(screen.queryByPlaceholderText("Ask your wiki...")).toBeNull();
+        expect(screen.queryByText("a hint")).toBeNull();
+        expect(screen.getByText(/another user/i)).toBeTruthy();
+        fireEvent.click(screen.getByRole("button", { name: /new run/i }));
+        expect(onNewRun).toHaveBeenCalled();
+    });
+
+    it("keeps the question box for a run the caller owns", () => {
+        render(<ChatWindow {...props} />);
+        expect(screen.getByPlaceholderText("Ask your wiki...")).toBeTruthy();
+    });
+
+    it("tells the app when an answer is running", () => {
+        const onBusyChange = vi.fn();
+        streaming = true;
+        render(<ChatWindow {...props} onBusyChange={onBusyChange} />);
+        expect(onBusyChange).toHaveBeenLastCalledWith(true);
+    });
+});
