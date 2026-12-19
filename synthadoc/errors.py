@@ -45,6 +45,7 @@ CFG_DUPLICATE_KEY    = "ERR-CFG-003"   # Duplicate TOML key (e.g. two active "de
 CFG_INVALID_TOML     = "ERR-CFG-004"   # TOML syntax error in config file
 CFG_NO_PROVIDER      = "ERR-CFG-005"   # [agents] section present but every "default =" line is commented out
 CFG_INVALID_AUTH     = "ERR-CFG-006"   # Unknown or wrongly typed setting under [auth]
+CFG_INVALID_TLS      = "ERR-CFG-007"   # Unusable [server] tls_cert / tls_key (half set, not absolute, unreadable, wrong key)
 
 
 class ConfigError(Exception):
