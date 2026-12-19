@@ -65,7 +65,7 @@ export function useJobFollowUp(
                 stop();
                 appendRef.current(
                     `${job.kind[0].toUpperCase()}${job.kind.slice(1)} job \`${job.id}\` is still running. ` +
-                    `Use the **Check job** prompt to see how it is going.`);
+                    `Ask "What is the status of job ${job.id}?" to see how it is going.`);
                 return;
             }
             const next = Math.min(Math.round(delay * 1.5), MAX_DELAY_MS);

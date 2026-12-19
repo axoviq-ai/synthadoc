@@ -1202,7 +1202,7 @@ class ActionAgent(BaseAgent):
             message=(
                 f"Lint job started (`synthadoc lint run{flag_str}`).\n\n"
                 f"**Job ID:** `{job_id}`\n\n"
-                f"Use the **Check job** prompt below to see how it is going."
+                f"Ask \"What is the status of job {job_id}?\" to see how it is going."
             ),
         )
 
@@ -1224,7 +1224,7 @@ class ActionAgent(BaseAgent):
             message=(
                 f"Ingest job started for `{source}`{flag_str}.\n\n"
                 f"**Job ID:** `{job_id}`\n\n"
-                f"Use the **Check job** prompt below to see how it is going."
+                f"Ask \"What is the status of job {job_id}?\" to see how it is going."
             ),
         )
 
@@ -1244,7 +1244,7 @@ class ActionAgent(BaseAgent):
             message=(
                 f"Scaffold job started.\n\n"
                 f"**Job ID:** `{job_id}`\n\n"
-                f"Use the **Check job** prompt below to see how it is going."
+                f"Ask \"What is the status of job {job_id}?\" to see how it is going."
             ),
         )
 
