@@ -3943,3 +3943,48 @@ def test_a_promote_request_matches_the_page_name_whatever_the_case(tmp_path, mon
     monkeypatch.setattr(Path, "is_file",                    # as Linux answers, on any system
                         lambda self: real(self) and self.name in {p.name for p in self.parent.iterdir()})
     assert is_candidate_command("Promote EDVAC", tmp_path) is True
+
+
+# ── ingest guidance and job follow-up (chat) ──────────────────────────────────
+
+async def _done_event(agent, question):
+    done = None
+    async for evt in agent.run_gen(question):
+        if evt["event"] == "done":
+            done = evt["data"]
+    return done
+
+
+@pytest.mark.asyncio
+async def test_run_gen_ingest_without_source_asks_for_it_and_prefills(tmp_path):
+    agent, _ = _make_agent(tmp_path, '{"action": "ingest", "params": {}}')
+    tokens = []
+    done = None
+    async for evt in agent.run_gen("ingest a URL"):
+        if evt["event"] == "token":
+            tokens.append(evt["data"]["text"])
+        if evt["event"] == "done":
+            done = evt["data"]
+    assert "Paste the URL or file path to ingest." in "".join(tokens)
+    assert done["pre_prompt"] == "ingest "
+    assert done["job_id"] is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("extraction,question,kind", [
+    ('{"action": "ingest", "params": {"source": "https://example.com/d"}}', "ingest https://example.com/d", "ingest"),
+    ('{"action": "lint", "params": {}}', "start a lint job", "lint"),
+    ('{"action": "scaffold", "params": {}}', "scaffold the wiki", "scaffold"),
+])
+async def test_run_gen_job_actions_report_job_kind_and_no_cli_hint(tmp_path, extraction, question, kind):
+    agent, _ = _make_agent(tmp_path, extraction)
+    tokens = []
+    done = None
+    async for evt in agent.run_gen(question):
+        if evt["event"] == "token":
+            tokens.append(evt["data"]["text"])
+        if evt["event"] == "done":
+            done = evt["data"]
+    assert done["job_id"]
+    assert done["job_kind"] == kind
+    assert "synthadoc jobs list" not in "".join(tokens)

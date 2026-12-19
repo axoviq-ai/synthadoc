@@ -90,7 +90,9 @@ _MSG_LINT_ALL_CLEAR = (
 _MSG_NO_LIFECYCLE_DATA = (
     "No lifecycle data yet. Run `synthadoc lint run` to initialise lifecycle states."
 )
-_MSG_NO_INGEST_SOURCE = "No source specified. Please provide a URL or file path."
+_MSG_NO_INGEST_SOURCE = "Paste the URL or file path to ingest."
+_INGEST_PREFILL = "ingest "
+_JOB_KINDS = frozenset({"ingest", "lint", "scaffold"})
 _MSG_NO_SCHEDULE_PARAMS = (
     "Could not parse the schedule — please provide the command and time."
 )
@@ -651,6 +653,10 @@ class ActionAgent(BaseAgent):
             "job_id": result.job_id,
             "cacheable": False,
         }
+        if result.job_id and result.action_type in _JOB_KINDS:
+            _done_data["job_kind"] = result.action_type
+        if result.action_type == "ingest" and not result.success and result.message == _MSG_NO_INGEST_SOURCE:
+            _pre_prompt = _INGEST_PREFILL
         if _pre_prompt:
             _done_data["pre_prompt"] = _pre_prompt
         yield {"event": "done", "data": _done_data}
@@ -1196,8 +1202,7 @@ class ActionAgent(BaseAgent):
             message=(
                 f"Lint job started (`synthadoc lint run{flag_str}`).\n\n"
                 f"**Job ID:** `{job_id}`\n\n"
-                f"Check progress with `synthadoc jobs list` or ask "
-                f"\"What is the status of my jobs?\""
+                f"Use the **Check job** prompt below to see how it is going."
             ),
         )
 
@@ -1219,7 +1224,7 @@ class ActionAgent(BaseAgent):
             message=(
                 f"Ingest job started for `{source}`{flag_str}.\n\n"
                 f"**Job ID:** `{job_id}`\n\n"
-                f"Check progress with `synthadoc jobs list`."
+                f"Use the **Check job** prompt below to see how it is going."
             ),
         )
 
@@ -1239,7 +1244,7 @@ class ActionAgent(BaseAgent):
             message=(
                 f"Scaffold job started.\n\n"
                 f"**Job ID:** `{job_id}`\n\n"
-                f"Check progress with `synthadoc jobs list`."
+                f"Use the **Check job** prompt below to see how it is going."
             ),
         )
 
