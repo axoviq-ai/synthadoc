@@ -1291,6 +1291,23 @@ allowed_hosts = ["wiki.example.com"]
 
 Synthadoc refuses requests a browser makes for any other website. A server run directly with `synthadoc serve` on its default address also answers only to `127.0.0.1`, `localhost` and the names listed here.
 
+**HTTPS without a proxy.** A server that requires sign-in (`[auth] enforce = true`) can serve HTTPS itself when you have a certificate your clients already trust. Mount the certificate and its key read-only, then name them in the wiki's `.synthadoc/config.toml`:
+
+```yaml
+    volumes:
+      - ./certs:/certs:ro
+```
+
+```toml
+[server]
+tls_cert = "/certs/fullchain.pem"   # a chain file is fine
+tls_key  = "/certs/privkey.pem"
+```
+
+Both paths are absolute, the key has no passphrase, and the key must not be readable by every user (`chmod 400`, owned by uid 1000; a Docker or Compose secret, which mounts at `/run/secrets`, is accepted as is). The server refuses to start with a message that names the fix otherwise. The published port stays `127.0.0.1:7070:7070` and the container's health check follows the setting. `synthadoc` commands run inside the container keep working. The certificate is read when the server starts, so restart the container after you renew it.
+
+> 🚧 **In progress (v1.6.0):** not yet available; may change before release.
+
 **`allow_external_paths` and reverse proxies:** do **not** set `allow_external_paths = true` (or `SYNTHADOC_ALLOW_EXTERNAL_PATHS=1`) on any instance reachable through a reverse proxy. When a proxy forwards requests to the container over loopback, every remote caller appears to come from `127.0.0.1`. That made the old IP-based guard ineffective; the flag is now a server-side config key precisely to prevent that. Leave it `false` (the default) on any proxy-fronted deployment. It is only safe to enable on a purely local `synthadoc serve` instance where no proxy or loopback bridge exists between the network and the server process.
 
 **URLs on your host or intranet:** inside a container, `localhost` means the container itself, and a host service reached as `host.docker.internal` (or a LAN address) is a private address that the URL guard refuses by default. If you deliberately ingest from such a URL, set `SYNTHADOC_ALLOW_PRIVATE_URLS=1` in the container environment; cloud-metadata addresses and the ports of your wiki servers stay blocked even then.

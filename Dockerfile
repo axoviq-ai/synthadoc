@@ -70,13 +70,13 @@ WORKDIR /wiki
 # Expose the default synthadoc server port.
 EXPOSE 7070
 
-# Health check — /health responds in < 1 s when the server is ready.
-# Polls the port from the wiki's config.toml (falls back to 7070), so wikis
-# installed on 7071, 7072, … report healthy without overriding the check.
+# Health check: /health responds in < 1 s when the server is ready. The script reads the
+# port from the wiki's config.toml (falls back to 7070), so wikis installed on 7071, 7072, ...
+# report healthy without overriding the check, and uses https to 127.0.0.1 when the wiki sets
+# [server] tls_cert (built-in HTTPS). Readable and runnable by uid 1000.
+COPY --chmod=0755 scripts/healthcheck.py /usr/local/bin/synthadoc-healthcheck.py
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-    CMD python -c \
-    "import tomllib, urllib.request; c = tomllib.load(open('/wiki/.synthadoc/config.toml', 'rb')); urllib.request.urlopen('http://localhost:%d/health' % c.get('server', {}).get('port', 7070))" \
-    || exit 1
+    CMD ["python", "/usr/local/bin/synthadoc-healthcheck.py"]
 
 USER synthadoc
 

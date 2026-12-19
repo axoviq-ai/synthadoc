@@ -1,0 +1,42 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 Peter White / axoviq.com
+"""Docker health check: ask the wiki's own server for /health.
+
+Reads the port from the wiki's ``config.toml`` (default 7070). When ``[server] tls_cert`` is
+set the server speaks only HTTPS and its certificate names the public address, so the check
+connects to ``https://127.0.0.1`` without checking the name: the request never leaves the
+container. Standard library only. Exit status 0 is healthy, 1 is not.
+"""
+from __future__ import annotations
+
+import ssl
+import sys
+import tomllib
+import urllib.request
+
+CONFIG = "/wiki/.synthadoc/config.toml"
+
+
+def health_url(config_path: str) -> tuple[str, bool]:
+    """The URL to ask and whether to verify the certificate."""
+    with open(config_path, "rb") as handle:
+        server = tomllib.load(handle).get("server", {})
+    port = int(server.get("port", 7070))
+    if server.get("tls_cert"):
+        return f"https://127.0.0.1:{port}/health", False
+    return f"http://localhost:{port}/health", True
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = sys.argv[1:] if argv is None else argv
+    try:
+        url, verify = health_url(args[0] if args else CONFIG)
+        context = None if verify else ssl._create_unverified_context()   # noqa: SLF001
+        urllib.request.urlopen(url, timeout=4, context=context)
+    except Exception:                                                  # noqa: BLE001
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
