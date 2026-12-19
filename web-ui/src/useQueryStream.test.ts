@@ -11,7 +11,7 @@ vi.mock("./api", () => ({
     streamCrossWikiQuery: vi.fn(),
 }));
 
-import { streamCrossWikiQuery } from "./api";
+import { streamQuery, streamCrossWikiQuery } from "./api";
 
 describe("useQueryStream — cross-wiki operation-blocked response", () => {
     it("tells the caller to leave existing hints alone and pre-fills the question that was asked", async () => {
@@ -56,5 +56,27 @@ describe("useQueryStream — cross-wiki operation-blocked response", () => {
         });
 
         expect(onHints).toHaveBeenCalledWith(["who else worked at Bletchley Park?"], undefined);
+    });
+});
+
+describe("useQueryStream — jobs a chat action started", () => {
+    it("keeps the job on the reply and tells the caller to follow it", async () => {
+        const onJobStarted = vi.fn();
+        vi.mocked(streamQuery).mockImplementation(async (_q, _s, cb: StreamCallbacks) => {
+            cb.onToken("Ingest job started.");
+            cb.onDone([], undefined, { id: "j1", kind: "ingest" });
+        });
+        const { result } = renderHook(() =>
+            useQueryStream("session-1", vi.fn(), [], undefined, undefined, onJobStarted));
+        await act(async () => { await result.current.send("ingest https://x.test"); });
+        const last = result.current.messages[result.current.messages.length - 1];
+        expect(last.job).toEqual({ id: "j1", kind: "ingest" });
+        expect(onJobStarted).toHaveBeenCalledWith({ id: "j1", kind: "ingest" });
+    });
+
+    it("appendMessage adds an assistant message", () => {
+        const { result } = renderHook(() => useQueryStream("session-1", vi.fn()));
+        act(() => result.current.appendMessage("Ingest job `j1` finished."));
+        expect(result.current.messages.at(-1)).toMatchObject({ role: "assistant", text: "Ingest job `j1` finished." });
     });
 });

@@ -58,13 +58,16 @@ export interface ScopedEditConfirmData {
     rationale?: string;
 }
 
+/** A background job a chat action started. */
+export interface JobRef { id: string; kind: string }
+
 export interface StreamCallbacks {
     onToken: (text: string) => void;
     /** The final answer text (citation links resolved); replaces the streamed tokens. */
     onAnswer?: (text: string) => void;
     onCitations: (citations: string[]) => void;
     onGap: (suggestions: string[]) => void;
-    onDone: (nextHints: string[], prePrompt?: string) => void;
+    onDone: (nextHints: string[], prePrompt?: string, job?: JobRef) => void;
     onError: (msg: string) => void;
     onClarify?: (data: ClarifyData) => void;
     onNotice?: (text: string) => void;
@@ -80,6 +83,8 @@ export interface SessionSummary {
     last_active: string;
     turn_count: number;
     questions: string[];
+    /** false: another user's run, which this caller may read but not continue. Absent = continuable. */
+    mine?: boolean;
 }
 
 export interface SessionMessage {
@@ -223,7 +228,9 @@ export function dispatch(event: string, data: Record<string, unknown>, cb: Strea
                 ? (data.next_hints as unknown[]).filter((h): h is string => typeof h === "string")
                 : [];
             const prePrompt = typeof data.pre_prompt === "string" ? data.pre_prompt : undefined;
-            cb.onDone(hints, prePrompt);
+            const job = typeof data.job_id === "string" && data.job_id && typeof data.job_kind === "string"
+                ? { id: data.job_id, kind: data.job_kind } : undefined;
+            cb.onDone(hints, prePrompt, job);
             break;
         }
         case "tool_progress": {

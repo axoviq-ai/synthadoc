@@ -90,7 +90,13 @@ _MSG_LINT_ALL_CLEAR = (
 _MSG_NO_LIFECYCLE_DATA = (
     "No lifecycle data yet. Run `synthadoc lint run` to initialise lifecycle states."
 )
-_MSG_NO_INGEST_SOURCE = "No source specified. Please provide a URL or file path."
+_MSG_NO_INGEST_SOURCE = "Paste the URL or file path to ingest."
+# With sign-in enforced, chat is used from a browser, whose files the server cannot see.
+_MSG_NO_INGEST_URL = "Paste the URL to ingest."
+_MSG_NO_LOCAL_PATH = ("Chat ingests URLs only. To add a file, put it in the wiki's raw "
+                      "sources folder and ingest it from the CLI or the Obsidian plugin.")
+_INGEST_PREFILL = "ingest "
+_JOB_KINDS = frozenset({"ingest", "lint", "scaffold"})
 _MSG_NO_SCHEDULE_PARAMS = (
     "Could not parse the schedule — please provide the command and time."
 )
@@ -651,6 +657,10 @@ class ActionAgent(BaseAgent):
             "job_id": result.job_id,
             "cacheable": False,
         }
+        if result.job_id and result.action_type in _JOB_KINDS:
+            _done_data["job_kind"] = result.action_type
+        if result.action_type == "ingest" and not result.success and result.message in (_MSG_NO_INGEST_SOURCE, _MSG_NO_INGEST_URL):
+            _pre_prompt = _INGEST_PREFILL
         if _pre_prompt:
             _done_data["pre_prompt"] = _pre_prompt
         yield {"event": "done", "data": _done_data}
@@ -1196,16 +1206,21 @@ class ActionAgent(BaseAgent):
             message=(
                 f"Lint job started (`synthadoc lint run{flag_str}`).\n\n"
                 f"**Job ID:** `{job_id}`\n\n"
-                f"Check progress with `synthadoc jobs list` or ask "
-                f"\"What is the status of my jobs?\""
+                f"Ask \"What is the status of job {job_id}?\" to see how it is going."
             ),
         )
 
     async def _do_ingest(self, params: dict) -> ActionResult:
         source = params.get("source", "")
         if not source:
-            return ActionResult(action_type="ingest", success=False,
-                                message=_MSG_NO_INGEST_SOURCE)
+            return ActionResult(
+                action_type="ingest", success=False,
+                message=_MSG_NO_INGEST_URL if self._enforce_on() else _MSG_NO_INGEST_SOURCE)
+        if self._enforce_on():
+            from synthadoc.agents.skill_agent import SkillAgent
+            if SkillAgent().needs_path_resolution(source):
+                return ActionResult(action_type="ingest", success=False,
+                                    message=_MSG_NO_LOCAL_PATH)
         force = bool(params.get("force", False))
         try:
             job_id = await self._orch.ingest(source=source, force=force, owner=self._owner)
@@ -1219,7 +1234,7 @@ class ActionAgent(BaseAgent):
             message=(
                 f"Ingest job started for `{source}`{flag_str}.\n\n"
                 f"**Job ID:** `{job_id}`\n\n"
-                f"Check progress with `synthadoc jobs list`."
+                f"Ask \"What is the status of job {job_id}?\" to see how it is going."
             ),
         )
 
@@ -1239,7 +1254,7 @@ class ActionAgent(BaseAgent):
             message=(
                 f"Scaffold job started.\n\n"
                 f"**Job ID:** `{job_id}`\n\n"
-                f"Check progress with `synthadoc jobs list`."
+                f"Ask \"What is the status of job {job_id}?\" to see how it is going."
             ),
         )
 

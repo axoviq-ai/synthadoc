@@ -21,4 +21,16 @@ describe("dispatch", () => {
         dispatch("answer", {}, cb);
         expect(cb.onAnswer).not.toHaveBeenCalled();
     });
+
+    it("passes the job a chat action started to onDone", () => {
+        const cb = callbacks();
+        dispatch("done", { next_hints: [], job_id: "abc123", job_kind: "ingest" }, cb);
+        expect(cb.onDone).toHaveBeenCalledWith([], undefined, { id: "abc123", kind: "ingest" });
+    });
+
+    it("passes no job when the done event has none", () => {
+        const cb = callbacks();
+        dispatch("done", { next_hints: [] }, cb);
+        expect(cb.onDone).toHaveBeenCalledWith([], undefined, undefined);
+    });
 });

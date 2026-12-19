@@ -2,7 +2,7 @@
 // Copyright (C) 2026 William Johnason / axoviq.com
 
 import { useState, useCallback, useEffect, useRef } from "react";
-import { streamQuery, streamCrossWikiQuery, type ConfirmRequestData, type ScopedEditConfirmData, type CrossWikiCallbacks } from "./api";
+import { streamQuery, streamCrossWikiQuery, type JobRef, type ConfirmRequestData, type ScopedEditConfirmData, type CrossWikiCallbacks } from "./api";
 
 export interface CrossWikiMetaCallbacks {
     onWikisQuerying?: (wikis: string[]) => void;
@@ -19,6 +19,7 @@ export interface Message {
     type?: "clarify" | "notice" | "blocked";
     candidates?: string[];
     action?: string;
+    job?: JobRef;               // the background job this reply started
 }
 
 export function useQueryStream(
@@ -30,6 +31,7 @@ export function useQueryStream(
     initialMessages: Message[] = [],
     onComplete?: () => void,
     crossWikiMeta?: CrossWikiMetaCallbacks,
+    onJobStarted?: (job: JobRef) => void,
 ) {
     const [messages, setMessages] = useState<Message[]>(initialMessages);
     const [streaming, setStreaming] = useState(false);
@@ -45,6 +47,8 @@ export function useQueryStream(
     // Always-current ref for cross-wiki meta callbacks
     const crossWikiMetaRef = useRef<CrossWikiMetaCallbacks | undefined>(undefined);
     crossWikiMetaRef.current = crossWikiMeta;
+    const onJobStartedRef = useRef(onJobStarted);
+    onJobStartedRef.current = onJobStarted;
     // Always-current ref for onComplete so the effect below never has a stale closure
     const onCompleteRef = useRef(onComplete);
     onCompleteRef.current = onComplete;
@@ -131,7 +135,7 @@ export function useQueryStream(
             },
             onCitations: (c: string[]) => { if (!controller.signal.aborted) citations = c; },
             onGap: (s: string[]) => { if (!controller.signal.aborted) gapSuggestions = s; },
-            onDone: (nextHints: string[], prePrompt?: string) => {
+            onDone: (nextHints: string[], prePrompt?: string, job?: JobRef) => {
                 if (controller.signal.aborted) return;
                 cancelFlush(); // final update carries citations + gap, skip the pending token flush
                 setMessages((prev) => {
@@ -144,7 +148,7 @@ export function useQueryStream(
                             text += `\n\n*Cross-wiki search skipped: ${crossWikiSkipReason}*`;
                         }
                         next[next.length - 1] = {
-                            ...last, text, citations, gapSuggestions,
+                            ...last, text, citations, gapSuggestions, job,
                             // Render as an action-required box, not a plain answer,
                             // when the user needs to disable cross-wiki to continue.
                             type: crossWikiSkipReason !== null ? "blocked" : last.type,
@@ -153,6 +157,7 @@ export function useQueryStream(
                     return next;
                 });
                 setProgressLines([]);
+                if (job) onJobStartedRef.current?.(job);
                 if (crossWikiSkipReason !== null) {
                     // The backend never sends next_hints/pre_prompt for a blocked
                     // operation — leave existing hints alone and pre-fill the box
@@ -253,5 +258,9 @@ export function useQueryStream(
         }
     }, [sessionId, onHints]);
 
-    return { messages, streaming, error, send, progressLines, pendingConfirm, setPendingConfirm, pendingScopedConfirm, setPendingScopedConfirm };
+    const appendMessage = useCallback((text: string) => {
+        setMessages((prev) => [...prev, { id: crypto.randomUUID(), role: "assistant", text }]);
+    }, []);
+
+    return { appendMessage, messages, streaming, error, send, progressLines, pendingConfirm, setPendingConfirm, pendingScopedConfirm, setPendingScopedConfirm };
 }

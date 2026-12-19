@@ -52,6 +52,8 @@ export default function App() {
     const { session, hints, updateHints, sessionError, resetSession, resumeSession } = useSession();
     const { sessions, refresh: refreshSessions } = useSessions();
     const [resetKey, setResetKey] = useState(0);
+    const [chatBusy, setChatBusy] = useState(false);          // an answer is running in the chat
+    const [readOnlyRun, setReadOnlyRun] = useState(false);   // the open run is another user's
     const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
     const [initialMessages, setInitialMessages] = useState<Message[]>([]);
     const [activeTab, setActiveTab] = useState<"chat" | "graph" | "review">("chat");
@@ -118,6 +120,7 @@ export default function App() {
         setResetKey((k) => k + 1);
         setInitialMessages([]);
         setActiveSessionId(null);
+        setReadOnlyRun(false);
         setHintLockLeft(0);
         setActiveTab("chat");
         setPendingPrompt(null);
@@ -143,10 +146,11 @@ export default function App() {
         if (hintsResult.status === "fulfilled") updateHints(hintsResult.value);
         setHintLockLeft(0);
         setActiveSessionId(sessionId);
+        setReadOnlyRun(sessions.find((x) => x.session_id === sessionId)?.mine === false);
         setActiveTab("chat");
         setPendingPrompt(null);
         setResetKey((k) => k + 1);
-    }, [resumeSession, updateHints]);
+    }, [resumeSession, updateHints, sessions]);
 
     const handleQuerySent = useCallback(() => {
         refreshSessions();
@@ -197,6 +201,7 @@ export default function App() {
                 connected={!!session}
                 sessions={sessions}
                 activeSessionId={activeSessionId}
+                busy={chatBusy}
                 onSelectSession={handleSelectSession}
                 onNewRun={handleNewRun}
                 resolvedDark={resolvedDark}
@@ -262,6 +267,11 @@ export default function App() {
                         onScopedEditConfirmDecision={handleScopedConfirmDecision}
                         resolvedDark={resolvedDark}
                         waitingForReview={candidates.length}
+                        mayReview={mayReview}
+                        readOnly={readOnlyRun}
+                        onNewRun={handleNewRun}
+                        onBusyChange={setChatBusy}
+                        onIngestFinished={refreshCandidates}
                         draftPages={draftPages}
                         onOpenReview={() => { refreshCandidates(); setActiveTab("review"); }}
                     />

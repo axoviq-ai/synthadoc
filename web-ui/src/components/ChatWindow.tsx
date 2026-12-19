@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 William Johnason / axoviq.com
 
-import { useRef, useEffect, useLayoutEffect, useState, useCallback } from "react";
+import { Fragment, useRef, useEffect, useLayoutEffect, useState, useCallback } from "react";
 import { MessageBubble } from "./MessageBubble";
 import { HintChips } from "./HintChips";
 import { Hero } from "./Hero";
 import { LINT_COMMAND } from "../maintenancePrompt";
 import { useQueryStream } from "../useQueryStream";
 import type { Message } from "../useQueryStream";
+import type { JobRef } from "../api";
+import { useJobFollowUp } from "../useJobFollowUp";
+import { jobsInText } from "../jobFollowUp";
 import { SettingsPopover, readTimeoutSetting, readMaxResultsSetting } from "./SettingsPopover";
 import ToolProgressBlock from "./ToolProgressBlock";
 import ConfirmCard from "./ConfirmCard";
@@ -46,7 +49,15 @@ interface Props {
     onOpenReview?: () => void;
     visible?: boolean;                  // false while another tab is shown
     draftPages?: number;                // waiting for lint; 0 for those who may not run it
+    mayReview?: boolean;                // may open the Review tab (staged pages)
+    onIngestFinished?: () => void;      // an ingest job ended: staged pages may have appeared
+    readOnly?: boolean;                 // another user's run: read it, cannot continue it
+    onNewRun?: () => void;
+    onBusyChange?: (busy: boolean) => void;   // an answer is running
 }
+
+/** How many of the latest replies are looked at again, after a reload, for jobs left running. */
+const RECENT_REPLIES = 5;
 
 export function ChatWindow({
     sessionId, mode, hints, onHints, wikiName,
@@ -56,6 +67,7 @@ export function ChatWindow({
     onScopedEditConfirmDecision,
     resolvedDark,
     waitingForReview = 0, onOpenReview, visible = true, draftPages = 0,
+    mayReview = false, onIngestFinished, readOnly = false, onNewRun, onBusyChange,
 }: Props) {
     // Cross-wiki state — must be declared before useQueryStream so setters are available
     const [crossWikiEnabled, setCrossWikiEnabled] = useState(() => {
@@ -70,7 +82,10 @@ export function ChatWindow({
     const chipText = useRef<string | null>(null);
     const [crossWikiOffline, setCrossWikiOffline] = useState<string[]>([]);
 
-    const { messages, streaming, error, send, progressLines, pendingConfirm, setPendingConfirm, pendingScopedConfirm, setPendingScopedConfirm } = useQueryStream(
+    // useQueryStream is created first and needs to start following a job; the follower needs its
+    // appendMessage. The ref ties the two.
+    const trackJob = useRef<(job: JobRef) => void>(() => {});
+    const { appendMessage, messages, streaming, error, send, progressLines, pendingConfirm, setPendingConfirm, pendingScopedConfirm, setPendingScopedConfirm } = useQueryStream(
         sessionId, onHints, initialMessages, onQuerySent,
         {
             onWikisQuerying: (wikis) => { setCrossWikiBarState("searching"); setCrossWikiWikis(wikis); },
@@ -81,7 +96,21 @@ export function ChatWindow({
             },
             onCrossWikiSkipped: () => { setCrossWikiBarState("idle"); },
         },
+        (job) => trackJob.current(job),
     );
+    const { track } = useJobFollowUp(appendMessage, () => onIngestFinished?.(), mayReview);
+    useEffect(() => { trackJob.current = track; }, [track]);
+
+    useEffect(() => { onBusyChange?.(streaming); }, [streaming, onBusyChange]);
+    // Leaving the page or this chat ends the busy state with it.
+    useEffect(() => () => onBusyChange?.(false), [onBusyChange]);
+
+    // After a reload the replies come back as text: pick up jobs they started that never reported.
+    useEffect(() => {
+        for (const m of initialMessages.slice(-RECENT_REPLIES)) {
+            if (m.role === "assistant") for (const job of jobsInText(m.text)) track(job);
+        }
+    }, []); // eslint-disable-line react-hooks/exhaustive-deps
     const [input, setInput] = useState("");
     const [noCache, setNoCache] = useState(false);
     const [timeoutSeconds, setTimeoutSeconds] = useState(readTimeoutSetting);
@@ -231,13 +260,22 @@ export function ChatWindow({
                                     !m.text
                                 ))
                                 .map((m) => (
-                                    <MessageBubble
-                                        key={m.id}
-                                        msg={m}
-                                        wikiName={wikiName}
-                                        maxResults={maxResults}
-                                        onChipClick={handleChipClick}
-                                    />
+                                    <Fragment key={m.id}>
+                                        <MessageBubble
+                                            msg={m}
+                                            wikiName={wikiName}
+                                            maxResults={maxResults}
+                                            onChipClick={handleChipClick}
+                                        />
+                                        {m.job && (
+                                            <div className="hint-chips">
+                                                <button className="hint-chip"
+                                                        onClick={() => send(`What is the status of job ${m.job!.id}?`, noCache, timeoutSeconds)}>
+                                                    Check job {m.job.id}
+                                                </button>
+                                            </div>
+                                        )}
+                                    </Fragment>
                                 ))
                             }
                         </div>
@@ -298,6 +336,14 @@ export function ChatWindow({
                     </div>
                 </div>
             )}
+            {readOnly ? (
+                <div className="input-dock">
+                    <p className="session-resume-tip">
+                        This run belongs to another user. You can read it, but only its owner can continue it.
+                    </p>
+                    <button className="hint-chip" onClick={onNewRun}>Start a new run</button>
+                </div>
+            ) : (
             <div className="input-dock">
                 {(waitingForReview > 0 || draftPages > 0) && (
                     <div className="hint-chips">
@@ -403,6 +449,7 @@ export function ChatWindow({
                     </p>
                 )}
             </div>
+            )}
         </div>
     );
 }

@@ -20,6 +20,8 @@ function formatRelativeTime(ts: string): string {
     return `${days}d ago`;
 }
 
+const BUSY_TITLE = "Wait for the current answer to finish first, or the answer will be lost";
+
 interface Props {
     wikiName: string;
     connected: boolean;
@@ -30,9 +32,10 @@ interface Props {
     resolvedDark: boolean;
     open: boolean;                       // narrow windows: the sidebar is a drawer
     onClose: () => void;
+    busy?: boolean;                      // an answer is running: leaving the chat would lose it
 }
 
-export function Sidebar({ wikiName, connected, sessions, activeSessionId, onSelectSession, onNewRun, resolvedDark, open, onClose }: Props) {
+export function Sidebar({ wikiName, connected, sessions, activeSessionId, onSelectSession, onNewRun, resolvedDark, open, onClose, busy = false }: Props) {
     const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set());
     const { version } = useAbout();
 
@@ -59,7 +62,8 @@ export function Sidebar({ wikiName, connected, sessions, activeSessionId, onSele
                 <span className="sidebar-brand">Synthadoc</span>
             </div>
 
-            <button className="new-run-btn" onClick={() => { onNewRun(); onClose(); }}>
+            <button className="new-run-btn" disabled={busy} title={busy ? BUSY_TITLE : undefined}
+                    onClick={() => { onNewRun(); onClose(); }}>
                 <span className="new-run-plus">+</span>
                 New Run
             </button>
@@ -93,14 +97,18 @@ export function Sidebar({ wikiName, connected, sessions, activeSessionId, onSele
                                     <button
                                         type="button"
                                         className="session-select"
+                                        disabled={busy}
                                         onClick={() => { onSelectSession(session.session_id, session.mode); onClose(); }}
-                                        title={session.first_q}
+                                        title={busy ? BUSY_TITLE : session.first_q}
                                     >
                                         {!hasChildren && <span className="history-icon"><RunIcon /></span>}
                                         <span className="history-details">
                                             <span className="history-question">{session.first_q}</span>
                                             <span className="history-time">
                                                 {formatRelativeTime(session.last_active)}
+                                                {session.mine === false && (
+                                                    <span className="session-turn-badge">read only</span>
+                                                )}
                                                 {hasChildren && (
                                                     <span className="session-turn-badge">
                                                         {session.turn_count} turns
@@ -122,8 +130,9 @@ export function Sidebar({ wikiName, connected, sessions, activeSessionId, onSele
                                                 <button
                                                     type="button"
                                                     className="session-select"
+                                                    disabled={busy}
                                                     onClick={() => { onSelectSession(session.session_id, session.mode); onClose(); }}
-                                                    title={turn}
+                                                    title={busy ? BUSY_TITLE : turn}
                                                 >
                                                     <span className="session-child-icon">↳</span>
                                                     <span className="session-child-text">{turn}</span>
