@@ -120,7 +120,12 @@ def test_tls11_client_is_refused(pair):
     try:
         _client_context(minimum_version=ssl.TLSVersion.TLSv1_1, maximum_version=ssl.TLSVersion.TLSv1_1)
     except (ValueError, ssl.SSLError):
-        pytest.skip("this OpenSSL cannot be set to offer TLS 1.1")
+        # This OpenSSL cannot even offer TLS 1.1, so no client can be built to try it. The
+        # refusal is then shown by the server's own floor, which decides what it accepts.
+        config = _make_listeners(MagicMock(), _cfg(cert, key), 7070).public.config
+        config.load()
+        assert config.ssl.minimum_version >= ssl.TLSVersion.TLSv1_2
+        return
     with serve_in_thread(_stub_app(), cert=cert, key=key) as port:
         with pytest.raises((ssl.SSLError, ConnectionResetError, OSError)):
             _handshake(port, minimum_version=ssl.TLSVersion.TLSv1_1,
