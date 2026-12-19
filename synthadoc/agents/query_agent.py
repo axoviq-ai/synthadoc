@@ -535,6 +535,15 @@ _NO_BROKEN_CITATIONS_RE = re.compile(
 )
 
 
+_SOURCES_TO_INGEST_RE = re.compile(
+    r"\bnot\s+yet\s+ingested\b|\b(?:still\s+)?(?:needs?\s+)?to\s+be\s+ingested\b|\bsources?\s+to\s+add\b",
+    re.IGNORECASE,
+)
+_NO_SOURCES_TO_INGEST_RE = re.compile(
+    r"\b(?:no|nothing|none|already)\b[^.\n]{0,30}\bto\s+be\s+ingested\b", re.IGNORECASE)
+_INGEST_MISSING_PROMPT = "Ingest the missing source: "
+
+
 def _build_pre_prompt(answer: str) -> str | None:
     """Return a pre_prompt string if the response has an unambiguous next step.
 
@@ -631,6 +640,10 @@ def _build_pre_prompt(answer: str) -> str | None:
                 n = int(raw)
                 word = "citation" if n == 1 else "citations"
                 return f"Fix {n} broken {word} — run the citation resolver?"
+    # Lowest priority: the answer says sources are still to be ingested. Prefill the box so
+    # the user only has to add the URL (a bare "ingest" would ask for it anyway).
+    if _SOURCES_TO_INGEST_RE.search(answer) and not _NO_SOURCES_TO_INGEST_RE.search(answer):
+        return _INGEST_MISSING_PROMPT
     return None
 
 
