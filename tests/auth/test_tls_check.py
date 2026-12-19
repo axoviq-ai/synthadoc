@@ -7,7 +7,6 @@ import asyncio
 import concurrent.futures
 import os
 import stat
-import sys
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
@@ -18,9 +17,6 @@ from synthadoc.auth.tls import (TlsError, certificate_days_left, check_tls,
                                 warn_expiring_certificate, watch_certificate)
 from synthadoc.config import AgentConfig, AgentsConfig, AuthConfig, Config, ServerConfig
 from tests.security.tls_fixtures import make_tls_pair
-
-posix_only = pytest.mark.skipif(sys.platform == "win32", reason="file modes are POSIX")
-
 
 def _cfg(cert="", key="", enforce=True):
     return Config(agents=AgentsConfig(default=AgentConfig(provider="gemini", model="m")),
@@ -68,32 +64,59 @@ def test_missing_file_is_refused(tmp_path):
     _refused(_cfg(cert, tmp_path / "nope.key"), "tls_key", "nope.key")
 
 
-@posix_only
-def test_unreadable_file_is_refused(tmp_path):
+# Each test below uses the real file system where it can honour the case (POSIX modes, symlinks,
+# a user who is not root) and stands the case in otherwise, so none is skipped on any machine.
+def _real_modes() -> bool:
+    return os.name == "posix"
+
+
+def _can_symlink(tmp_path) -> bool:
+    try:
+        (tmp_path / "probe-target").write_text("x")
+        (tmp_path / "probe-link").symlink_to(tmp_path / "probe-target")
+        return True
+    except (OSError, NotImplementedError):
+        return False
+
+
+def test_unreadable_file_is_refused(tmp_path, monkeypatch):
     cert, key = make_tls_pair(tmp_path)
-    key.chmod(0)
-    if os.access(key, os.R_OK):
-        pytest.skip("running as a user who can read anything")
+    if _real_modes():
+        key.chmod(0)
+    if not (_real_modes() and not os.access(key, os.R_OK)):      # Windows, or root: stand in
+        real_open = open
+
+        def deny(path, *a, **k):
+            if str(path) == str(key):
+                raise PermissionError(13, "Permission denied")
+            return real_open(path, *a, **k)
+        monkeypatch.setattr("builtins.open", deny)
     _refused(_cfg(cert, key), "tls_key", "read")
 
 
-@posix_only
-def test_world_readable_key_is_refused(tmp_path):
+def test_world_readable_key_is_refused(tmp_path, monkeypatch):
     cert, key = make_tls_pair(tmp_path, key_mode=0o644)
+    if not _real_modes():
+        _fake_world(monkeypatch, key, mode=0o100644)
     _refused(_cfg(cert, key), "readable")
 
 
-@posix_only
-def test_group_readable_key_is_allowed(tmp_path):
+def test_group_readable_key_is_allowed(tmp_path, monkeypatch):
     cert, key = make_tls_pair(tmp_path, key_mode=0o640)
+    if not _real_modes():
+        _fake_world(monkeypatch, key, mode=0o100640)
     check_tls(_cfg(cert, key))
 
 
-@posix_only
-def test_symlinked_key_is_judged_by_its_target(tmp_path):
+def test_symlinked_key_is_judged_by_its_target(tmp_path, monkeypatch):
     cert, key = make_tls_pair(tmp_path / "real", key_mode=0o644)
-    link = tmp_path / "link.key"
-    link.symlink_to(key)
+    if _real_modes() and _can_symlink(tmp_path):
+        link = tmp_path / "link.key"
+        link.symlink_to(key)
+    else:                                  # no real links or modes here: the link is stood in
+        link = tmp_path / "link.key"
+        link.write_bytes(key.read_bytes())
+        _fake_world(monkeypatch, link, resolved=str(key), mode=0o100644)
     _refused(_cfg(cert, link), "readable")
 
 
