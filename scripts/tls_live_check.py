@@ -25,12 +25,11 @@ import tempfile
 import time
 import urllib.error
 import urllib.request
-import warnings
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO))
-from tests.security.tls_fixtures import make_tls_pair  # noqa: E402
+from tests.security.tls_fixtures import make_tls_pair, tls11_hello_answer  # noqa: E402
 
 PW = "quiet lantern orbit seven"
 FAILED: list[str] = []
@@ -132,18 +131,11 @@ def main() -> int:
             check("a plain-HTTP request to the TLS port fails", False, "it was answered")
         except Exception as exc:
             check("a plain-HTTP request to the TLS port fails", True, type(exc).__name__)
-        try:
-            old = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-            old.check_hostname = False
-            old.verify_mode = ssl.CERT_NONE
-            with warnings.catch_warnings():              # offering TLS 1.1 is the point here
-                warnings.simplefilter("ignore", DeprecationWarning)
-                old.minimum_version = ssl.TLSVersion.TLSv1
-                old.maximum_version = ssl.TLSVersion.TLSv1_1
-            urllib.request.urlopen(f"https://127.0.0.1:{tls_port}/health", timeout=3, context=old)
-            check("TLS 1.1 is refused", False, "it was answered")
-        except (ssl.SSLError, ValueError, urllib.error.URLError, OSError) as exc:
-            check("TLS 1.1 is refused", True, type(exc).__name__)
+        answer = tls11_hello_answer(tls_port)
+        check("TLS 1.1 is refused (a hand-written TLS 1.1 hello gets no ServerHello)",
+              not answer.startswith(b"\x16"), "closed" if not answer else f"alert {answer[:2].hex()}")
+        check("the same hello at TLS 1.2 is answered (the check itself is sound)",
+              tls11_hello_answer(tls_port, version=b"\x03\x03").startswith(b"\x16"))
         context = ssl.create_default_context(cafile=str(cert))
         request = urllib.request.Request(
             f"https://localhost:{tls_port}/auth/login", method="POST",

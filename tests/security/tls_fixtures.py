@@ -117,3 +117,39 @@ def serve_in_thread(app, *, cert: Optional[Path] = None,
     finally:
         server.should_exit = True
         thread.join(timeout=10)
+
+
+def _hello_extensions() -> bytes:
+    """The extensions a real client sends: groups, point formats and signature algorithms. Without
+    them a modern server may close the connection even for a version it accepts."""
+    import struct
+
+    def ext(kind: int, data: bytes) -> bytes:
+        return struct.pack(">HH", kind, len(data)) + data
+    groups = ext(10, struct.pack(">H", 4) + struct.pack(">HH", 0x0017, 0x0018))      # secp256r1, secp384r1
+    points = ext(11, b"\x01\x00")                                                    # uncompressed
+    sigs = ext(13, struct.pack(">H", 8) + struct.pack(">HHHH", 0x0804, 0x0805, 0x0401, 0x0403))
+    block = groups + points + sigs
+    return struct.pack(">H", len(block)) + block
+
+
+def tls11_hello_answer(port: int, host: str = "127.0.0.1", version: bytes = b"\x03\x02") -> bytes:
+    """Send a TLS 1.1 ClientHello written by hand and return what the server answers first
+    (``b""`` when it just closes). Built from bytes so no client is configured to allow an
+    old protocol version. A server that accepts TLS 1.1 answers with a ServerHello (record
+    type 0x16); one that refuses it answers with an alert (0x15) or closes."""
+    import os
+    import struct
+    body = (version + os.urandom(32) + b"\x00"            # version 1.1, random, no session id
+            + struct.pack(">H", 4) + b"\xc0\x2f\xc0\x13"      # ECDHE-RSA-AES128-GCM (1.2 only), ECDHE-RSA-AES128-CBC
+            + b"\x01\x00"                                     # compression: none
+            + _hello_extensions())
+    handshake = b"\x01" + struct.pack(">I", len(body))[1:] + body
+    record = b"\x16\x03\x01" + struct.pack(">H", len(handshake)) + handshake
+    with socket.create_connection((host, port), timeout=5) as raw:
+        raw.sendall(record)
+        raw.settimeout(3)
+        try:
+            return raw.recv(4096)
+        except (socket.timeout, ConnectionResetError, OSError):
+            return b""

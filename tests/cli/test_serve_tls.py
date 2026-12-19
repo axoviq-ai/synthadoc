@@ -17,7 +17,7 @@ from synthadoc.auth.store import AuthStore
 from synthadoc.cli.serve import _auth_startup_notice, _make_listeners
 from synthadoc.config import AgentConfig, AgentsConfig, AuthConfig, Config, ServerConfig
 from synthadoc.integration.http_server import create_app
-from tests.security.tls_fixtures import make_tls_pair, serve_in_thread
+from tests.security.tls_fixtures import tls11_hello_answer, make_tls_pair, serve_in_thread
 
 GOOD = "correct horse battery staple"
 
@@ -115,23 +115,21 @@ def test_same_client_setup_reaches_a_tls12_server(pair):
                           maximum_version=ssl.TLSVersion.TLSv1_2)
 
 
-# Offering TLS 1.1 is the point of this test, so Python's deprecation notice for it is expected.
-@pytest.mark.filterwarnings("ignore:ssl.TLSVersion.TLSv1_1 is deprecated:DeprecationWarning")
 def test_tls11_client_is_refused(pair):
+    """A hand-written TLS 1.1 ClientHello (see tls11_hello_answer) gets no ServerHello."""
     cert, key = pair
-    try:
-        _client_context(minimum_version=ssl.TLSVersion.TLSv1_1, maximum_version=ssl.TLSVersion.TLSv1_1)
-    except (ValueError, ssl.SSLError):
-        # This OpenSSL cannot even offer TLS 1.1, so no client can be built to try it. The
-        # refusal is then shown by the server's own floor, which decides what it accepts.
-        config = _make_listeners(MagicMock(), _cfg(cert, key), 7070).public.config
-        config.load()
-        assert config.ssl.minimum_version >= ssl.TLSVersion.TLSv1_2
-        return
     with serve_in_thread(_stub_app(), cert=cert, key=key) as port:
-        with pytest.raises((ssl.SSLError, ConnectionResetError, OSError)):
-            _handshake(port, minimum_version=ssl.TLSVersion.TLSv1_1,
-                       maximum_version=ssl.TLSVersion.TLSv1_1)
+        answer = tls11_hello_answer(port)
+    assert not answer.startswith(b"\x16"), "the server answered a TLS 1.1 hello with a ServerHello"
+
+
+def test_the_guard_for_that_test_a_tls12_hello_does_get_a_server_hello(pair):
+    """Proves the hello bytes are well formed: the same message with version 1.2 is answered."""
+    cert, key = pair
+    import tests.security.tls_fixtures as fx
+    with serve_in_thread(_stub_app(), cert=cert, key=key) as port:
+        answer = fx.tls11_hello_answer(port, version=b"\x03\x03")
+    assert answer.startswith(b"\x16")
 
 
 def test_plain_http_request_to_the_tls_port_gets_no_http_response(pair):
