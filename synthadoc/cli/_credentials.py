@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from synthadoc.auth import admin_key
-from synthadoc.cli._wiki import LOOPBACK_HOST, url_host
+from synthadoc.cli._wiki import url_host
 from synthadoc.config import Config
 from synthadoc.security.secret_store import SecretStoreError, env_or_file
 
@@ -43,6 +43,7 @@ class Target:
     url: str
     headers: dict[str, str] = field(default_factory=dict, repr=False)   # holds the key
     kind: str = "none"          # "none", "env" or "admin"
+    verify: bool = True         # False only for the literal 127.0.0.1 of a TLS server (see _local)
 
 
 def _env_key() -> str | None:
@@ -84,12 +85,14 @@ def target_for(wiki_root: Path, cfg: Config, *, allow_env: bool = True) -> Targe
     """The URL and headers for a call to this wiki's server. ``allow_env=False`` is for a
     command that visits many wikis (``status --all``): one wiki's API key must not be sent to
     every other wiki's port."""
-    public = f"http://{LOOPBACK_HOST}:{cfg.server.port}"
+    from synthadoc.cli._local import local_server_for
+    local = local_server_for(cfg)
+    public = local.url
     if cfg.auth.enforce is not True:                 # identity, so a mocked config sends nothing
-        return Target(public)
+        return Target(public, verify=local.verify)
     key = _env_key() if allow_env else None
     if key is not None:
-        return Target(public, {"Authorization": f"Bearer {key}"}, "env")
+        return Target(public, {"Authorization": f"Bearer {key}"}, "env", local.verify)
     if str(cfg.server.admin_host).lower() not in _LOOPBACK:
         raise NoCredential("The admin listener is not on a loopback address, so the local admin "
                            "key is not sent to it.")

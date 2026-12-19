@@ -629,12 +629,19 @@ def _wiki_domain(wiki_path: Path) -> str:
 _HEALTH_WAIT_SECONDS = 60.0
 
 
-def _wait_for_health(port: int, timeout: float = _HEALTH_WAIT_SECONDS) -> bool:
+def _entry_tls(entry: dict) -> Optional[bool]:
+    """Whether a registry entry's wiki serves TLS (``None`` when its config cannot be read)."""
+    from synthadoc.cli._local import wiki_uses_tls
+    return wiki_uses_tls(Path(entry["path"])) if entry.get("path") else None
+
+
+def _wait_for_health(port: int, timeout: float = _HEALTH_WAIT_SECONDS,
+                     tls: Optional[bool] = None) -> bool:
     """Poll the server's /health until it answers or ``timeout`` elapses."""
     from synthadoc.cli._wiki import probe_port
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
-        if probe_port(port):
+        if probe_port(port, tls=tls):
             return True
         time.sleep(1.0)
     return False
@@ -675,7 +682,8 @@ def _serve_all(
 
     registry = read_registry_all()
     already_running = {
-        n for n, e in registry.items() if e.get("port") and _probe_port(e["port"])
+        n for n, e in registry.items() if e.get("port") and _probe_port(
+            e["port"], tls=_entry_tls(e))
     }
 
     # Memory is only read when something has to be started: if every wiki is
@@ -722,7 +730,8 @@ def _serve_all(
         if spawned is None:
             continue
         pid, port = spawned
-        if not _wait_for_health(port):
+        from synthadoc.cli._local import wiki_uses_tls
+        if not _wait_for_health(port, tls=wiki_uses_tls(Path(wiki_path))):
             typer.echo(f"  {name}: did not answer on port {port} within "
                        f"{int(_HEALTH_WAIT_SECONDS)}s, continuing", err=True)
         rss = process_memory_mb(pid)

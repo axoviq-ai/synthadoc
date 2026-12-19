@@ -1427,7 +1427,9 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
         result = {}
         for name, entry in reg.items():
             port = entry.get("port")
-            result[name] = {"port": port, "running": probe_port(port) if port else False}
+            from synthadoc.cli._local import wiki_uses_tls
+            tls = wiki_uses_tls(Path(entry["path"])) if entry.get("path") else None
+            result[name] = {"port": port, "running": probe_port(port, tls=tls) if port else False}
         return JSONResponse(content={"wikis": result}, headers=_NO_STORE)
 
     @app.get("/config")

@@ -69,14 +69,12 @@ def peer_base_url(entry: dict) -> str:
     return f"http://{url_host(host)}:{port}"
 
 
-def probe_port(port: int, timeout: float = 1.0) -> bool:
-    """Return True if the synthadoc server at the given port responds to /health."""
-    try:
-        import httpx
-        httpx.get(f"http://{LOOPBACK_HOST}:{port}/health", timeout=timeout, trust_env=False)
-        return True
-    except Exception:
-        return False
+def probe_port(port: int, timeout: float = 1.0, tls: bool | None = None) -> bool:
+    """Return True if the synthadoc server at the given port responds to /health. Pass *tls*
+    when the wiki's config is known (it avoids a plain request to a TLS port); ``None`` tries
+    plain HTTP and then HTTPS."""
+    from synthadoc.cli._local import probe_loopback
+    return probe_loopback(port, timeout, tls=tls)
 
 
 def _docker_wiki_hint(wiki_name: str, *, known_root: Path | None = None,

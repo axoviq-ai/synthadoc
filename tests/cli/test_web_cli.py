@@ -11,7 +11,9 @@ runner = CliRunner()
 
 
 def _patch_server_url(url="http://127.0.0.1:7777"):
-    return patch("synthadoc.cli._http.server_url", return_value=url)
+    from synthadoc.cli._local import LocalServer
+    return patch("synthadoc.cli._http.server_local",
+                 return_value=(LocalServer(url, not url.startswith("https://")), None))
 
 
 def _patch_resolve_wiki():
@@ -29,6 +31,18 @@ def test_web_cmd_no_browser_prints_url():
         result = runner.invoke(app, ["web", "-w", "my-wiki", "--no-browser"])
     assert "http://127.0.0.1:7777/app" in result.output
     assert "(--no-browser" in result.output
+
+
+def test_web_cmd_with_tls_checks_the_server_unverified_and_says_which_name_to_use():
+    """The server's certificate names the public address, not 127.0.0.1: the readiness check
+    skips the name check for that literal address and the user is told what to open."""
+    mock = MagicMock(return_value=MagicMock(status_code=200))
+    with _patch_resolve_wiki(), _patch_server_url("https://127.0.0.1:7777"), \
+         patch("synthadoc.cli.web.httpx.get", mock):
+        result = runner.invoke(app, ["web", "-w", "my-wiki", "--no-browser"])
+    assert mock.call_args.kwargs["verify"] is False
+    assert "https://127.0.0.1:7777/app" in result.output
+    assert "certificate" in result.output.lower()
 
 
 def test_web_cmd_opens_browser_by_default():
