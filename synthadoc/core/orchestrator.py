@@ -380,6 +380,7 @@ class Orchestrator:
                 "pages_created": result.pages_created,
                 "pages_updated": result.pages_updated,
                 "pages_flagged": result.pages_flagged,
+                "pages_staged": result.pages_staged,
                 "child_sources_enqueued": len(result.child_sources),
                 "child_job_ids": child_ids,
                 "tokens_used": result.tokens_used,

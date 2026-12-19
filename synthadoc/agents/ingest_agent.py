@@ -45,6 +45,7 @@ class IngestResult:
     pages_created: list[str] = field(default_factory=list)
     pages_updated: list[str] = field(default_factory=list)
     pages_flagged: list[str] = field(default_factory=list)
+    pages_staged: list[str] = field(default_factory=list)  # subset of created/updated now in candidates/
     child_sources: list[str] = field(default_factory=list)
     tokens_used: int = 0
     input_tokens: int = 0
@@ -1478,6 +1479,7 @@ class IngestAgent(BaseAgent):
                     citations = _updated_citations
                 if staged:
                     logger.info("ingest: staged update to candidates slug=%s source=%s", target, source[:80])
+                    result.pages_staged.append(target)
                 else:
                     logger.info("ingest: updated page slug=%s source=%s", target, source[:80])
                     _any_live_write = True
@@ -1520,6 +1522,7 @@ class IngestAgent(BaseAgent):
                         citations = _updated_citations
                     if staged:
                         logger.info("ingest: staged update to candidates slug=%s source=%s", slug, source[:80])
+                        result.pages_staged.append(slug)
                     else:
                         logger.info("ingest: updated existing page slug=%s source=%s", slug, source[:80])
                         _any_live_write = True
@@ -1577,6 +1580,7 @@ class IngestAgent(BaseAgent):
                         cand_dir.mkdir(exist_ok=True)
                         _WS(cand_dir).write_page(slug, new_page)
                         logger.info("ingest: staged to candidates slug=%s source=%s", slug, source[:80])
+                        result.pages_staged.append(slug)
                         result.pages_created.append(slug)
                         final_slug = slug
                     else:

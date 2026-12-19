@@ -3043,3 +3043,32 @@ async def test_force_reingest_contradicted_page_does_full_rebuild(tmp_wiki, cach
     assert "contradiction:" not in (page.content or "")
     # The raw source sentence must not be appended as a raw `## From hopper.txt` section
     assert "## From hopper.txt" not in (page.content or "")
+
+
+# ── pages_staged reporting ───────────────────────────────────────────────────
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("policy,expect_staged", [("all", True), ("off", False)])
+async def test_new_page_reported_in_pages_staged_only_when_staged(
+        tmp_wiki, mock_provider, cache, policy, expect_staged):
+    from unittest.mock import MagicMock
+    from synthadoc.config import IngestConfig
+    store = WikiStorage(tmp_wiki / "wiki")
+    search = HybridSearch(store, tmp_wiki / ".synthadoc" / "embeddings.db")
+    log = LogWriter(tmp_wiki / "wiki" / "log.md")
+    audit = AuditDB(tmp_wiki / ".synthadoc" / "audit.db")
+    await audit.init()
+    source = tmp_wiki / "raw_sources" / "stage.md"
+    source.write_text("# AI Safety\nAlignment is important.", encoding="utf-8")
+    cfg = MagicMock()
+    cfg.ingest = IngestConfig(staging_policy=policy)
+    cfg.agents.llm_timeout_seconds = 0
+    agent = IngestAgent(provider=mock_provider, store=store, search=search,
+                        log_writer=log, audit_db=audit, cache=cache, max_pages=15,
+                        wiki_root=tmp_wiki, cfg=cfg)
+    result = await agent.run(str(source))
+    assert result.pages_created
+    if expect_staged:
+        assert result.pages_staged == result.pages_created
+    else:
+        assert result.pages_staged == []
