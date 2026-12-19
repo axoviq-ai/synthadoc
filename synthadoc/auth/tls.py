@@ -22,6 +22,14 @@ from typing import Awaitable, Callable, Optional
 
 logger = logging.getLogger(__name__)
 
+# TLS 1.2 suites the server offers (TLS 1.3 suites are separate and all fine). uvicorn's own
+# default, "TLSv1", leaves TLS 1.2 with CBC-SHA1 suites and even enables NULL-encryption and
+# anonymous ones, which a custom client could choose and send in the clear. These are the
+# forward-secret AEAD suites every current client supports (Mozilla "intermediate" without DHE).
+SERVER_CIPHERS = ("ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:"
+                  "ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:"
+                  "ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305")
+
 _IS_POSIX = os.name == "posix"
 WARN_WITHIN_DAYS = 14
 _DAY = 86400

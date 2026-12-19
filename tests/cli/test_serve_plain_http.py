@@ -41,6 +41,21 @@ def test_the_opt_out_allows_it():
     assert plain_http_refusal(_cfg(host="0.0.0.0", allow=True)) is None
 
 
+def _tls_cfg(**kw):
+    cfg = _cfg(**kw)
+    cfg.server.tls_cert, cfg.server.tls_key = "/certs/a.pem", "/certs/a.key"
+    return cfg
+
+
+def test_tls_satisfies_the_refusal_for_a_wide_public_bind():
+    assert plain_http_refusal(_tls_cfg(host="0.0.0.0")) is None
+
+
+def test_tls_does_not_excuse_a_wide_admin_host():
+    text = plain_http_refusal(_tls_cfg(host="0.0.0.0", admin_host="0.0.0.0"))
+    assert text and "0.0.0.0" in text
+
+
 def test_startup_exits_with_the_error_and_names_no_secret(capsys, tmp_path):
     with pytest.raises(typer.Exit) as raised:
         _auth_startup_notice(_cfg(host="0.0.0.0"), tmp_path, "w", False)

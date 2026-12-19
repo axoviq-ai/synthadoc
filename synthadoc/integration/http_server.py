@@ -1216,6 +1216,12 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
         if cfg.auth.enforce:
             from synthadoc.auth import key_age
             key_watch = asyncio.create_task(key_age.watch_expiring_keys(wiki_root))
+        # Warns daily when the TLS certificate is close to its end: the server reads it only at
+        # start, so a renewal needs a restart.
+        cert_watch = None
+        if cfg.server.tls_cert:
+            from synthadoc.auth import tls as _tls
+            cert_watch = asyncio.create_task(_tls.watch_certificate(cfg))
 
         try:
             yield
@@ -1227,11 +1233,15 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
                 retract_backfill.cancel()
             if key_watch is not None:
                 key_watch.cancel()
+            if cert_watch is not None:
+                cert_watch.cancel()
             tasks_to_await = [worker, scheduler, scan_loop]
             if retract_backfill:
                 tasks_to_await.append(retract_backfill)
             if key_watch is not None:
                 tasks_to_await.append(key_watch)
+            if cert_watch is not None:
+                tasks_to_await.append(cert_watch)
             try:
                 await asyncio.wait_for(
                     asyncio.gather(*tasks_to_await, return_exceptions=True),

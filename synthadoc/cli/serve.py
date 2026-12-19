@@ -285,9 +285,15 @@ def _make_listeners(http_app, cfg, port: int, *, admin_wanted: Optional[bool] = 
     # ``proxy_headers=False``: uvicorn would otherwise rewrite the client address (and scheme)
     # from X-Forwarded-* for any 127.0.0.1 peer whatever the Host, or for any peer when
     # FORWARDED_ALLOW_IPS is set. ``client_address`` and ``request_is_https`` are the only judges.
+    # Built-in HTTPS is for the public listener only; the admin one stays plain loopback HTTP.
+    # uvicorn's context already refuses anything below TLS 1.2 and we replace its weak default
+    # cipher list (both pinned by tests).
+    from synthadoc.auth.tls import SERVER_CIPHERS
+    tls = ({"ssl_certfile": cfg.server.tls_cert, "ssl_keyfile": cfg.server.tls_key,
+            "ssl_ciphers": SERVER_CIPHERS} if cfg.server.tls_cert else {})
     public = _make_server(uvicorn.Config(ListenerMark(http_app, "public"), host=cfg.server.host,
                                          port=port, log_level="warning", log_config=None,
-                                         proxy_headers=False))
+                                         proxy_headers=False, **tls))
     wanted = cfg.auth.enforce if admin_wanted is None else admin_wanted
     admin = None
     if wanted:
@@ -393,7 +399,9 @@ def plain_http_refusal(cfg) -> Optional[str]:
     """
     if not cfg.auth.enforce or cfg.server.allow_plain_http:
         return None
-    wide = [h for h in (cfg.server.host, cfg.server.admin_host) if not _is_loopback_bind(h)]
+    # With built-in HTTPS the public bind is encrypted; only the admin listener can be plain.
+    hosts = (cfg.server.admin_host,) if cfg.server.tls_cert else (cfg.server.host, cfg.server.admin_host)
+    wide = [h for h in hosts if not _is_loopback_bind(h)]
     if not wide:
         return None
     return (
@@ -409,19 +417,28 @@ def _auth_startup_notice(cfg, root: Path, wiki: str, mcp_only: bool) -> None:
     """What the operator should know about who can reach this server. Writes to stderr only:
     in MCP stdio mode stdout carries the protocol."""
     enforce = cfg.auth.enforce and not mcp_only       # stdio has no HTTP surface to protect
+    tls_on = bool(cfg.server.tls_cert) and not mcp_only
+    if tls_on:
+        from synthadoc.auth import tls as _tls
+        try:
+            _tls.check_tls(cfg)
+        except _tls.TlsError as exc:
+            E.cli_error(E.CFG_INVALID_TLS, exc.message, exc.hint)
+        _tls.warn_expiring_certificate(cfg)
     refusal = plain_http_refusal(cfg) if enforce else None
     if refusal is not None:
         typer.echo(f"Error: {refusal}", err=True)
         raise typer.Exit(1)
-    if enforce and cfg.server.allow_plain_http and not (
-            _is_loopback_bind(cfg.server.host) and _is_loopback_bind(cfg.server.admin_host)):
+    plain_hosts = (cfg.server.admin_host,) if tls_on else (cfg.server.host, cfg.server.admin_host)
+    if enforce and cfg.server.allow_plain_http and not all(_is_loopback_bind(h) for h in plain_hosts):
         typer.echo(
             "WARNING: plain HTTP beyond loopback is allowed ([server] allow_plain_http).\n"
             "  Keys, passwords and session cookies cross the network readable. Use this only in a\n"
             "  lab, or in Docker behind a published loopback port; otherwise put a TLS proxy in front.",
             err=True)
     # With the opt-out the loud warning above already says it; do not say it twice.
-    if cfg.server.host not in _LOOPBACK_ADDRS and not (enforce and cfg.server.allow_plain_http):
+    if (cfg.server.host not in _LOOPBACK_ADDRS and not tls_on
+            and not (enforce and cfg.server.allow_plain_http)):
         advice = (
             "The connection is plain HTTP, so API keys cross the network readable. Put a TLS\n"
             "proxy in front before exposing it."

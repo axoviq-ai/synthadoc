@@ -97,11 +97,13 @@ def serve_in_thread(app, *, cert: Optional[Path] = None,
     """Run *app* on a free ``127.0.0.1`` port in a background thread, over TLS when *cert* and
     *key* are given. Yields the port once the server accepts connections; stops it on exit."""
     import uvicorn
+    from synthadoc.auth.tls import SERVER_CIPHERS      # what `serve` itself sets
     port = free_port()
     config = uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning", log_config=None,
                             proxy_headers=False,
                             ssl_certfile=str(cert) if cert else None,
-                            ssl_keyfile=str(key) if key else None)
+                            ssl_keyfile=str(key) if key else None,
+                            **({"ssl_ciphers": SERVER_CIPHERS} if cert else {}))
     server = uvicorn.Server(config)
     thread = threading.Thread(target=server.run, daemon=True)
     thread.start()
