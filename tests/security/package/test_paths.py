@@ -634,18 +634,44 @@ def test_read_wiki_id_of_an_unreadable_file_is_none(wiki, monkeypatch):
     assert P.read_wiki_id(wiki) == wid
 
 
-@pytest.mark.skipif(sys.platform != "win32", reason="Windows access lists")
+def _windows_acl_layer(monkeypatch, check_results):
+    """Make _ensure_private_dir take its Windows branch on any OS.
+
+    On Windows the real access-list calls are used. Elsewhere the access-list layer is
+    replaced with a stand-in that always succeeds, so the retry logic itself, which is
+    plain Python, is exercised the same way. Returns the real (or stand-in) check.
+    """
+    monkeypatch.setattr(P.time, "sleep", lambda _s: None)
+    if sys.platform == "win32":
+        real = P._private_ok_windows
+    else:
+        from synthadoc.security import _winacl
+        monkeypatch.setattr(P, "_WINDOWS", True)
+        monkeypatch.setattr(_winacl, "restrict_to_current_user", lambda _p: None)
+        real = lambda _p: True                                  # noqa: E731
+    calls = []
+
+    def scripted(path):
+        calls.append(path)
+        n = len(calls)
+        return False if n <= check_results else real(path)
+
+    monkeypatch.setattr(P, "_private_ok_windows", scripted)
+    return real, calls
+
+
 def test_private_dir_tolerates_a_check_made_while_another_process_rewrites_the_acl(
         tmp_path, monkeypatch):
     """Processes meeting at a new folder all rewrite its access list; a check made
     mid-write can fail once. That must be retried, not reported as a broken folder."""
-    real, calls = P._private_ok_windows, []
-
-    def flaky(path):
-        calls.append(path)
-        return False if len(calls) <= 3 else real(path)    # 1 initial + 2 after restrict
-
-    monkeypatch.setattr(P, "_private_ok_windows", flaky)
+    real, calls = _windows_acl_layer(monkeypatch, check_results=3)   # 1 initial + 2 after restrict
     target = tmp_path / "area"
     assert P._ensure_private_dir(target) == target
+    assert len(calls) == 4                                      # failed three times, passed the fourth
     assert real(target)
+
+
+def test_private_dir_gives_up_when_the_acl_never_verifies(tmp_path, monkeypatch):
+    _windows_acl_layer(monkeypatch, check_results=10_000)
+    with pytest.raises(P.SecretPathError):
+        P._ensure_private_dir(tmp_path / "area")
