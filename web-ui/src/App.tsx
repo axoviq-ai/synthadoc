@@ -262,6 +262,8 @@ export default function App() {
                         onScopedEditConfirmDecision={handleScopedConfirmDecision}
                         resolvedDark={resolvedDark}
                         waitingForReview={candidates.length}
+                        mayReview={mayReview}
+                        onIngestFinished={refreshCandidates}
                         draftPages={draftPages}
                         onOpenReview={() => { refreshCandidates(); setActiveTab("review"); }}
                     />

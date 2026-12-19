@@ -6,10 +6,15 @@ import { render, screen, fireEvent, cleanup } from "@testing-library/react";
 
 const send = vi.fn();
 let streaming = false;
-let messages: { role: string; content: string }[] = [];
+let messages: { id?: string; role: string; content?: string; text?: string; job?: { id: string; kind: string } }[] = [];
+let onJobStartedArg: ((job: { id: string; kind: string }) => void) | undefined;
+const track = vi.fn();
+vi.mock("../useJobFollowUp", () => ({ useJobFollowUp: () => ({ track }) }));
 const lines: never[] = [];        // the same list each render, as the real hook gives
 vi.mock("../useQueryStream", () => ({
-    useQueryStream: () => ({
+    useQueryStream: (...args: unknown[]) => ({
+        appendMessage: vi.fn(),
+        ...(onJobStartedArg = args[5] as typeof onJobStartedArg, {}),
         messages, streaming, error: null, send,
         progressLines: lines, pendingConfirm: null, setPendingConfirm: vi.fn(),
     }),
@@ -17,7 +22,7 @@ vi.mock("../useQueryStream", () => ({
 
 import { ChatWindow } from "./ChatWindow";
 
-afterEach(() => { cleanup(); send.mockClear(); streaming = false; messages = []; });
+afterEach(() => { cleanup(); send.mockClear(); track.mockClear(); streaming = false; messages = []; });
 
 function renderChat(onOwnQuestion: () => void) {
     render(<ChatWindow sessionId="s1" mode="POWER_USER" hints={["Who is Grace Hopper and what are they known for?"]}
@@ -152,5 +157,36 @@ describe("ChatWindow: returning from another tab", () => {
         view.rerender(chat(false));
         view.rerender(chat(true));
         expect(box.scrollTop).toBe(100);
+    });
+});
+
+describe("ChatWindow: following a job a reply started", () => {
+    const props = { sessionId: "s1", mode: "POWER_USER", hints: [], onHints: vi.fn(), wikiName: "w",
+        injectedQuery: null, onInjected: vi.fn(), onQuerySent: vi.fn(), showTip: false, resolvedDark: false };
+
+    it("offers a Check job chip under the reply, which asks for the job's status", () => {
+        messages = [{ id: "m1", role: "assistant", text: "Ingest job started.", job: { id: "j1", kind: "ingest" } }];
+        render(<ChatWindow {...props} initialMessages={[]} />);
+        fireEvent.click(screen.getByText("Check job j1"));
+        expect(send).toHaveBeenCalledWith("What is the status of job j1?",
+                                          expect.anything(), expect.anything());
+    });
+
+    it("follows a job the stream reports", () => {
+        render(<ChatWindow {...props} initialMessages={[]} />);
+        onJobStartedArg?.({ id: "j9", kind: "lint" });
+        expect(track).toHaveBeenCalledWith({ id: "j9", kind: "lint" });
+    });
+
+    it("follows unfinished jobs from earlier replies after a reload", () => {
+        const earlier = [{ id: "m0", role: "assistant" as const,
+            text: "Ingest job started for `x`.\n\n**Job ID:** `abc123`\n\nUse it." }];
+        render(<ChatWindow {...props} initialMessages={earlier} />);
+        expect(track).toHaveBeenCalledWith({ id: "abc123", kind: "ingest" });
+    });
+
+    it("follows nothing on a reload when no earlier reply started a job", () => {
+        render(<ChatWindow {...props} initialMessages={[{ id: "m0", role: "assistant", text: "Hello" }]} />);
+        expect(track).not.toHaveBeenCalled();
     });
 });
