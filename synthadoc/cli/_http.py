@@ -27,7 +27,7 @@ def server_url(wiki: str) -> str:
 def server_local(wiki: str):
     """Return (LocalServer, config): the base URL and the ``verify`` value that go with it."""
     from synthadoc.cli._local import local_server_for
-    url, cfg = _server_info(wiki)
+    _url, cfg = _server_info(wiki)
     return local_server_for(cfg), cfg
 
 

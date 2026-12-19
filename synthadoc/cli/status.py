@@ -45,6 +45,9 @@ def render_status_all(registry: dict) -> None:
         port = entry.get("port") or _port_from_config(entry.get("path", ""), name)
         tls = wiki_uses_tls(_P(entry["path"])) if entry.get("path") else None
         if port and probe_port(port, tls=tls):
+            if tls is None:                               # config unreadable: use what answered
+                from synthadoc.cli._local import probe_scheme
+                tls = probe_scheme(port)
             try:
                 import httpx
                 from pathlib import Path as _Path

@@ -90,7 +90,7 @@ def test_status_all_goes_straight_to_the_server(net, tmp_path):
     from synthadoc.cli.status import render_status_all
     port, at_wiki, at_proxy = net
     render_status_all({"w": {"port": port, "path": str(tmp_path)}})
-    assert at_proxy == [] and len(at_wiki) == 2          # the probe, then /status
+    assert at_proxy == [] and len(at_wiki) == 3          # probe, scheme check (config unreadable here), /status
 
 
 def test_export_goes_straight_to_the_server(net):

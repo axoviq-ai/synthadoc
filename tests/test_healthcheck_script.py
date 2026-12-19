@@ -93,3 +93,8 @@ def test_dockerfile_copies_the_script_and_uses_it():
     health = re.search(r"HEALTHCHECK(?:[^\n]*\\\n)*[^\n]*", final).group(0)   # with its continuation lines
     assert "healthcheck" in health and "tomllib" not in health
     assert "scripts/" not in (ROOT / ".dockerignore").read_text(encoding="utf-8")
+
+
+def test_a_blank_tls_cert_is_plain(tmp_path):
+    body = '[server]\nport = 7072\ntls_cert = "  "\n'
+    assert _load().health_url(_config(tmp_path, body)) == ("http://localhost:7072/health", True)

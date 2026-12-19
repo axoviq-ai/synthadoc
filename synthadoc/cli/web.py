@@ -31,7 +31,7 @@ def web_cmd(
     local, _cfg = server_local(wiki)
     base = local.url
     try:
-        httpx.get(f"{base}/", timeout=2, verify=local.verify)
+        httpx.get(f"{base}/", timeout=2, verify=local.verify, trust_env=False)
     except httpx.ConnectError:
         _no_server(wiki)
     except httpx.RequestError:

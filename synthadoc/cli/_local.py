@@ -38,6 +38,9 @@ class LocalUrl(str):
         obj.verify = verify
         return obj
 
+    def __getnewargs__(self):                    # copy and pickle rebuild through __new__
+        return (str(self), self.verify)
+
 
 def verify_for(url: str) -> bool:
     """The ``verify=`` value for a call to *url*: relaxed only for a :class:`LocalUrl`."""
@@ -61,21 +64,28 @@ def wiki_uses_tls(wiki_root: Path) -> Optional[bool]:
     try:
         with open(Path(wiki_root) / ".synthadoc" / "config.toml", "rb") as handle:
             server = tomllib.load(handle).get("server", {})
-        return bool(server.get("tls_cert"))
+        cert = server.get("tls_cert")
+        return isinstance(cert, str) and bool(cert.strip())      # as the server reads it
     except Exception:                                    # noqa: BLE001 - unknown, not an error
         return None
+
+
+def probe_scheme(port: int, timeout: float = 1.0, *, tls: Optional[bool] = None) -> Optional[bool]:
+    """``True`` if a synthadoc server answers ``/health`` over TLS on ``127.0.0.1:port``,
+    ``False`` if over plain HTTP, ``None`` if nothing answers. See :func:`probe_loopback`."""
+    import httpx
+    for use_tls in ((tls,) if tls is not None else (False, True)):
+        server = local_server(port, use_tls)
+        try:
+            httpx.get(f"{server.url}/health", timeout=timeout, trust_env=False, verify=server.verify)
+            return use_tls
+        except Exception:                                # noqa: BLE001 - any failure is "no"
+            continue
+    return None
 
 
 def probe_loopback(port: int, timeout: float = 1.0, *, tls: Optional[bool] = None) -> bool:
     """True if a synthadoc server answers ``/health`` on ``127.0.0.1:port``. No credential is
     sent. With *tls* known only that scheme is tried; unknown (``None``) tries plain HTTP and
     then HTTPS, so a wiki whose config cannot be read is still found."""
-    import httpx
-    for use_tls in ((tls,) if tls is not None else (False, True)):
-        server = local_server(port, use_tls)
-        try:
-            httpx.get(f"{server.url}/health", timeout=timeout, trust_env=False, verify=server.verify)
-            return True
-        except Exception:                                # noqa: BLE001 - any failure means "no"
-            continue
-    return False
+    return probe_scheme(port, timeout, tls=tls) is not None

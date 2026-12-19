@@ -22,7 +22,8 @@ def health_url(config_path: str) -> tuple[str, bool]:
     with open(config_path, "rb") as handle:
         server = tomllib.load(handle).get("server", {})
     port = int(server.get("port", 7070))
-    if server.get("tls_cert"):
+    cert = server.get("tls_cert")
+    if isinstance(cert, str) and cert.strip():
         return f"https://127.0.0.1:{port}/health", False
     return f"http://localhost:{port}/health", True
 

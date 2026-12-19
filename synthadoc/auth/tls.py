@@ -74,7 +74,6 @@ def _key_mode_problem(key: str) -> Optional[str]:
 
 def check_tls(cfg) -> None:
     """Return silently when TLS is off or usable; raise :class:`TlsError` otherwise."""
-    from synthadoc.errors import CFG_INVALID_TLS  # noqa: F401  (the code the caller reports)
     cert, key = cfg.server.tls_cert, cfg.server.tls_key
     if not cert and not key:
         return

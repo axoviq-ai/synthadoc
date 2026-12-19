@@ -172,3 +172,56 @@ def test_status_all_lists_a_tls_wiki_as_running(tls_wiki, capsys):
     render_status_all({"w": {"port": tls_wiki.port, "path": str(tls_wiki.root)}})
     line = [l for l in capsys.readouterr().out.splitlines() if l.startswith("w ")][0]
     assert "running" in line and "3" in line
+
+
+# ── small hardening found in review ───────────────────────────────────────────────────────
+def test_local_url_survives_copy_and_pickle():
+    import copy
+    import pickle
+    from synthadoc.cli._local import LocalUrl, verify_for
+    url = LocalUrl("https://127.0.0.1:7070", False)
+    for clone in (copy.copy(url), copy.deepcopy(url), pickle.loads(pickle.dumps(url))):
+        assert clone == url and verify_for(clone) is False
+
+
+def test_a_blank_tls_cert_means_plain_like_the_server_reads_it(tmp_path):
+    root = tmp_path / "w"
+    (root / ".synthadoc").mkdir(parents=True)
+    (root / ".synthadoc" / "config.toml").write_text('[server]\ntls_cert = "   "\n', encoding="utf-8")
+    assert wiki_uses_tls(root) is False
+
+
+def test_probe_scheme_says_which_scheme_answered(tmp_path):
+    from synthadoc.cli._local import probe_scheme
+    cert, key = make_tls_pair(tmp_path)
+    with serve_in_thread(_app(), cert=cert, key=key) as tls_port:
+        assert probe_scheme(tls_port) is True
+    with serve_in_thread(_app()) as plain_port:
+        assert probe_scheme(plain_port) is False
+    from tests.security.tls_fixtures import free_port
+    assert probe_scheme(free_port(), timeout=0.3) is None
+
+
+def test_status_all_with_an_unreadable_config_still_shows_a_tls_server_running(tmp_path, monkeypatch, capsys):
+    from synthadoc.cli.status import render_status_all
+    cert, key = make_tls_pair(tmp_path / "t")
+    root = tmp_path / "w"
+    root.mkdir()                                          # no .synthadoc/config.toml: scheme unknown
+    _app.root = root
+    with serve_in_thread(_app(), cert=cert, key=key) as port:
+        render_status_all({"w": {"path": str(root), "port": port}})
+    out = capsys.readouterr().out
+    row = next(line for line in out.splitlines() if line.startswith("w "))
+    assert row.split()[2] == "running" and row.split()[3] == "3"   # pages came from /status over https
+
+
+def test_web_command_ignores_proxy_settings():
+    from unittest.mock import MagicMock, patch
+    from typer.testing import CliRunner
+    from synthadoc.cli.main import app
+    mock = MagicMock()
+    with patch("synthadoc.cli._wiki.resolve_wiki", return_value="w"), \
+         patch("synthadoc.cli._http.server_local", return_value=(LocalServer("http://127.0.0.1:1", True), None)), \
+         patch("synthadoc.cli.web.httpx.get", mock):
+        CliRunner().invoke(app, ["web", "-w", "w", "--no-browser"])
+    assert mock.call_args.kwargs["trust_env"] is False
