@@ -470,9 +470,7 @@ def _auth_startup_notice(cfg, root: Path, wiki: str, mcp_only: bool) -> None:
         raise typer.Exit(1) from None
 
     typer.echo(
-        "Authentication is ON for this wiki (in progress, v1.6.0):\n"
-        "  - CLI commands, the web UI, scheduled jobs and cross-wiki\n"
-        "    queries send no key yet, so they get 401.",
+        "Authentication is ON for this wiki: every request needs a signed-in user or an API key.",
         err=True,
     )
     if cfg.server.allow_external_paths:

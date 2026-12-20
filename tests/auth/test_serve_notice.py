@@ -41,10 +41,10 @@ def test_off_on_an_external_address_keeps_the_warning(capsys, wiki):
     assert "reachable from the network" in err and "Sign-in is off" in err
 
 
-def test_on_lists_the_limits(capsys, wiki):
+def test_on_notice_is_one_accurate_line(capsys, wiki):
     AuthStore.open(wiki).create_key("ci", ("read",))
     err = _say(capsys, wiki, True)
-    assert "401" in err and "full access" not in err
+    assert "Authentication is ON" in err and "full access" not in err
     # chat sessions have owners now: the notice must not say every key sees every session
     assert "chat session" not in err
     # the plugin reads a key file now, so it is no longer listed as sending no key
@@ -122,3 +122,11 @@ def test_the_opt_out_shows_one_plain_http_warning_not_two(capsys, wiki):
     _auth_startup_notice(cfg, wiki, "my-wiki", False)
     err = capsys.readouterr().err
     assert err.count("plain HTTP") == 1 and "The connection is plain HTTP" not in err
+
+
+def test_on_says_what_is_required_and_nothing_stale(capsys, wiki):
+    err = _say(capsys, wiki, True)
+    assert "Authentication is ON" in err
+    assert "signed-in user or an API key" in err
+    # the web UI, CLI, scheduled jobs and cross-wiki calls all send credentials now
+    assert "in progress" not in err and "no key yet" not in err
