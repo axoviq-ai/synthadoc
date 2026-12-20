@@ -113,6 +113,10 @@ def main() -> int:
                 raise SystemExit(f"{name}: the page shows {leaks}; nothing was saved for it")
             p.shot(name)
             shots.append(name)
+            if os.environ.get("AUTH_SCREENS_DUMP"):          # what a role is offered, for the handbook
+                say("controls", p.js("JSON.stringify([...document.querySelectorAll('button, [role=button], textarea, a.chip, .hint-chip')]"
+                                     ".filter(e => e.offsetParent).map(e => (e.innerText || e.placeholder || e.ariaLabel || '').trim().slice(0, 40))"
+                                     ".filter(Boolean))"))
             say("saved", name)
 
         def sign_out() -> None:
