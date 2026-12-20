@@ -327,8 +327,10 @@ with a message that says why. The account menu (top right) changes the password 
 **Contributor.** Everything a viewer does, plus **ingest**: add a file, a URL or a search from the
 chat (for example, ask it to ingest a URL) or with `synthadoc ingest`. New pages may be *staged* for review instead of going straight in
 (the admin's staging policy decides). A contributor can open the Review view and *read* what is
-waiting. Promote and Discard need `operate`: the server refuses them for a contributor with
-`403 Not permitted`, even though the console shows the buttons.
+waiting. Promote and Discard need `operate`. The console still shows both buttons, so a
+contributor can see who decides; pressing one only shows "Only an operator or admin can promote or
+discard. Ask one of them." and sends nothing. (Through the API the server answers
+`403 Not permitted`.)
 
 ![Review, as a contributor](images/auth/05-contributor-review.png)
 
