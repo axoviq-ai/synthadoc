@@ -29,7 +29,7 @@ Replace `<wiki>` with your wiki name (the directory name, not the domain).
 ## Server
 
 The Synthadoc server must be running before any ingest, query, or lint operation.
-Default address: `http://127.0.0.1:{port}`
+Default address: `http://127.0.0.1:{port}` (`https://127.0.0.1:{port}` when `[server] tls_cert` is set in `.synthadoc/config.toml`; the CLI works that out itself, so use the same commands)
 
 ```bash
 synthadoc serve -w <wiki>       # start (keep this terminal open)
@@ -239,6 +239,20 @@ host = "127.0.0.1"
 
 # Names a reverse proxy serves this wiki under, e.g. ["wiki.example.com"].
 allowed_hosts = []
+
+# Serve HTTPS from this server: absolute paths to a certificate (chain) and its key (no
+# passphrase), set together. Needs [auth] enforce = true. Restart after renewing.
+tls_cert = ""
+tls_key = ""
+
+# With [auth] enforce = true the server also listens on a loopback-only admin port, which
+# the CLI uses on this machine. 0 means the main port + 10000.
+admin_host = "127.0.0.1"
+admin_port = 0
+
+# Accept sign-in over plain HTTP from another machine (a proxy in another container, say).
+# The session cookie is then not marked Secure. Leave off when you can use HTTPS.
+allow_plain_http = false
 
 # Web pages that may call this server from a browser, besides the Obsidian plugin and the
 # server's own address. Full origins, e.g. ["http://localhost:5173"].

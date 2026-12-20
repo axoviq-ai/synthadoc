@@ -88,7 +88,7 @@ def _secret_failure(exc: Exception) -> None:
     _fail(f"{detail} {getattr(exc, 'hint', '')}".strip())
 
 
-@cross_wiki_app.command("link", hidden=True)
+@cross_wiki_app.command("link")
 def link_cmd(
     coordinator: str = typer.Argument(..., help="The wiki that asks"),
     peer: Optional[str] = typer.Argument(None, help="The wiki it may read"),
@@ -123,7 +123,7 @@ def link_cmd(
                    f"{name} ({result.peer_id}): {verb}.")
 
 
-@cross_wiki_app.command("unlink", hidden=True)
+@cross_wiki_app.command("unlink")
 def unlink_cmd(coordinator: str = typer.Argument(...), peer: str = typer.Argument(...)):
     """Stop COORDINATOR reading PEER: revoke its key and delete the stored copy."""
     from synthadoc.auth import peers
@@ -140,7 +140,7 @@ def unlink_cmd(coordinator: str = typer.Argument(...), peer: str = typer.Argumen
                else f"  {coordinator} was not linked to {peer}: nothing to unlink.")
 
 
-@cross_wiki_app.command("peers", hidden=True)
+@cross_wiki_app.command("peers")
 def peers_cmd(coordinator: str = typer.Argument(...)):
     """List the wikis COORDINATOR holds a key for (never the keys)."""
     from synthadoc.auth import peers

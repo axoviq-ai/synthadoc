@@ -424,7 +424,7 @@ def _auth_startup_notice(cfg, root: Path, wiki: str, mcp_only: bool) -> None:
             _tls.check_tls(cfg)
         except _tls.TlsError as exc:
             E.cli_error(E.CFG_INVALID_TLS, exc.message, exc.hint)
-        _tls.warn_expiring_certificate(cfg)
+        # The expiry warning comes from the daily watch, which runs once as the server starts.
     refusal = plain_http_refusal(cfg) if enforce else None
     if refusal is not None:
         typer.echo(f"Error: {refusal}", err=True)
