@@ -291,6 +291,43 @@ def _private_ok_windows(path: Path) -> bool:
         return False
 
 
+def _in_container() -> bool:
+    return Path("/.dockerenv").exists() or Path("/run/.containerenv").exists()
+
+
+def uid_hint(path: Path, *, owner: Optional[int], me: int, in_container: bool) -> str:
+    """For the operator at a terminal (never an API client): which folder, which two users, and
+    what to do. The raw OS error stays in ``detail``, which only the log sees."""
+    if owner is not None and owner != me:
+        who = f"{path} belongs to uid {owner}, but synthadoc is running as uid {me}."
+        fix = (f"Run the command as that user (docker exec --user {owner}:<its group> ...), or give "
+               f"the folder to uid {me}: sudo chown -R {me} <that folder on the host>."
+               if in_container else
+               f"Run synthadoc as that user, or give the folder to uid {me}: sudo chown -R {me} {path}")
+    else:
+        who = f"uid {me} cannot write to {path}."
+        fix = (f"Give the folder to uid {me}: sudo chown -R {me} <that folder on the host>, or run "
+               f"the container as the folder's owner: docker run --user $(id -u):$(id -g) ..."
+               if in_container else f"Give the folder to uid {me}: sudo chown -R {me} {path}")
+    return (f"{who} The folder that holds sign-in secrets must belong to the user that runs "
+            f"synthadoc. {fix}")
+
+
+def _folder_hint(path: Path) -> str:
+    """The hint for a secret folder that cannot be made or used. *path* is the folder at fault."""
+    if _WINDOWS or not hasattr(os, "getuid"):
+        return (f"{path} must belong to, and be usable only by, the account that runs "
+                "synthadoc. Run synthadoc as that account or change the folder's owner.")
+    probe = path
+    while not probe.exists() and probe != probe.parent:
+        probe = probe.parent
+    try:
+        owner = probe.stat().st_uid
+    except OSError:
+        owner = None
+    return uid_hint(probe, owner=owner, me=os.getuid(), in_container=_in_container())
+
+
 def _ensure_private_dir(path: Path) -> Path:
     """Create *path* if needed and make sure only the current user owns and can use it.
 
@@ -303,7 +340,8 @@ def _ensure_private_dir(path: Path) -> Path:
     try:
         path.mkdir(mode=0o700, exist_ok=True)
     except OSError as exc:
-        raise SecretPathError(f"cannot create {path}: {exc}") from exc
+        raise SecretPathError(f"cannot create {path}: {exc}",
+                              _folder_hint(path.parent)) from exc
     if not path.is_dir() or _is_link(path):
         raise SecretPathError(f"{path} is not a plain directory")
     if _WINDOWS:
@@ -319,16 +357,18 @@ def _ensure_private_dir(path: Path) -> Path:
                     _winacl.restrict_to_current_user(str(path))
                 except _winacl.AclError as exc:
                     if attempt == 7:
-                        raise SecretPathError(f"cannot restrict {path}: {exc}") from exc
+                        raise SecretPathError(f"cannot restrict {path}: {exc}",
+                                               _folder_hint(path)) from exc
                 else:
                     if _private_ok_windows(path):
                         break
                     if attempt == 7:
-                        raise SecretPathError(f"cannot verify the ACL of {path}")
+                        raise SecretPathError(f"cannot verify the ACL of {path}", _folder_hint(path))
                 time.sleep(0.05 * (attempt + 1))
     else:
         if path.lstat().st_uid != os.getuid():
-            raise SecretPathError(f"{path} is owned by another user")
+            raise SecretPathError(f"{path} is owned by another user",
+                                  _folder_hint(path))
         if not _private_ok_posix(path):
             if existed:
                 logger.warning("permissions of %s were not private; repaired", path)
@@ -345,7 +385,8 @@ def _ensure_home(home: Path) -> None:
     try:
         home.mkdir(mode=0o700, parents=True, exist_ok=True)
     except OSError as exc:
-        raise SecretPathError(f"cannot create {home}: {exc}") from exc
+        raise SecretPathError(f"cannot create {home}: {exc}",
+                              _folder_hint(home.parent)) from exc
 
 
 # ---------------------------------------------------------------------- binding

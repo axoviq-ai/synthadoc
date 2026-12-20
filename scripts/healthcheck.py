@@ -5,10 +5,12 @@
 Reads the port from the wiki's ``config.toml`` (default 7070). When ``[server] tls_cert`` is
 set the server speaks only HTTPS and its certificate names the public address, so the check
 connects to ``https://127.0.0.1`` without checking the name: the request never leaves the
-container. Standard library only. Exit status 0 is healthy, 1 is not.
+container. A server that answers 200 but says ``{"status": "degraded"}`` (sign-in is on and it
+cannot use its secret folder) is not healthy. Standard library only. Exit status 0 is healthy, 1 is not.
 """
 from __future__ import annotations
 
+import json
 import ssl
 import sys
 import tomllib
@@ -33,7 +35,14 @@ def main(argv: list[str] | None = None) -> int:
     try:
         url, verify = health_url(args[0] if args else CONFIG)
         context = None if verify else ssl._create_unverified_context()   # noqa: SLF001
-        urllib.request.urlopen(url, timeout=4, context=context)
+        with urllib.request.urlopen(url, timeout=4, context=context) as reply:
+            raw = reply.read(4096)
+        try:
+            answer = json.loads(raw)
+        except ValueError:                       # an older server, or something else: 200 is enough
+            return 0
+        if isinstance(answer, dict) and answer.get("status") == "degraded":
+            return 1
     except Exception:                                                  # noqa: BLE001
         return 1
     return 0

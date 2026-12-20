@@ -1347,9 +1347,25 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
         )
         return Response(content=text, media_type="text/plain; charset=utf-8")
 
+    def _secret_storage_usable() -> bool:
+        """With sign-in on, can the server still reach the folder that holds users and keys?
+        A container whose ``/state`` belongs to another user answers every request with 401 and
+        would otherwise look healthy. Read-only checks plus the idempotent folder check; no path
+        or hint leaves the process."""
+        from synthadoc.security import paths
+        try:
+            wiki_id = paths.read_wiki_id(wiki_root)
+            if wiki_id:
+                paths.secret_dir("auth", wiki_id, wiki_root=wiki_root)
+            return True
+        except (paths.SecretPathError, OSError):
+            return False
+
     @app.get("/health")
     async def health(request: Request, challenge: str | None = None):
         body = {"status": "ok"}
+        if cfg.auth.enforce and not _secret_storage_usable():
+            body = {"status": "degraded", "reason": "sign-in secret storage is unusable"}
         # Only the admin listener, and only for a well-formed challenge: it shows the CLI
         # that this server holds the admin key (an HMAC; the key is never sent).
         if (challenge is not None and admin_authenticator is not None

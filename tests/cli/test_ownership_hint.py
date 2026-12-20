@@ -27,7 +27,7 @@ def test_where_permissions_are_not_user_ids_nothing_is_blocked(monkeypatch, tmp_
     assert "permissions" in own.not_writable_hint(tmp_path)
 
 
-def _as_other_user(monkeypatch, tmp_path, *, container):
+def _as_other_user(monkeypatch, tmp_path, *, container, owner=1001):
     """A folder owned by someone else, as the kernel would report it. Real chown needs root,
     so the owner and the access check are stood in for."""
     monkeypatch.setattr(own.os, "geteuid", lambda: 1000, raising=False)
@@ -37,7 +37,7 @@ def _as_other_user(monkeypatch, tmp_path, *, container):
 
     class _Stat:
         def __init__(self, st): self._st = st
-        st_uid = 1001
+        st_uid = owner
         def __getattr__(self, name): return getattr(self._st, name)
 
     monkeypatch.setattr(Path, "stat", lambda self, **kw: _Stat(real_stat(self, **kw)))
@@ -66,3 +66,15 @@ def test_install_into_a_folder_it_cannot_write_says_why_and_leaves_nothing(monke
     assert "ERR-WIKI-003" in result.output and "--user" in result.output
     assert "Traceback" not in result.output
     assert not (tmp_path / "history-of-computing").exists()
+
+
+def test_a_root_owned_folder_is_explained_as_one_docker_made_not_fixed_with_user(monkeypatch, tmp_path):
+    """Docker makes a missing host folder as root; --user cannot help (it is already in effect)."""
+    _as_other_user(monkeypatch, tmp_path, container=True, owner=0)
+    monkeypatch.setattr(own.os, "geteuid", lambda: 1001, raising=False)
+    text = own.not_writable_hint(tmp_path)
+    assert "uid 0" in text and "uid 1001" in text
+    assert "creates a missing host folder as root" in text           # says where the folder came from
+    assert "mkdir" in text and "sudo chown -R 1001" in text
+    assert "--user 0:0" in text and "rootless" in text.lower()
+    assert "run the container as the folder's owner" not in text

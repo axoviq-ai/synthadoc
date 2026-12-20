@@ -95,3 +95,26 @@ def test_dockerfile_copies_the_script_and_uses_it():
 def test_a_blank_tls_cert_is_plain(tmp_path):
     body = '[server]\nport = 7072\ntls_cert = "  "\n'
     assert _load().health_url(_config(tmp_path, body)) == ("http://localhost:7072/health", True)
+
+
+def _app_saying(body):
+    app = FastAPI()
+
+    @app.get("/health")
+    def health():
+        return body
+    return app
+
+
+def test_a_degraded_answer_is_not_healthy_even_though_the_status_is_200(tmp_path):
+    """With sign-in on and an unusable secret folder the server answers 200 but says degraded."""
+    module = _load()
+    with serve_in_thread(_app_saying({"status": "degraded", "reason": "secret storage"})) as port:
+        assert module.main([str(_config(tmp_path, f"[server]\nport = {port}\n"))]) == 1
+
+
+def test_an_ok_answer_and_an_older_server_with_no_body_are_both_healthy(tmp_path):
+    module = _load()
+    for body in ({"status": "ok"}, {}, ["unexpected"]):
+        with serve_in_thread(_app_saying(body)) as port:
+            assert module.main([str(_config(tmp_path, f"[server]\nport = {port}\n"))]) == 0

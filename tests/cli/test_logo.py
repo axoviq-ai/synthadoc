@@ -72,3 +72,20 @@ def test_print_banner_appends_llm_note(monkeypatch, capsys):
     print_banner(port=8080, wiki="w", provider="gemini", model="2.5-flash", llm_note="(streaming)")
     captured = capsys.readouterr().out
     assert "(streaming)" in captured
+
+
+def test_banner_shows_the_display_name_but_keeps_the_folder_name_for_the_web_command(monkeypatch, capsys):
+    """In Docker every wiki is mounted at /wiki; the label must be the name the person chose."""
+    monkeypatch.setenv("NO_COLOR", "1")
+    print_banner(port=7070, wiki="/home/me/wikis/hoc", display_name="History of Computing")
+    out = capsys.readouterr().out
+    assert "Wiki:  History of Computing" in out
+    assert "synthadoc web -w hoc" in out
+
+
+def test_banner_in_a_container_gives_the_address_not_a_command_it_cannot_run(monkeypatch, capsys):
+    monkeypatch.setenv("NO_COLOR", "1")
+    print_banner(port=7071, wiki="/wiki", display_name="History of Computing", in_container=True)
+    out = capsys.readouterr().out
+    assert "http://localhost:7071/app" in out
+    assert "synthadoc web" not in out and "-w wiki" not in out
