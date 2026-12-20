@@ -1,0 +1,558 @@
+# Authentication handbook
+
+> 🚧 **In progress (v1.6.0):** not yet available; may change before release. Commands marked
+> hidden in `--help` (`user`, `key`, `wiki`, `cross-wiki link`) appear when 1.6.0 ships.
+
+This is the one place to go to turn on sign-in for a Synthadoc wiki and run it afterwards. It is
+ordered by what you do, not by feature. Where a step differs between a server on your own machine
+("host") and one in a container ("Docker"), both are shown.
+
+**Contents**
+
+1. [Concepts](#1-concepts)
+2. [Use cases](#2-use-cases)
+3. [Roles](#3-roles)
+4. [Admin setup, in order](#4-admin-setup-in-order)
+5. [Each role's first day](#5-each-roles-first-day)
+6. [TLS for `serve`](#6-tls-for-serve)
+7. [Cross-wiki](#7-cross-wiki)
+8. [Docker and host differences](#8-docker-and-host-differences)
+9. [Operating it](#9-operating-it)
+10. [Upgrading from 1.5.x](#10-upgrading-from-15x)
+11. [Troubleshooting](#11-troubleshooting)
+12. [Security notes](#12-security-notes)
+
+---
+
+## 1. Concepts
+
+**Why.** By default a Synthadoc server answers anyone who can reach its port. That is right for a
+wiki only you use, on your own machine. As soon as other people, scripts or another machine reach
+it, turn on authentication so that each of them proves who they are and can do only what their job
+needs.
+
+**Three kinds of credential.**
+
+| Credential | Who uses it | Where it works |
+|---|---|---|
+| **Password** (a user account) | People, in the web UI | Sign-in page; the browser keeps a session cookie |
+| **API key** (`sd_<12 hex>_<64 hex>`) | Scripts, CI, REST clients, remote MCP, the CLI on another machine, the Obsidian plugin on another machine | `Authorization: Bearer <key>` |
+| **Local admin key** (`sda_…`) | The CLI and the Obsidian plugin **on the machine that runs the server** | Only the server's second, loopback-only *admin listener* |
+
+Each user and each key has a **role** (section 3). Passwords and keys are never stored in plain
+text: a password is kept as an argon2id hash (scrypt where argon2 is not available) and a key as a
+hash of its secret. A key is shown once, when it is made.
+
+**Where the secrets live.** Users, keys and the local admin key are kept in a per-user *secret
+home* (`~/.synthadoc`, or `$SYNTHADOC_HOME`), **outside the wiki folder**, because a wiki folder
+is often synced or committed to git. The wiki folder only holds a small id file
+(`.synthadoc/wiki_id`) that ties it to its secrets.
+
+**What turning it on changes (`[auth] enforce = true`).**
+
+- Every request needs a credential. Without one the server answers `401`.
+- A credential that is valid but not allowed to do something gets `403 Not permitted`.
+- The CLI on the server's machine keeps working with no setup: it uses the local admin key.
+- Chat sessions, jobs, scheduled runs and cross-wiki calls are tied to who made them.
+
+**What it leaves alone.** Enforcement is **off** by default for every wiki, including wikis
+upgraded from 1.5.x. Nothing changes until you turn it on, and you can turn it off again
+([rollback](#rolling-back)).
+
+---
+
+## 2. Use cases
+
+| You want | Turn it on? | Topology |
+|---|---|---|
+| A personal wiki that stays on your machine | **No.** Leave it off. | Loopback only (the default) |
+| An intranet wiki a team uses | Yes | The server on one machine; TLS beyond loopback ([section 6](#6-tls-for-serve)) |
+| A domain wiki in a private or public cloud | Yes | A reverse proxy or tunnel with TLS in front, or built-in HTTPS; Docker is common ([section 8](#8-docker-and-host-differences)) |
+| Automation (CI ingest, a bot that asks) | Yes, with an **API key** per client | Any of the above |
+
+Plain HTTP is accepted only from the machine itself. With enforcement on, a server that would
+listen beyond loopback over plain HTTP refuses to start unless you accept that on purpose
+([troubleshooting](#11-troubleshooting)).
+
+---
+
+## 3. Roles
+
+There are four roles, each a superset of the one before. The role name `contributor` is used
+everywhere.
+
+> The tables below are **generated from the code** (`ROLE_SCOPES` and the scope map) by
+> `python scripts/sync_auth_handbook.py`, and a test fails when this file and the code disagree.
+> Do not edit between the markers.
+
+<!-- generated:roles -->
+| Role | Scopes held | What it adds |
+|---|---|---|
+| **viewer** | `read` | ask questions, read pages, the graph and lint reports, and see their own chat sessions and jobs |
+| **contributor** | `read`, `write` | Everything the role before it can do, plus: ingest sources, and read the staged pages waiting for review |
+| **operator** | `read`, `write`, `operate` | Everything the role before it can do, plus: run lint, scaffold and the maintenance workflows, change page lifecycle, promote or discard staged pages, retract, export, and retry or delete any job |
+| **admin** | `read`, `write`, `operate`, `admin` | Everything the role before it can do, plus: read the audit log and costs, change the staging policy and routing, schedule jobs from chat, see every wiki's state, and stop the server |
+<!-- /generated:roles -->
+
+Anything not listed in the scope map is refused to every role, so a feature added later stays
+closed until someone decides who may use it.
+
+<!-- generated:scopes -->
+| Scope | Held by | HTTP routes | MCP tools | Chat actions | Workflows |
+|---|---|---|---|---|---|
+| `read` | viewer, contributor, operator, admin | 30 | 7 | 4 | 0 |
+| `write` | contributor, operator, admin | 5 | 2 | 1 | 0 |
+| `operate` | operator, admin | 19 | 3 | 8 | 9 |
+| `admin` | admin | 19 | 0 | 1 | 0 |
+
+<details><summary><code>read</code> in full</summary>
+
+**HTTP routes:** `GET /`, `GET /auth/me`, `GET /config`, `GET /cross-wiki/query/stream`, `GET /epoch`, `GET /graph`, `GET /hints`, `GET /jobs`, `GET /jobs/{job_id}`, `GET /lifecycle/drafts`, `GET /lifecycle/events`, `GET /lifecycle/pages`, `GET /lifecycle/status`, `GET /lint/report`, `GET /mcp/sse`, `GET /provenance/citations`, `GET /query`, `GET /query/stream`, `GET /sessions`, `GET /sessions/{session_id}/messages`, `GET /snapshots`, `GET /status`, `POST /auth/logout`, `POST /auth/password`, `POST /context/build`, `POST /cross-wiki/query`, `POST /mcp/messages/`, `POST /query`, `POST /retrieve`, `POST /sessions`
+
+**MCP tools:** `synthadoc_context`, `synthadoc_jobs`, `synthadoc_lint_report`, `synthadoc_list_pages`, `synthadoc_read_page`, `synthadoc_search`, `synthadoc_status`
+
+**Chat actions:** `job_list`, `job_status`, `lint_report`, `wiki_status`
+
+</details>
+
+<details><summary><code>write</code> in full</summary>
+
+**HTTP routes:** `GET /candidates`, `GET /candidates/{slug}`, `POST /analyse`, `POST /ingest`, `POST /jobs/ingest`
+
+**MCP tools:** `synthadoc_ingest`, `synthadoc_write_page`
+
+**Chat actions:** `ingest`
+
+</details>
+
+<details><summary><code>operate</code> in full</summary>
+
+**HTTP routes:** `DELETE /jobs/{job_id}`, `GET /audit/citations/faithfulness/cache`, `GET /pages/{slug}/history`, `POST /action/confirm`, `POST /action/confirm-scoped`, `POST /audit/citations/faithfulness`, `POST /candidates/discard-all`, `POST /candidates/promote-all`, `POST /candidates/{slug}/discard`, `POST /candidates/{slug}/promote`, `POST /export`, `POST /jobs/cancel-pending`, `POST /jobs/lint`, `POST /jobs/scaffold`, `POST /jobs/{job_id}/retry`, `POST /lifecycle/transition`, `POST /pages/{slug}/rollback`, `POST /pages/{slug}/snapshot`, `POST /retract/apply`
+
+**MCP tools:** `synthadoc_export`, `synthadoc_lifecycle`, `synthadoc_lint`
+
+**Chat actions:** `lifecycle_activate`, `lifecycle_archive`, `lifecycle_restore`, `lint`, `orchestrate`, `scaffold`, `schedule_history`, `schedule_list`
+
+**Workflows:** `block-apply`, `broken-citation-resolver`, `broken-wikilinks`, `content-health`, `contradiction-resolver`, `ingest-lint`, `lint-report`, `orphan-resolver`, `scaffold`
+
+</details>
+
+<details><summary><code>admin</code> in full</summary>
+
+**HTTP routes:** `DELETE /jobs`, `DELETE /pages/{slug}/history`, `GET /audit/costs`, `GET /audit/events`, `GET /audit/history`, `GET /audit/queries`, `GET /docs`, `GET /docs/oauth2-redirect`, `GET /openapi.json`, `GET /redoc`, `GET /registry`, `GET /routing/status`, `GET /staging/policy`, `POST /lifecycle/events/purge`, `POST /routing/clean`, `POST /routing/init`, `POST /routing/validate`, `POST /shutdown`, `POST /staging/policy`
+
+**Chat actions:** `schedule_add`
+
+</details>
+<!-- /generated:scopes -->
+
+A few consequences worth knowing:
+
+- Only **operators and admins** see other people's jobs. Everyone else sees their own.
+- **Contributors** can ingest and can *read* staged pages waiting for review, but deciding on
+  them (promote or discard) needs `operate`.
+- Chat is held to the same table: asking the chat to run lint as a viewer is refused the same way
+  `POST /jobs/lint` is.
+- A **key** can carry any subset of scopes (`--scopes read,write`). A **user** always has a role.
+
+---
+
+## 4. Admin setup, in order
+
+Do these on the machine that runs the server, as the user that runs it. In Docker, run every
+`synthadoc` command with `docker exec -it <container> synthadoc …` (the `-t` lets the password
+prompt hide what you type; section 8 has the rest).
+
+**1. Install or choose the wiki, and set the model provider.**
+
+```bash
+synthadoc install history-of-computing --target ~/wikis --demo
+```
+
+Set the provider key the usual way (see the quick start). Do this first: it is easier to see
+whether the model works while nothing requires sign-in.
+
+**2. Build a baseline.** Ingest what you want, then lint, so there is something worth protecting
+and a known-good state to compare with.
+
+```bash
+synthadoc serve -w history-of-computing        # in one terminal
+synthadoc ingest <source> -w history-of-computing
+synthadoc lint run -w history-of-computing
+```
+
+**3. Decide staging and routing.** Who reviews new pages (`synthadoc staging policy`), and which
+questions go where (`synthadoc routing`). Both need `admin` once enforcement is on, so settle
+them now.
+
+**4. If you use cross-wiki,** decide it now ([section 7](#7-cross-wiki)): which wikis may read which, and
+whether any wiki is `sensitive`.
+
+**5. Create the first admin.** The password is asked for twice and never appears in the command
+line or shell history.
+
+```bash
+synthadoc user add --name dan --role admin -w history-of-computing
+```
+
+```
+Created user 'dan' (d74d086546e1) with role: admin
+```
+
+For a script, pipe it in with `--password-stdin` (`printf '%s\n' "$PW" | synthadoc user add …`).
+A password is 12 to 128 characters and not a common one; a passphrase of several words is easiest
+(`[auth] password_rules = "complexity"` also asks for upper, lower, digit and symbol).
+
+**6. Turn enforcement on.** Order matters: **stop the server first, then edit the file, then
+start it.** While enforcement is still off, `synthadoc stop` needs no credential.
+
+```bash
+synthadoc stop -w history-of-computing
+```
+
+Add this to the wiki's `.synthadoc/config.toml`:
+
+```toml
+[auth]
+enforce = true
+```
+
+```bash
+synthadoc serve -w history-of-computing
+```
+
+If you edit the file while the server is still running, the server carries on with enforcement
+off (it reads the setting at start), but the CLI reads the file at once, expects a key it does not
+have yet, and refuses: `synthadoc stop` answers *this wiki requires a key and the CLI has no key to
+send*. Stop that server with Ctrl+C in its terminal (or stop the container), then start it again.
+
+The first start with enforcement on creates the local admin key and says so:
+
+```
+Authentication is ON for this wiki …
+Notice: local admin key created at …/home/auth/<wiki id>/admin-key
+```
+
+Do not enforce before you have created a user: with no user and no key, every request is refused
+until you add one.
+
+**7. Sign in.** Open the web UI (`synthadoc web`) and sign in as `dan`.
+
+**8. Create the other users, with temporary passwords.**
+
+```bash
+synthadoc user add --name ann --role viewer      --temporary -w history-of-computing
+synthadoc user add --name bob --role contributor --temporary -w history-of-computing
+synthadoc user add --name cara --role operator   --temporary -w history-of-computing
+synthadoc user list -w history-of-computing
+```
+
+```
+USER ID      NAME   ROLE         STATUS    PASSWORD   CREATED
+d74d086546e1 dan    admin        active    set        2026-12-19 18:35 UTC-05:00
+fd1b8b6b49ae ann    viewer       active    temporary  2026-12-19 18:35 UTC-05:00
+```
+
+A `temporary` password must be replaced the first time the user signs in; until then their
+session can reach only the change-password screen.
+
+**9. Hand the credentials over out of band.** Never by the channel the wiki is discussed in: a
+password manager share, or a phone call. For a script or client, make an API key instead:
+
+```bash
+synthadoc key create --name ci-ingest --role contributor --expires 90d -w history-of-computing
+```
+
+```
+Created key 'ci-ingest' (76c98b73c6d7) with scopes: read, write
+Expires: …
+
+  sd_76c98b73c6d7_<64 hex characters>
+
+Store it now. It cannot be shown again; to replace it, create a new key and revoke this one.
+```
+
+Give each client its own key, set an expiry, and give it only the role it needs.
+
+### Verify, role by role
+
+Run these once; they take a few minutes and prove that each role gets exactly what the table says.
+Replace the host and key with yours. Every line shows the answer to expect.
+
+```bash
+# No credential: refused
+curl -s -w ' [%{http_code}]\n' http://127.0.0.1:7070/status
+#   {"detail": "Authentication required"} [401]
+
+# A contributor key: may read status, may not read the audit log or run lint
+KEY=$(synthadoc key create --name probe --role contributor --quiet -w history-of-computing)
+curl -s -w ' [%{http_code}]\n' -H "Authorization: Bearer $KEY" http://127.0.0.1:7070/status
+#   {"wiki":"history-of-computing","pages":11, … } [200]
+curl -s -w ' [%{http_code}]\n' -H "Authorization: Bearer $KEY" http://127.0.0.1:7070/audit/history
+#   {"detail": "Not permitted"} [403]
+curl -s -w ' [%{http_code}]\n' -X POST -H "Authorization: Bearer $KEY" \
+     -H 'Content-Type: application/json' -d '{}' http://127.0.0.1:7070/jobs/lint
+#   {"detail": "Not permitted"} [403]
+
+# Remove the probe key
+synthadoc key revoke probe -w history-of-computing
+#   Revoked: 'probe' (…)
+```
+
+In the web UI, sign in as each role and compare it with the table. The console is a chat box plus
+Chat, Graph and (for roles that may ingest) Review tabs; it has no separate ingest or lint
+buttons. A viewer sees the chat and the graph only; a contributor and above also see Review. Ingest,
+lint and the like are asked for in the chat (or run from the CLI), and the server checks every
+request against the table whatever the console shows.
+
+---
+
+## 5. Each role's first day
+
+**Viewer.** Sign in with the temporary password you were given. The page asks for a new password:
+choose a passphrase of at least 12 characters. Then explore: ask questions in the chat, open pages,
+look at the graph. A viewer cannot add or change anything; asking the chat to do so is refused
+with a message that says why.
+
+**Contributor.** Everything a viewer does, plus **ingest**: add a file, a URL or a search from the
+chat (for example, ask it to ingest a URL) or with `synthadoc ingest`. New pages may be *staged* for review instead of going straight in
+(the admin's staging policy decides). A contributor can open the Review view and *read* what is
+waiting, but cannot promote or discard it.
+
+**Operator.** Everything a contributor does, plus the upkeep: **promote or discard** staged pages;
+run **lint** and the maintenance **workflows** (each shows a diff and waits for confirmation);
+change page lifecycle (activate, archive, restore, roll back); export; retract sensitive text; see
+and manage every job. A promoted page stays a *draft* until lint publishes it, and drafts are left
+out of answers, so after promoting, run lint.
+
+**Admin.** Everything above, plus the audit log and costs, staging policy and routing, scheduling
+from chat, and stopping the server. The audit log is read with `synthadoc audit events` (or the
+REST API), not in the web console. Admins also use the CLI on the server's machine
+([section 9](#9-operating-it)).
+
+> Screenshots of these screens are added with the next part of this handbook.
+
+---
+
+## 6. TLS for `serve`
+
+> 🚧 **In progress:** the full TLS section (proxies, tunnels, internal CAs and built-in HTTPS,
+> step by step) is added in the next part of this handbook. What you need to know now:
+
+- A server used only from its own machine needs no TLS; sign-in works over plain HTTP from the
+  same machine, and the cookie is marked `Secure` only over HTTPS.
+- Beyond loopback you need a certificate your clients already trust (a browser's self-signed
+  warning cannot be removed from the server's side). Either put a reverse proxy or tunnel with TLS
+  in front of the server and list its public name in `[server] allowed_hosts`, or let the server
+  serve HTTPS itself with `[server] tls_cert` and `tls_key`. That needs `[auth] enforce = true`, a
+  key with **no passphrase** that is **not readable or writable by every user**, and a **restart
+  after each certificate renewal**; otherwise the server refuses to start with `ERR-CFG-007` and
+  says which. See [Docker](docker-deploy.md#f-security) for a container.
+- Do not expose the plain port.
+
+---
+
+## 7. Cross-wiki
+
+Cross-wiki queries let one wiki (the *coordinator*) read other wikis (the *peers*) on the **same
+machine**. With enforcement on, a coordinator may read a peer only when you link them, and the link
+grants exactly one thing: read-only access (`read`) to that peer, held in a key that is never shown.
+
+```bash
+synthadoc cross-wiki link   research   history-of-computing   # research may read history
+synthadoc cross-wiki link   research   --all                  # every other wiki on this machine
+synthadoc cross-wiki peers  research                          # who it holds a key for
+synthadoc cross-wiki unlink research   history-of-computing   # revoke it
+```
+
+- **`sensitive`.** A wiki with `[auth] sensitive = true` refuses cross-wiki reads unless the
+  coordinator's wiki id is in `[auth] cross_wiki_allow`. This needs enforcement: without it the
+  server cannot tell who is asking.
+- **Same machine only.** Peers are reached on this machine; a link sends its key only to a loopback
+  address.
+- **What a link grants.** A read-only key on the peer: what a viewer may do there (ask, read,
+  retrieve), and nothing that writes or administers. It is made and stored by `link` and never
+  shown; `unlink` revokes it.
+- **Unlinked or off.** A peer that is not linked is skipped, with a warning naming the command to
+  run. A peer that is down is reported offline.
+
+---
+
+## 8. Docker and host differences
+
+| | Host | Docker |
+|---|---|---|
+| Running `synthadoc` commands | In your shell | `docker exec -it <container> synthadoc …` (as the user that runs the server; see below) |
+| Password prompt | Hidden by the terminal | Use `-it`. Without `-t` Docker gives the command no terminal, so what you type may be shown; that is how `docker exec` behaves, not something Synthadoc controls. In scripts use `--password-stdin` |
+| Where secrets live | `~/.synthadoc` (or `$SYNTHADOC_HOME`) | The container's own filesystem unless you set `SYNTHADOC_HOME=/state` **and** mount a volume on `/state` |
+| Keeping users and keys | Automatic | Without both of those, the secrets vanish with the container and enforcement **fails closed** (no one can sign in) |
+| Plain HTTP beyond loopback | Refused to start | Inside a container the server listens on `0.0.0.0`; accept that deliberately with `SYNTHADOC_ALLOW_PLAIN_HTTP=1` and publish only `127.0.0.1:<port>:<port>`, or serve HTTPS ([Docker guide](docker-deploy.md#f-security)) |
+| The admin listener | Loopback port (server port + 10000 by default) | Publish it to `127.0.0.1` only, or leave it unpublished and use `docker exec` |
+| The local admin key file | Owned by you | Owned by uid 1000, the server's user |
+| Running as another user | n/a | `docker exec --user 1000 …`: as root it fails the owner check on the secret folder, by design |
+
+Example (details in the [Docker guide](docker-deploy.md)):
+
+```bash
+docker run -d --name history-of-computing \
+  -p 127.0.0.1:7070:7070 \
+  -v ~/wikis/history-of-computing:/wiki \
+  -v synthadoc-state:/state -e SYNTHADOC_HOME=/state \
+  -e SYNTHADOC_ALLOW_PLAIN_HTTP=1 --env-file ~/wikis/.env \
+  chenp/synthadoc:latest
+
+docker exec -it history-of-computing synthadoc user add --name dan --role admin
+```
+
+**Backups.** `synthadoc backup` zips the wiki folder only. Back up the `SYNTHADOC_HOME` volume
+separately and deliberately; it holds the users and keys.
+
+---
+
+## 9. Operating it
+
+On the server's machine the CLI needs nothing more than the local admin key; elsewhere set
+`SYNTHADOC_API_KEY` (or `SYNTHADOC_API_KEY_FILE`, a path to a file holding the key) to an API key.
+With neither, a command stops with `ERR-SRV-006` and says so.
+
+### Users
+
+```bash
+synthadoc user list            [--all]            # --all includes disabled users
+synthadoc user role   ann contributor             # change a role
+synthadoc user disable ann                        # stops sign-in and ends their sessions; history kept
+synthadoc user enable  ann                        # back, same id and history
+synthadoc user passwd  ann [--temporary]          # set a password (also how a lost password is recovered)
+```
+
+A user's history belongs to their id, not their name, so disabling and re-enabling loses nothing.
+
+**A lost admin password** is recovered on the machine that runs the server, with
+`synthadoc user passwd <name> --temporary`: the CLI there uses the local admin key and is never
+slowed down by the sign-in limits. **Nobody can recover it remotely, by design.** If every admin
+is disabled or gone, run `synthadoc user add --name <new> --role admin` on the host.
+
+### API keys
+
+```bash
+synthadoc key create --name ci-ingest --role contributor --expires 90d   # shown once
+synthadoc key list   [--all]                       # --all adds revoked and expired keys
+synthadoc key revoke ci-ingest                     # by name or id; stops on the next request
+```
+
+- **Expiry.** `--expires 30d`, `12h` or a date (`2027-03-01`, valid through that day). The server
+  logs a warning when a key has 14 days or fewer left, and `key list` shows `EXPIRES` and
+  `LAST USED`.
+- **Rotation.** Make the new key, switch the client, check `LAST USED` moved, then revoke the old
+  one. There is no overlap problem: both work until you revoke.
+- **One key per client.** Then revoking one client never breaks another, and `LAST USED` tells you
+  which are still alive.
+
+### Sign-in limits (the `429` answer)
+
+Repeated failures slow sign-in down; they never lock an account, so nobody can lock the real user
+out by failing as them. Each (user, address) pair waits `1, 2, 4 … 60` seconds after its 1st, 2nd,
+3rd … failure, and an address starts waiting after 10 failures. The answer is `429 Too many
+attempts; try again later` with a `Retry-After` header. Counters are in memory and reset after 15
+minutes without a failure or a restart. A session ends after 12 hours without a request or 7 days
+in all, and at once when the user is disabled or the password changes.
+
+### The audit log
+
+Sign-ins, failures, user and key changes and job decisions are written to `audit.db`:
+
+```bash
+synthadoc audit events -w history-of-computing -n 20        # needs the admin role or the local admin key
+```
+
+```
+2026-12-19 18:35   signin_ok       user:fd1b8b6b…   {"address": "127.0.0.1"}
+2026-12-19 18:35   signin_failed                    {"name": "ann", "address": "127.0.0.1"}
+```
+
+A password, a key or a session token never appears in it.
+
+### Scheduled jobs
+
+Entries in `schedules.json` are signed so that a file edited by hand, synced from elsewhere or
+restored from a backup does not run unattended. Entries made before you turned enforcement on are
+**skipped until you confirm them**:
+
+```bash
+synthadoc schedule list    -w history-of-computing
+synthadoc schedule confirm -w history-of-computing          # every entry, after reviewing them
+synthadoc schedule confirm <ID> -w history-of-computing     # one entry
+```
+
+A scheduled run uses the scopes of whoever created the entry, as they were when it was made.
+
+### Backup, restore and moving a wiki
+
+Back up **two things**: the wiki folder (`synthadoc backup`) and the secret home
+(`$SYNTHADOC_HOME`, or `~/.synthadoc`). Restoring only the folder gives a wiki with no users or
+keys. After you **move, rename or restore** a wiki folder, reattach its secrets:
+
+```bash
+synthadoc wiki rebind -w <wiki>
+synthadoc wiki rebind --wiki-id <id> -w <wiki>     # for a folder restored without .synthadoc/wiki_id
+```
+
+### Rolling back
+
+To go back to no sign-in: set `enforce = false` (or remove the line) and restart. Users and keys are
+kept, so turning it on again needs no re-setup. While it is off, anyone who can reach the port can
+use the wiki again, so roll back only on a server nobody else can reach.
+
+---
+
+## 10. Upgrading from 1.5.x
+
+- Existing wikis **stay off**. Upgrading changes nothing about who can reach them.
+- To turn it on, follow [section 4](#4-admin-setup-in-order); the first admin and `enforce = true`
+  are the only required steps.
+- **Older chat sessions** have no owner. Once enforcement is on, they are visible to admins only.
+  Say so to the people who used them. The same goes for jobs queued before enforcement: only
+  operators and admins can see them.
+- **Scheduled entries** made before the upgrade are skipped until `synthadoc schedule confirm`.
+- **The Obsidian plugin** gets two settings once enforcement is on: a **Key file** (a path to a
+  file holding an API key, or the local admin key) and, on the server's machine, an admin URL.
+  `synthadoc serve` fills in the key file and the admin URL **only for a vault on the server's own
+  machine**. A plugin on another machine has **no admin URL** (the admin listener is loopback-only):
+  it uses a key file holding an API key you create (`synthadoc key create`) and an `https://`
+  server URL.
+
+---
+
+## 11. Troubleshooting
+
+| You see | It means | Do |
+|---|---|---|
+| `401 Authentication required` | No credential, or an expired, revoked or wrong one | Sign in, or send `Authorization: Bearer <key>`; `key list --all` shows whether it expired or was revoked |
+| `403 Not permitted` | The credential is fine but its role lacks the scope | Compare with the [table](#3-roles); use a key or user with the right role |
+| `429 Too many attempts` | Sign-in failures from this name and address | Wait `Retry-After` seconds; it never locks the account |
+| `403 Sign-in needs HTTPS or a connection from this machine` | You reached the server over plain HTTP from another machine | Use HTTPS ([section 6](#6-tls-for-serve)) or the server's own machine |
+| `ERR-SRV-006` | Enforcement is on and the CLI has nothing to send | On the server's machine run as the user that runs the server; elsewhere set `SYNTHADOC_API_KEY` |
+| The server will not start: plain HTTP | It would listen beyond loopback over plain HTTP with enforcement on | Bind to loopback behind a TLS proxy, serve HTTPS, or accept it on purpose (`allow_plain_http`; Docker) |
+| A message about the secret folder's owner or permissions | The secret home is owned by someone else or readable by others | Run as the owning user; in Docker use `docker exec --user 1000` |
+| `ERR-CFG-007` | The server's TLS settings (`tls_cert`, `tls_key`) cannot be used | Read the message: it names the file or setting. Both paths must be absolute and set together, `[auth] enforce` must be on, the key must have no passphrase and must not be readable or writable by every user |
+| `ERR-CFG-006` | An unknown or mistyped setting under `[auth]` | Correct it; `enforce` must be a TOML boolean (`true`, not `"true"`) |
+| Everyone is refused after a restart in Docker | The secret home was not on a volume | Mount a volume on `/state` **and** set `SYNTHADOC_HOME=/state`, then create the admin again |
+| Locked out: no admin can sign in | Every admin is disabled, or the password is lost | On the host: `synthadoc user passwd <admin> --temporary`, or add a new admin ([section 9](#9-operating-it)) |
+| A job is not in the list | A viewer or contributor sees only their own jobs | Ask an operator, or check the role |
+| After moving the wiki folder, nobody can sign in | The folder no longer matches its secrets | `synthadoc wiki rebind -w <wiki>` |
+
+---
+
+## 12. Security notes
+
+- **Secrets in source URLs.** A URL you ingest can carry a token (`?key=…`). Synthadoc warns when it
+  sees one and masks it in the audit views, but the original is kept so the page can be
+  re-fetched; backups and the audit database hold those raw URLs. Treat them as secrets.
+- **Keys and passwords are never logged** or printed after creation, and a failed sign-in gives
+  one answer for every cause, so an unknown name cannot be told from a wrong password.
+- **The local admin key** is not an API key: the public port answers `401` to it, and the admin
+  listener accepts nothing else. It never leaves the machine.
+- **The plain port** must not face a network. Keep the server on loopback or behind TLS; publish
+  Docker ports only on `127.0.0.1`.
+- **What the threat model covers** is described in the design document's authentication section
+  (`design.md`), with the threat-model document added in the final part of this handbook.
