@@ -1187,6 +1187,22 @@ documented behaviour and have not been run against this image.
 any user id, and each user keeps its own private folder inside it. A volume you created earlier
 keeps its owner: give it to the user the container runs as.
 
+#### Who else on a shared Linux host can see the wiki
+
+- **The wiki folder.** A wiki that the container creates has folders of mode 755 and a `config.toml` of
+  mode 644, so other accounts on the host can **read** your pages, config and audit data. They cannot
+  write, unless they own the folder. To keep them out: `chmod 700 ~/wikis/<name>` (and
+  `chmod 600 ~/wikis/.env`).
+- **The user id is a number, not a name.** If another person on the host has uid 1000, the default
+  container (uid 1000) writes files that belong to them: they can edit the wiki, and
+  `sudo chown -R 1000:1000` gives it to them. Use `--user $(id -u):$(id -g)` so the files are yours.
+- **Secrets are not in the wiki folder.** With `SYNTHADOC_HOME=/state` they are under
+  `/state/auth/<wiki id>/`, in folders only the server's user can open. On a named volume the data
+  sits in Docker's own folder, which only root can open; if you bind-mount a host folder on `/state`,
+  that folder's permissions decide who can reach it.
+- **Root and members of the `docker` group** can read everything, because that group can mount any
+  folder. Grant it as you would root.
+
 ---
 
 ### E. Export, Backup, and Restore Paths

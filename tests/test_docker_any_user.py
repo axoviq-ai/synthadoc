@@ -27,3 +27,9 @@ def test_the_guide_tells_a_non_1000_linux_user_what_to_do_at_the_install_step():
     guide = (Path(__file__).resolve().parents[1] / "docs" / "docker-deploy.md").read_text(encoding="utf-8")
     step2 = guide.index("### Step 2")
     assert "--user $(id -u):$(id -g)" in guide[step2:step2 + 4000]
+
+
+def test_the_guide_warns_a_shared_host_about_who_can_read_the_wiki():
+    guide = (Path(__file__).resolve().parents[1] / "docs" / "docker-deploy.md").read_text(encoding="utf-8")
+    note = guide[guide.index("Who else on a shared Linux host"):]
+    assert "chmod 700" in note[:1500] and "uid 1000" in note[:1500] and "docker` group" in note[:2000]
