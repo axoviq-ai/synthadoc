@@ -37,9 +37,9 @@ def test_hint_for_a_folder_another_user_owns_names_both_users_and_the_fix(tmp_pa
 
 
 def test_hint_for_a_folder_this_user_cannot_write_says_who_must_own_it(tmp_path):
-    hint = P.uid_hint(tmp_path, owner=0, me=1001, in_container=True)
-    assert "uid 0" in hint and "uid 1001" in hint
-    assert f"chown -R 1001" in hint and "--user" in hint
+    hint = P.uid_hint(tmp_path, owner=1000, me=1001, in_container=True)
+    assert "uid 1000" in hint and "uid 1001" in hint
+    assert "chown -R 1001" in hint and "docker exec --user 1000" in hint
 
 
 def test_hint_outside_a_container_does_not_mention_docker(tmp_path):
@@ -86,3 +86,15 @@ def test_a_folder_owned_by_someone_else_explains_itself(tmp_path, wiki, monkeypa
     assert str(folder.parent) in err.value.hint or str(folder) in err.value.hint
     if not WINDOWS:
         assert f"uid {real}" in err.value.hint and f"uid {real + 1}" in err.value.hint
+
+
+@pytest.mark.parametrize("owner", [0, 65534])      # root, or the unmapped "nobody" Podman shows
+def test_a_folder_a_container_engine_made_is_fixed_with_chown_not_by_running_as_its_owner(tmp_path, owner):
+    hint = P.uid_hint(tmp_path / "state", owner=owner, me=1001, in_container=True)
+    assert f"uid {owner}" in hint and "uid 1001" in hint and "chown -R 1001" in hint
+    assert "docker exec --user" not in hint and "Run the command as that user" not in hint
+
+
+def test_a_real_other_user_is_still_offered_running_as_that_user(tmp_path):
+    hint = P.uid_hint(tmp_path / "state", owner=1000, me=0, in_container=True)
+    assert "docker exec --user 1000" in hint

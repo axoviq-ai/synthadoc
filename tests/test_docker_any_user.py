@@ -59,7 +59,15 @@ def test_the_handbook_does_not_tie_docker_exec_to_uid_1000():
 
 def test_the_guide_explains_the_degraded_health_answer_and_the_podman_health_command():
     guide = _guide()
-    section = " ".join(guide[guide.index("### Health check"):][:2600].split())
+    section = " ".join(guide[guide.index("### Health check"):][:3600].split())
     assert '"status": "degraded"' in section and "secret folder" in section
+    assert "restart the container" in section and "synthadoc stop" in section     # the fix needs a restart
+    assert "systemd" in section and "podman build --format docker" in section
     assert '--health-cmd "python /usr/local/bin/synthadoc-healthcheck.py"' in section
     assert "synthadoc-healthcheck.py" in DOCKERFILE        # the command the guide names is the image's own
+
+
+def test_the_guide_does_not_tell_everyone_to_name_a_user_for_docker_exec():
+    guide = _guide()
+    line = guide[guide.index("**Run key commands as the server's user.**"):][:600]
+    assert "plain `docker exec" in line and "already is" in line

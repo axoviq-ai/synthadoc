@@ -295,10 +295,19 @@ def _in_container() -> bool:
     return Path("/.dockerenv").exists() or Path("/run/.containerenv").exists()
 
 
+_ENGINE_MADE_UIDS = (0, 65534)          # root, and the "nobody" user Podman shows for an unmapped owner
+
+
 def uid_hint(path: Path, *, owner: Optional[int], me: int, in_container: bool) -> str:
     """For the operator at a terminal (never an API client): which folder, which two users, and
     what to do. The raw OS error stays in ``detail``, which only the log sees."""
-    if owner is not None and owner != me:
+    if owner is not None and owner != me and in_container and owner in _ENGINE_MADE_UIDS:
+        # Docker made the folder as root, or Podman shows its owner as the unmapped "nobody":
+        # running as that user would run the command as the wrong user, so only chown helps.
+        who = f"{path} belongs to uid {owner}, but synthadoc is running as uid {me}."
+        fix = (f"The container engine probably created it. Give it to uid {me}: "
+               f"sudo chown -R {me} <that folder on the host>.")
+    elif owner is not None and owner != me:
         who = f"{path} belongs to uid {owner}, but synthadoc is running as uid {me}."
         fix = (f"Run the command as that user (docker exec --user {owner}:<its group> ...), or give "
                f"the folder to uid {me}: sudo chown -R {me} <that folder on the host>."

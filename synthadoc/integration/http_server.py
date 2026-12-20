@@ -1366,6 +1366,11 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
         body = {"status": "ok"}
         if cfg.auth.enforce and not _secret_storage_usable():
             body = {"status": "degraded", "reason": "sign-in secret storage is unusable"}
+        elif cfg.auth.enforce and admin_authenticator is not None and not admin_authenticator.has_key:
+            # Storage works now (or the key was never made): the admin listener starts only with
+            # the server, so the local CLI cannot sign in until it is restarted.
+            body = {"status": "degraded",
+                    "reason": "the local admin key is not loaded; restart the server"}
         # Only the admin listener, and only for a well-formed challenge: it shows the CLI
         # that this server holds the admin key (an HMAC; the key is never sent).
         if (challenge is not None and admin_authenticator is not None

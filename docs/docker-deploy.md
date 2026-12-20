@@ -653,12 +653,18 @@ curl http://localhost:7070/health
 With sign-in on (`[auth] enforce = true`) the check also fails when the server cannot use its
 secret folder, for example a `/state` volume that belongs to another user. `/health` then answers
 `{"status": "degraded", ...}` and the logs say which folder and which users. Give the folder to
-the server's user and the status returns to `healthy` with no restart.
+the server's user, then **restart the container**: the server makes its local admin key and admin
+listener only at start, so until then `synthadoc status` and `synthadoc stop` fail with "this wiki
+requires a key", and `/health` keeps answering `degraded` ("the local admin key is not loaded;
+restart the server"). After the restart the status is `healthy`.
 
 **Podman** may not show a health status. Podman drops the image's HEALTHCHECK in some cases (an
 image loaded from `docker save`, or built in OCI format). Give it the same check yourself:
 `--health-cmd "python /usr/local/bin/synthadoc-healthcheck.py" --health-interval 30s`, then
-`podman healthcheck run <name>`.
+`podman healthcheck run <name>`. Podman runs the timed checks through systemd; on a host without it
+(a minimal VM, some containers) only `podman healthcheck run` works. To keep the image's own
+HEALTHCHECK when you build with Podman, use `podman build --format docker` (the default OCI format
+ignores it with a warning).
 
 ### Pinning a version
 
@@ -1378,7 +1384,7 @@ Both paths are absolute, the key has no passphrase, and the key must not be read
 **🆕 v1.6.0 — Volume ownership.** The server runs as uid 1000. From the image that ships with this change, `/state` exists and is owned by uid 1000, so a new named volume such as `synthadoc-state` is writable with no extra step (existing volumes keep their content and ownership). Images up to 1.5.7 have no `/state`: a fresh volume is root-owned and the server cannot write to it, so give the volume to uid 1000 once: `docker run --rm --user root -v synthadoc-state:/state chenp/synthadoc:latest chown 1000:1000 /state`. The same applies to a bind-mounted host folder (`sudo chown -R 1000:1000 <folder>`), and to Podman or Kubernetes volumes, which may not copy ownership from the image (Podman 4.9 does copy a new volume's mode; older Podman
 and Kubernetes may not). Set it before the process starts; a relative path is refused with a one-line message. `FASTEMBED_CACHE_PATH` still overrides only the model cache.
 
-- **Run key commands as the server's user.** `docker exec` as root against a server running as another user fails the owner check on the secret folder, by design. Use `docker exec --user <server-user> ...`.
+- **Run key commands as the server's user.** A plain `docker exec <container> synthadoc ...` already is: it runs as the user the container was started with. Naming a different one, such as `--user 0` against a server running as 1001, fails the owner check on the secret folder, by design (rootless Docker is the exception: the server runs as root inside, so `--user 0` is right there).
 - **The wiki backup does not include the secret home.** `synthadoc backup` zips the wiki folder only; back up the `SYNTHADOC_HOME` volume separately and deliberately.
 - **On Windows hosts the secret folder is readable only by your own account.** SYSTEM and Administrators are removed from its access list on purpose, so backup tools and antivirus scans that run as those accounts cannot read it. Exclude the folder, or run those tools as the same user.
 

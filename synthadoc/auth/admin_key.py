@@ -144,8 +144,8 @@ def load_admin_authenticator(wiki_root: Path) -> "AdminKeyAuthenticator":
             _check_shape(secret)
         return AdminKeyAuthenticator(wiki_id, secret)
     except SecretStoreError as exc:
-        logging.getLogger(__name__).error("the local admin key cannot be used: %s",
-                                          getattr(exc, "public_message", "unavailable"))
+        reason = f'{getattr(exc, "public_message", "unavailable")} {getattr(exc, "hint", "")}'.strip()
+        logging.getLogger(__name__).error("the local admin key cannot be used: %s", reason)
         return AdminKeyAuthenticator(wiki_id, None)
 
 
@@ -156,6 +156,12 @@ class AdminKeyAuthenticator:
     def __init__(self, wiki_id: Optional[str], secret: Optional[Secret]) -> None:
         self._wiki_id = wiki_id
         self._expected = clean_key(secret.reveal()) if secret is not None else None
+
+    @property
+    def has_key(self) -> bool:
+        """``False`` when no key was loaded: the admin listener was not started and the local CLI
+        has nothing to send. Made only at start, so fixing a folder later needs a restart."""
+        return self._expected is not None
 
     def prove(self, challenge: object) -> Optional[str]:
         """The proof for a well-formed challenge (64 lower-case hex digits), else ``None``;

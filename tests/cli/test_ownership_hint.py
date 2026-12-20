@@ -78,3 +78,12 @@ def test_a_root_owned_folder_is_explained_as_one_docker_made_not_fixed_with_user
     assert "mkdir" in text and "sudo chown -R 1001" in text
     assert "--user 0:0" in text and "rootless" in text.lower()
     assert "run the container as the folder's owner" not in text
+
+
+def test_the_rootless_advice_comes_first_and_says_not_to_chown_there(monkeypatch, tmp_path):
+    """Under rootless Docker the folder is the user's own: chowning it to uid 1000 would give it away."""
+    _as_other_user(monkeypatch, tmp_path, container=True, owner=0)
+    monkeypatch.setattr(own.os, "geteuid", lambda: 1001, raising=False)
+    text = own.not_writable_hint(tmp_path)
+    assert text.index("--user 0:0") < text.index("sudo chown")
+    assert "do not chown" in text.lower()

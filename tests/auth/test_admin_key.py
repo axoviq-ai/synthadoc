@@ -173,3 +173,14 @@ def test_the_authenticator_proves_only_with_a_key_and_a_well_formed_challenge():
     for bad in ("", "xyz", "AB" * 32, "ab" * 31, "ab" * 33, None):
         assert auth.prove(bad) is None
     assert AdminKeyAuthenticator("w", None).prove(CHALLENGE) is None
+
+
+def test_a_key_that_cannot_be_used_is_logged_with_the_fix_not_just_the_failure(wiki, caplog):
+    """The operator reads this line in `docker logs`; "Secret storage failed." alone names nothing."""
+    paths.ensure_wiki_id(wiki)
+    failure = SecretStoreError("cannot create it", "Give the folder to uid 1001: sudo chown -R 1001 <folder>")
+    with patch.object(admin_key, "open_store", side_effect=failure), \
+            caplog.at_level("ERROR", logger=admin_key.__name__):
+        admin_key.load_admin_authenticator(wiki)
+    assert "the local admin key cannot be used" in caplog.text
+    assert "sudo chown -R 1001" in caplog.text
