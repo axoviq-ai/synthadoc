@@ -155,6 +155,12 @@ if not exist "%USERPROFILE%\wikis" mkdir "%USERPROFILE%\wikis"
 mkdir -p ~/wikis
 ```
 
+> **Linux host whose user id is not 1000?** Run `id -u`. The container runs as uid 1000 and can write
+> only to a folder that user owns. On a different uid, `synthadoc install` stops with
+> `ERR-WIKI-003` and names both ids. Add `--user $(id -u):$(id -g)` to every `docker run` in this
+> guide (or see [File Permissions on Linux Hosts](#d-file-permissions-on-linux-hosts)). Docker Desktop on
+> Windows and macOS is not affected.
+
 **Option A — Demo wiki** (used in this guide): pre-populated with sample pages, ready to query immediately:
 
 **Windows:**
@@ -1132,7 +1138,10 @@ mounts the directory and both sides can read and write it without any changes.
 
 **Your host uid is NOT 1000:**
 
-Option A — tell Docker to run the container as your uid (recommended, no sudo):
+Option A — tell Docker to run the container as your uid (recommended, no sudo). The image runs
+as any user id from this release on; **images up to 1.5.7 cannot** (the `synthadoc` command is
+unreadable to other users, so the container stops with *Permission denied*), so use Option B
+with those:
 
 ```bash
 docker run -d \
@@ -1163,6 +1172,20 @@ sudo chown -R 1000:1000 ~/wikis/history-of-computing
 This permanently assigns the directory to uid 1000. Useful on servers where you
 always want containers to own the wiki data and your personal account is a
 separate uid for administration only.
+
+**Docker created the folder for you.** If a `-v` path did not exist, Docker makes it owned by
+root, and neither a uid-1000 container nor `--user` can write it. Create the folder yourself
+first (`mkdir -p ~/wikis`, as in Step 2), or `sudo chown` it.
+
+**Rootless Docker and Podman.** The container's user ids are mapped, so a folder you own looks
+like it belongs to root inside the container, and uid 1000 there maps to a different host user.
+Docker's rootless mode: run the container as root inside (`--user 0:0`), which is your own user
+on the host. Podman: add `--userns=keep-id --user $(id -u):$(id -g)`. These are the tools'
+documented behaviour and have not been run against this image.
+
+**With sign-in on and `SYNTHADOC_HOME=/state`.** A new named volume on `/state` is writable by
+any user id, and each user keeps its own private folder inside it. A volume you created earlier
+keeps its owner: give it to the user the container runs as.
 
 ---
 

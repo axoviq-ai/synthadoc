@@ -14,6 +14,7 @@ import typer
 from synthadoc.cli._port import assign_wiki_port as _assign_wiki_port, _DEFAULT_PORT
 from synthadoc.cli._wiki import _normalise_wiki_name, extract_purpose_summary
 from synthadoc import errors as E
+from synthadoc.cli._ownership import cannot_write, not_writable_hint
 from synthadoc.core.citation_backfill import backfill_claim_citations
 from synthadoc.core.state_home import state_path
 
@@ -205,6 +206,10 @@ def install_cmd(
             f"  Remove-Item -Recurse -Force \"{dest}\"    # Windows PowerShell\n"
             f"Then run install again.",
         )
+
+    if cannot_write(dest.parent):
+        E.cli_error(E.WIKI_NOT_WRITABLE, f"Cannot create the wiki in {dest.parent}.",
+                    not_writable_hint(dest.parent))
 
     if demo and template:
         E.cli_error(

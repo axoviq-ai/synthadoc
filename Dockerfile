@@ -56,11 +56,22 @@ COPY --from=builder --chown=synthadoc:synthadoc /root/.local /home/synthadoc/.lo
 COPY --from=builder --chown=synthadoc:synthadoc /opt/synthadoc/models /opt/synthadoc/models
 ENV FASTEMBED_CACHE_PATH=/opt/synthadoc/models
 
+# Runs as any user id, not only 1000. On a Linux host a bind-mounted folder is writable only
+# by its owner, so the documented fix is `docker run --user $(id -u):$(id -g)`; that user
+# has no entry in /etc/passwd, so Docker would set HOME=/ and Python would not find the
+# packages installed under /home/synthadoc/.local. HOME is therefore set here, the
+# installed files are readable by everyone, and the home folder is writable by everyone
+# (sticky, like /tmp) so each user can keep its own ~/.synthadoc there. The default user
+# (uid 1000) sees no difference.
+ENV HOME=/home/synthadoc
+RUN chmod -R a+rX /home/synthadoc/.local /opt/synthadoc \
+ && chmod 1777 /home/synthadoc
+
 # State folder — an empty, user-owned mount point for SYNTHADOC_HOME=/state.
 # A fresh named volume mounted here inherits this ownership, so uid 1000 can write
 # to it. Deliberately no VOLUME line and no ENV SYNTHADOC_HOME: neither changes
 # anything for users who do not opt in.
-RUN mkdir /state && chown synthadoc:synthadoc /state
+RUN mkdir /state && chown synthadoc:synthadoc /state && chmod 1777 /state
 
 # Wiki volume — user mounts their wiki root here at runtime.
 RUN mkdir /wiki && chown synthadoc:synthadoc /wiki
