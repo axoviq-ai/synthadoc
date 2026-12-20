@@ -119,6 +119,7 @@ def print_banner(
         colored_logo = _c(_GREEN, f"{logo_line:<{logo_width}}", use_color)
         print(f"  {colored_logo}    {info_line}")
     print()
+    sys.stdout.flush()           # without a terminal stdout is buffered, and `docker logs` showed no banner
 
 
 def banner_text(version: str = _VERSION) -> str:

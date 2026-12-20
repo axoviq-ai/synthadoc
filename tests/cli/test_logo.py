@@ -89,3 +89,20 @@ def test_banner_in_a_container_gives_the_address_not_a_command_it_cannot_run(mon
     out = capsys.readouterr().out
     assert "http://localhost:7071/app" in out
     assert "synthadoc web" not in out and "-w wiki" not in out
+
+
+def test_banner_is_flushed_so_docker_logs_show_it_without_a_terminal(monkeypatch):
+    """Without a tty Python buffers stdout; `docker logs` then showed no banner and no web address."""
+    import io
+
+    class _Pipe(io.StringIO):
+        flushes = 0
+
+        def flush(self):
+            _Pipe.flushes += 1
+            super().flush()
+
+    monkeypatch.setenv("NO_COLOR", "1")
+    monkeypatch.setattr("sys.stdout", _Pipe())
+    print_banner(port=7070, wiki="/wiki", in_container=True)
+    assert _Pipe.flushes >= 1

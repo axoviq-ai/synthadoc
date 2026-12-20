@@ -35,9 +35,14 @@ def _break_secret_folder(monkeypatch):
     monkeypatch.setattr(paths, "secret_dir", refuse)
 
 
+def _make_admin_key(wiki):
+    from synthadoc.auth.admin_key import ensure_admin_key
+    ensure_admin_key(wiki)
+
+
 def test_healthy_when_the_secret_folder_works(tmp_wiki, home):
     _enforce(tmp_wiki)
-    paths.ensure_wiki_id(tmp_wiki)
+    _make_admin_key(tmp_wiki)
     with TestClient(create_app(wiki_root=tmp_wiki), base_url=BASE) as client:
         reply = client.get("/health")
     assert reply.status_code == 200 and reply.json() == {"status": "ok"}
@@ -45,7 +50,7 @@ def test_healthy_when_the_secret_folder_works(tmp_wiki, home):
 
 def test_degraded_when_sign_in_is_on_and_the_secret_folder_is_unusable(tmp_wiki, home, monkeypatch):
     _enforce(tmp_wiki)
-    paths.ensure_wiki_id(tmp_wiki)
+    _make_admin_key(tmp_wiki)
     with TestClient(create_app(wiki_root=tmp_wiki), base_url=BASE) as client:
         _break_secret_folder(monkeypatch)
         reply = client.get("/health")
@@ -59,3 +64,13 @@ def test_sign_in_off_never_looks_at_the_secret_folder(tmp_wiki, home, monkeypatc
     with TestClient(create_app(wiki_root=tmp_wiki), base_url=BASE) as client:
         _break_secret_folder(monkeypatch)
         assert client.get("/health").json() == {"status": "ok"}
+
+
+def test_degraded_until_restart_when_the_admin_key_was_not_loaded_at_start(tmp_wiki, home):
+    """The folder is fixed while the server runs: sign-in storage works again, but the admin
+    listener and its key are made only at start, so ``stop`` and ``status`` still fail."""
+    _enforce(tmp_wiki)
+    paths.ensure_wiki_id(tmp_wiki)                       # a wiki id, but no admin key was made
+    with TestClient(create_app(wiki_root=tmp_wiki), base_url=BASE) as client:
+        body = client.get("/health").json()
+    assert body["status"] == "degraded" and "restart" in body["reason"].lower()

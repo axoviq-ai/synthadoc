@@ -53,10 +53,11 @@ def not_writable_hint(path: Path) -> str:
     if _in_container() and owner == 0 and me != 0:
         # Docker makes a host folder that does not exist as root, so --user cannot help here.
         return (f"{who}\n"
-                "Docker creates a missing host folder as root. Create the folder yourself first\n"
+                "Rootless Docker: your own folder looks root-owned inside the container. Do not chown it;\n"
+                "run the container as root inside (your own user outside): --user 0:0\n"
+                "Otherwise Docker creates a missing host folder as root. Create the folder yourself first\n"
                 f"(mkdir) or give it to the user the container runs as: sudo chown -R {me} <the folder on the host>\n"
-                "Under rootless Docker your own user appears as root inside the container:\n"
-                "run it with --user 0:0. See the permissions section of docs/docker-deploy.md.")
+                "See the permissions section of docs/docker-deploy.md.")
     if _in_container():
         return (f"{who}\n"
                 "A container on a Linux host can only write to a folder its user owns. Either run\n"

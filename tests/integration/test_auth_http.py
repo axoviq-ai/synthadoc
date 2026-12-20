@@ -81,6 +81,8 @@ def test_every_route_needs_a_key(enforced):
 
 
 def test_health_stays_public_and_says_nothing_else(enforced):
+    from synthadoc.auth.admin_key import ensure_admin_key
+    ensure_admin_key(enforced[0])           # `serve` makes the key before the app starts
     with _client(enforced[0]) as client:
         response = client.get("/health")
     assert response.status_code == 200
