@@ -25,7 +25,7 @@ LEFT_OUT = {
     ("web_search", "provider"), ("security", "custom_patterns"),
 }
 SECTIONS = ["wiki", "server", "ingest", "query", "search", "lint", "content_health", "chat",
-            "cost", "queue", "web_search", "audit", "logs", "security"]
+            "cost", "queue", "web_search", "audit", "logs", "auth", "security"]
 AGENT_SETTINGS = ["llm_timeout_seconds", "scaffold_max_tokens", "query_max_tokens",
                   "workflow_max_tokens"]
 
@@ -79,11 +79,11 @@ def test_comments_are_above_settings_and_short():
             assert len(line) <= 90, line
 
 
-def test_authentication_is_not_switched_on_by_the_template():
-    """The settings under [server] are offered; [auth] itself is added by the operator, who
-    follows the authentication handbook (turning it on is a deliberate step, in order)."""
-    assert "auth" not in tomllib.loads(TEXT)
-    assert not re.search(r"(?m)^(\[auth\]|enforce\b)", TEXT)
+def test_authentication_is_offered_but_off():
+    """A new wiki shows the setting so it can be found; turning it on is a deliberate step
+    that the authentication handbook walks through in order."""
+    auth = tomllib.loads(TEXT)["auth"]
+    assert auth["enforce"] is False
 
 
 @pytest.mark.parametrize("line", [l for l in TEXT.splitlines()

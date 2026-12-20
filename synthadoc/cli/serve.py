@@ -443,8 +443,8 @@ def _auth_startup_notice(cfg, root: Path, wiki: str, mcp_only: bool) -> None:
             "The connection is plain HTTP, so API keys cross the network readable. Put a TLS\n"
             "proxy in front before exposing it."
             if enforce else
-            "synthadoc has no built-in authentication. Restrict access via firewall\n"
-            "or network controls before exposing to untrusted networks."
+            "Sign-in is off ([auth] enforce), so anyone who can reach this port can use the\n"
+            "wiki. Turn it on (docs/auth-handbook.md) or restrict access by firewall."
         )
         typer.echo(
             f"Warning: binding to {cfg.server.host!r} — server reachable from the network.\n"

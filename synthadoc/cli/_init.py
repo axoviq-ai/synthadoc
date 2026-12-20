@@ -429,6 +429,19 @@ max_file_mb = 5
 # Old log files kept.
 backup_count = 5
 
+[auth]
+# Require sign-in or an API key on every request. Off keeps the wiki as before. Before
+# turning it on, create a user (docs/auth-handbook.md); change it with the server stopped.
+enforce = false
+
+# What a new password must satisfy: "length" (12+ characters, not common), or "complexity"
+# (also upper, lower, digit and symbol).
+password_rules = "length"
+
+# A sensitive wiki refuses cross-wiki reads unless the caller's wiki id is listed below.
+sensitive = false
+cross_wiki_allow = []
+
 [security]
 # Scan pages for keys, emails, card numbers and similar, and replace them with [REDACTED].
 sensitive_scan_enabled = true

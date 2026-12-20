@@ -132,8 +132,32 @@ def test_error_codes_named_in_the_handbook_exist():
         assert f'"{code}"' in errors, f"{code} is not defined"
 
 
-def test_the_handbook_carries_the_in_progress_marker_until_release():
-    assert "In progress (v1.6.0)" in TEXT          # removed by the release checklist
+def test_no_document_still_says_v160_is_in_progress():
+    """The release checklist: every "not yet available" marker is gone."""
+    for path in [ROOT / "README.md", ROOT / "README-pypi.md", *(ROOT / "docs").glob("*.md")]:
+        text = path.read_text(encoding="utf-8")
+        assert "In progress (v1.6.0)" not in text and "\U0001f6a7" not in text, path.name
+
+
+def test_the_documents_that_introduce_authentication_point_to_the_handbook():
+    for name in ("design.md", "user-quick-start-guide.md", "docker-deploy.md"):
+        assert "auth-handbook.md" in (ROOT / "docs" / name).read_text(encoding="utf-8"), name
+    assert "docs/auth-handbook.md" in (ROOT / "README.md").read_text(encoding="utf-8")
+    assert "auth-handbook.md" in (ROOT / "README-pypi.md").read_text(encoding="utf-8")
+
+
+def test_the_design_and_the_handbook_point_to_the_threat_model_and_it_exists():
+    model = ROOT / "docs" / "auth-threat-model.md"
+    assert model.is_file()
+    assert "auth-threat-model.md" in (ROOT / "docs" / "design.md").read_text(encoding="utf-8")
+    assert "auth-threat-model.md" in TEXT
+    assert "auth-handbook.md" in model.read_text(encoding="utf-8")
+
+
+def test_every_link_in_the_threat_model_resolves():
+    text = (ROOT / "docs" / "auth-threat-model.md").read_text(encoding="utf-8")
+    for target in re.findall(r"\]\(([^)#]+\.md)(?:#[^)]*)?\)", text):
+        assert (ROOT / "docs" / target).is_file(), target
 
 
 def test_the_command_check_can_fail(monkeypatch):

@@ -1032,9 +1032,11 @@ A source URL can carry a secret: a token or key parameter, a signed-link signatu
 
 Put a credential in a request header, not in a URL: a header is never stored with the source.
 
-### Secret locations and wiki identity
+### Authentication (v1.6.0)
 
-> 🚧 **In progress (v1.6.0):** not yet available; may change before release.
+Sign-in and roles are opt-in: `[auth] enforce = true` turns them on, and a server with it off behaves as in 1.5.x. The subsections below describe how it is built, from where secrets live to what each role may do. **Running it** (set-up in order, each role's first day, TLS, upgrading from 1.5.x, troubleshooting) is in the [authentication handbook](auth-handbook.md); **what it defends against, relies on and leaves out** is in the [threat model](auth-threat-model.md).
+
+### Secret locations and wiki identity
 
 Secrets (API-key hashes, the admin key, peer keys, live-source credentials) are never stored inside the wiki folder, because a wiki is routinely synced, committed to git, zipped and shared. They live under a per-user **secret home**, in `<home>/<area>/<wiki-id>/`, where `<home>` is `SYNTHADOC_HOME` if set (it must be an absolute path) and `~/.synthadoc` otherwise, and `<area>` is one of `auth`, `live` or `peers`. In Docker the default home is the container's throwaway filesystem, so set `SYNTHADOC_HOME` to a path on a mounted volume or the secrets disappear when the container is recreated.
 
@@ -1064,8 +1066,6 @@ Error messages shown to API clients are generic and never contain paths; the ope
 
 ### API keys (`synthadoc/auth`)
 
-> 🚧 **In progress (v1.6.0):** not yet available; may change before release.
-
 The credential store behind request authentication (next section). Keys are managed with `synthadoc key create | list | revoke` and `synthadoc wiki rebind`.
 
 - **Format.** `sd_<key_id>_<secret>`: `key_id` is 12 hex characters (not secret; names the key in lists and audit), `secret` is 64 hex characters (256 bits). Only `sha256(secret)` is stored. The key is shown once at creation; to replace it, create a new key and revoke the old one. `security/redact.py` masks the `sd_...` pattern in logs and job errors.
@@ -1081,8 +1081,6 @@ The credential store behind request authentication (next section). Keys are mana
 
 ### Request authentication
 
-> 🚧 **In progress (v1.6.0):** not yet available; may change before release.
-
 With enforcement on, every HTTP request needs an API key; with it off, requests pass as before and no auth state is read or created.
 
 - **One layer.** `auth/middleware.py` is a pure ASGI middleware over the whole app, so it covers the mounted `/mcp` app, `/docs`, unknown paths and routes added later, and does not buffer streamed responses. It sits between CORS and the body-size limit: browser preflights need no key, refusals carry CORS headers, and an unauthenticated body is never read.
@@ -1095,14 +1093,10 @@ With enforcement on, every HTTP request needs an API key; with it off, requests 
 - **Limits and audit.** Wrong keys are counted per client address on the public port: after 20, the address waits (2 s, doubling to 60 s) and gets `429` before any lookup; a request from this machine itself, and the admin port, are never limited. A key may hold at most 10 MCP streams. Audit rows carry the actor (`key:<id>`, `user:<id>`, `cli:<user>`, or none), and sign-in, sign-out, key and user changes and an administrator's read of another person's session are recorded; failed sign-ins are bounded so a flood cannot fill the log. With authentication on, browser access from the usual dev-server ports is closed unless `[server] cors_origins` lists them.
 - **Not yet covered:** a cap on the number of sessions a key can create; keys sent by the web console, which therefore gets `401`.
 - **CLI and cross-wiki credentials.**
-  > 🚧 **In progress (v1.6.0):** not yet available; may change before release.
-
-  With enforcement on, a server-backed CLI command sends the key in `SYNTHADOC_API_KEY` (or `_FILE`) to the public port, or, if that is not set, the local admin key to the loopback admin port, and only after the server proves it holds that key (it answers a random challenge with a keyed hash, so a process that merely grabbed the port is never handed the key); it never takes a key as an argument. Calls to a wiki on this machine ignore proxy settings, and `--all` commands never send the one key in `SYNTHADOC_API_KEY` to several wikis. A coordinator reads each peer on the same machine with a per-peer `read` key made by `synthadoc cross-wiki link` and kept in the coordinator's secret home, and reads its own wiki in-process. A wiki marked `[auth] sensitive` refuses cross-wiki reads unless the coordinator's wiki id is in `cross_wiki_allow`, and is left out of routing.
+    With enforcement on, a server-backed CLI command sends the key in `SYNTHADOC_API_KEY` (or `_FILE`) to the public port, or, if that is not set, the local admin key to the loopback admin port, and only after the server proves it holds that key (it answers a random challenge with a keyed hash, so a process that merely grabbed the port is never handed the key); it never takes a key as an argument. Calls to a wiki on this machine ignore proxy settings, and `--all` commands never send the one key in `SYNTHADOC_API_KEY` to several wikis. A coordinator reads each peer on the same machine with a per-peer `read` key made by `synthadoc cross-wiki link` and kept in the coordinator's secret home, and reads its own wiki in-process. A wiki marked `[auth] sensitive` refuses cross-wiki reads unless the coordinator's wiki id is in `cross_wiki_allow`, and is left out of routing.
 - **Startup:** read once; a change needs a restart. `serve` lists these limits, and says how to create a key when there is none. `synthadoc stop` sends no key either: it stops a background server through its PID file, and for a foreground one says to press Ctrl+C. The connection is plain HTTP, so exposure beyond loopback needs a TLS proxy.
 
 ### Authorization: scopes
-
-> 🚧 **In progress (v1.6.0):** not yet available; may change before release.
 
 `auth/scope_map.py` is the whole policy: each route, MCP tool and mounted path names one scope, and **anything not listed is refused to every role**. A test keeps the table and the app matched both ways. A scope does not imply another.
 
@@ -1123,8 +1117,6 @@ With enforcement on, every HTTP request needs an API key; with it off, requests 
 
 ### Authorization: users and passwords
 
-> 🚧 **In progress (v1.6.0):** not yet available; may change before release.
-
 People who will sign in to the web console are **users**, kept in `auth.db` beside the API keys. A user has a unique name (never reused), one role (viewer, contributor, operator or admin; roles are cumulative) and a password. Programs keep using API keys. This step adds no HTTP endpoint: sign-in is built on it in the next step.
 
 - **Storage.** A password is stored only as a salted slow hash in one string that names the algorithm and its parameters: argon2id, with scrypt as the fallback where the library cannot be imported. A weaker hash is replaced after the user's next good sign-in.
@@ -1134,8 +1126,6 @@ People who will sign in to the web console are **users**, kept in `auth.db` besi
 - **Commands** (hidden until release): `synthadoc user add | passwd | disable | enable | role | list`, on the host only. A password is never a command-line option, so it never reaches shell history or the process list. Every change is recorded in an append-only event table that never holds a password or hash.
 
 ### Authorization: sign-in sessions
-
-> 🚧 **In progress (v1.6.0):** not yet available; may change before release.
 
 A user signs in with a name and password and stays signed in by cookie. API keys keep working unchanged, and `/mcp` stays bearer-only.
 
@@ -1153,8 +1143,6 @@ A user signs in with a name and password and stays signed in by cookie. API keys
 
 ### Authorization: admin listener
 
-> 🚧 **In progress (v1.6.0):** not yet available; may change before release.
-
 With enforcement on, the server also listens on a second, loopback-only port that accepts only a **local admin key**. The key is a secret kept in the per-user secret home, outside the wiki folder, and is made the first time the server starts with enforcement on. The public port does not know the key, so a reverse proxy, a published Docker port or a server-side fetch can never use it; a request is trusted because it holds the key, never because of where it came from. The Obsidian plugin reads the key from a file at run time and never stores it in the vault; it can also be pointed at an ordinary API key. The admin listener is for installs where the plugin and the server share a machine; running it inside Docker has not been verified yet.
 
 - **Plain HTTP.** With enforcement on, a server that would listen beyond loopback over plain HTTP does not start unless the operator accepts it on purpose (`allow_plain_http`), for example inside Docker behind a published loopback port. Behind a TLS proxy the server stays on loopback and nothing changes.
@@ -1162,8 +1150,6 @@ With enforcement on, the server also listens on a second, loopback-only port tha
 - **`/mcp`.** Message bodies are capped like every other request, and the server has one Host check, not two.
 
 ### Authorization: per-principal ownership and fairness
-
-> 🚧 **In progress (v1.6.0):** not yet available; may change before release.
 
 Every job records who submitted it (`Principal.subject`, the same convention chat sessions already use). A non-operator sees only their own jobs — through the job routes, chat and MCP alike — and a job that exists but belongs to someone else reads the same as one that doesn't exist. Operators and admins see every job, matching their existing wider access elsewhere. The per-submitter cap and round-robin dequeue that back this are a queue behaviour, not an authorization one — see *Job Queue*.
 
@@ -1175,8 +1161,6 @@ Every job records who submitted it (`Principal.subject`, the same convention cha
 Chat can schedule routine maintenance of the current wiki only: `lint run`, `scaffold`, and `ingest` of a URL, a search or a path inside the wiki, each with its own options (`agents/chat_schedule.py`). `-w`, `--wiki` and `--file` are not accepted. Any other command is added on the host with `synthadoc schedule add`.
 
 ### Scheduling: creator, scopes and an integrity tag
-
-> 🚧 **In progress (v1.6.0):** not yet available; may change before release.
 
 `schedules.json` lives in the wiki folder, which is synced, committed to git and restored from backups, and the scheduler runs whatever it says. An entry now records who created it and that creator's scopes at the time (never re-derived later, so a later role change can only narrow what it may still do, not widen it), and the whole entry is signed with a key kept outside the wiki folder — the same "can this file be edited, restored or synced in without the server noticing" problem a few other stores already solve, applied here to the scheduler. With `[auth] enforce` on, an entry only fires if its op is one of the three shapes chat already allows (the allowlist and the dispatcher read the same list, so nothing is "allowed but un-runnable"), its tag still verifies, and its creator is still active and still holds the scopes the op needs — anything else is skipped and logged, never attempted. A passing entry then runs inside the server process itself, the same way a chat or API request would, rather than as a subprocess with no credential of its own.
 
@@ -1811,7 +1795,7 @@ cron = "0 3 * * 0"
 | `agents.workflow_max_tokens`             | int   | `16384`              | Max output tokens for agentic workflow tool calls (orphan resolver, contradiction resolver, broken-wikilinks resolver). Increase to `32768`+ if workflows exit early with a "response truncated" error — this happens when `tool_propose_and_apply` must output a full page's content and the budget is too small. |
 | `lint.adversarial_max_per_page`          | int   | `3`                  | Maximum adversarial warnings flagged per page. Must be ≥`adversarial_gate_threshold` for the gate to fire. Raise to 4–5 for a thorough audit; lower to 1–2 to reduce noise on large wikis.                                                                              |
 | `lint.check_url_availability`            | bool  | `false`              | When`true`, lint performs an HTTP HEAD check on every URL source and flags unreachable URLs. Adds network calls to each lint run; opt-in only.                                                                                                                             |
-| `server.host`                            | str   | `"127.0.0.1"`        | Bind address. Change to`"0.0.0.0"` to expose the server on all interfaces (e.g. for LAN access). No built-in auth — restrict via firewall when exposing.                                                                                                                  |
+| `server.host`                            | str   | `"127.0.0.1"`        | Bind address. Change to`"0.0.0.0"` to expose the server on all interfaces (e.g. for LAN access). Turn on `[auth] enforce` before exposing it (see the [authentication handbook](auth-handbook.md)); with it off there is no sign-in, so restrict access by firewall.                                                                                                                  |
 | `server.allow_private_urls`              | bool  | `false`              | Let URL fetches reach private and loopback addresses. Cloud-metadata addresses and every local wiki server port stay blocked. Env `SYNTHADOC_ALLOW_PRIVATE_URLS`. See *URL fetching and the SSRF guard*. |
 | `server.trust_proxy_env`                 | bool  | `false`              | Honour `HTTP_PROXY`/`HTTPS_PROXY` for URL fetches. The proxy resolves names itself, so connections cannot be pinned to the validated address. Env `SYNTHADOC_TRUST_PROXY_ENV`. |
 | `server.port`                            | int   | `7070`               | HTTP listen port. Change when running multiple wikis simultaneously.                                                                                                                                                                                                       |
@@ -2132,8 +2116,6 @@ When a URL fetch returns HTTP 401, 403, or 429, Synthadoc raises `DomainBlockedE
 
 ### Per-principal ownership and fairness
 
-> 🚧 **In progress (v1.6.0):** not yet available; may change before release.
-
 Each job records its submitter (`Principal.subject`). `dequeue()` round-robins by submitter, oldest-eligible job first within each, instead of plain FIFO, so one submitter's backlog can't starve another's. A flat cap of 200 pending jobs per submitter applies only when `[auth] enforce` is on; a child job the worker spawns mid-run (e.g. a manifest's fan-out) is exempt from the cap but still counts toward it. Who may *see* a job (as opposed to run or queue one) is an authorization rule, not a queue one — see *Authorization: per-principal ownership and fairness* under Security.
 
 ---
@@ -2228,7 +2210,7 @@ Spans are written to `<wiki-root>/.synthadoc/logs/traces.jsonl`. They come from 
 
 ### Network exposure
 
-HTTP and MCP servers bind to `127.0.0.1` by default. The bind address is configurable via `server.host` in `config.toml` (e.g. `host = "0.0.0.0"` to expose on all interfaces for LAN access). No built-in authentication — restrict via firewall when exposing beyond loopback. Remote access without a reverse proxy is not recommended on shared or networked machines.
+HTTP and MCP servers bind to `127.0.0.1` by default. The bind address is configurable via `server.host` in `config.toml` (e.g. `host = "0.0.0.0"` to expose on all interfaces for LAN access). Authentication is off by default: turn on `[auth] enforce` and use TLS before exposing the server beyond loopback ([authentication handbook](auth-handbook.md), [threat model](auth-threat-model.md)), or restrict access by firewall. Remote access without a reverse proxy or built-in HTTPS is not recommended on shared or networked machines.
 
 ### HTTP DoS
 

@@ -38,7 +38,7 @@ def test_off_on_loopback_says_nothing(capsys, wiki, tmp_path):
 
 def test_off_on_an_external_address_keeps_the_warning(capsys, wiki):
     err = _say(capsys, wiki, False, "0.0.0.0")
-    assert "reachable from the network" in err and "no built-in authentication" in err
+    assert "reachable from the network" in err and "Sign-in is off" in err
 
 
 def test_on_lists_the_limits(capsys, wiki):
@@ -80,7 +80,7 @@ def test_on_external_with_the_opt_out_warns_of_plain_http(capsys, wiki):
     _auth_startup_notice(cfg, wiki, "my-wiki", False)
     err = capsys.readouterr().err
     assert "plain HTTP" in err and "TLS" in err
-    assert "no built-in authentication" not in err
+    assert "Sign-in is off" not in err
 
 
 def test_mcp_stdio_has_nothing_to_report_when_on(capsys, wiki):

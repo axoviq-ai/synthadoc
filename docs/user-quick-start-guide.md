@@ -4236,11 +4236,11 @@ Claude Desktop only supports stdio — it spawns Synthadoc as a subprocess and m
 Synthadoc binds to `127.0.0.1` (localhost) by default. This means:
 
 - **No remote access** — the server is only reachable from the same machine. Other hosts on your network cannot connect.
-- **No authentication** — any process on the same machine can reach the API. Do not change the bind address to `0.0.0.0` on a shared or networked machine without adding a reverse proxy with authentication in front.
+- **Sign-in is off by default** — any process on the same machine can reach the API. To share the wiki, turn on sign-in with roles (`[auth] enforce = true`) and use HTTPS: the [authentication handbook](auth-handbook.md) gives the steps. Do not change the bind address to `0.0.0.0` on a shared or networked machine before you have.
 
 The server also refuses requests that a web browser makes on behalf of another website, and on its default address it answers only to `127.0.0.1` and `localhost`.
 
-If you need remote access (e.g. connecting from a different machine), add the public name to `[server] allowed_hosts` in the wiki's `.synthadoc/config.toml` (for example `allowed_hosts = ["wiki.example.com"]`), then put Synthadoc behind a reverse proxy (nginx, Caddy) and require authentication at the proxy layer — do not expose port 7070 directly. If you have a certificate your clients already trust and sign-in is on (`[auth] enforce = true`), the server can also serve HTTPS itself: set `tls_cert` and `tls_key` (absolute paths) under `[server]` and restart after each renewal; the [authentication handbook](auth-handbook.md) has the full steps.
+If you need remote access (e.g. connecting from a different machine), add the public name to `[server] allowed_hosts` in the wiki's `.synthadoc/config.toml` (for example `allowed_hosts = ["wiki.example.com"]`), then put Synthadoc behind a reverse proxy (nginx, Caddy) or a tunnel, turn on its own sign-in (`[auth] enforce = true`) — do not expose port 7070 directly. If you have a certificate your clients already trust and sign-in is on (`[auth] enforce = true`), the server can also serve HTTPS itself: set `tls_cert` and `tls_key` (absolute paths) under `[server]` and restart after each renewal; the [authentication handbook](auth-handbook.md) has the full steps.
 
 ---
 
