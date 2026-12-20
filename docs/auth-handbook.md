@@ -572,8 +572,8 @@ synthadoc cross-wiki unlink research   history-of-computing   # revoke it
 | Keeping users and keys | Automatic | Without both of those, the secrets vanish with the container and enforcement **fails closed** (no one can sign in) |
 | Plain HTTP beyond loopback | Refused to start | Inside a container the server listens on `0.0.0.0`; accept that deliberately with `SYNTHADOC_ALLOW_PLAIN_HTTP=1` and publish only `127.0.0.1:<port>:<port>`, or serve HTTPS ([Docker guide](docker-deploy.md#f-security)) |
 | The admin listener | Loopback port (server port + 10000 by default) | Publish it to `127.0.0.1` only, or leave it unpublished and use `docker exec` |
-| The local admin key file | Owned by you | Owned by uid 1000, the server's user |
-| Running as another user | n/a | `docker exec --user 1000 …`: as root it fails the owner check on the secret folder, by design |
+| The local admin key file | Owned by you | Owned by the user the container runs as: uid 1000 by default, or the `--user` you gave `docker run` |
+| Running as another user | n/a | `docker exec` with no `--user` runs as the user the container was started with, which is right. Naming a different one, such as root, fails the owner check on the secret folder, by design; the error names both users. Under rootless Docker the container runs as root inside (`--user 0:0`), so `docker exec --user 0` is correct there. When you do name one, give both ids: `--user $(id -u):$(id -g)` |
 
 Example (details in the [Docker guide](docker-deploy.md)):
 

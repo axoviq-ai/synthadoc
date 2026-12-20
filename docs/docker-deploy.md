@@ -1171,21 +1171,28 @@ sudo chown -R 1000:1000 ~/wikis/history-of-computing
 
 This permanently assigns the directory to uid 1000. Useful on servers where you
 always want containers to own the wiki data and your personal account is a
-separate uid for administration only.
+separate uid for administration only. The cost: your own account can no longer edit the wiki's
+files (for example `.synthadoc/config.toml`) or delete the folder without `sudo`.
 
 **Docker created the folder for you.** If a `-v` path did not exist, Docker makes it owned by
 root, and neither a uid-1000 container nor `--user` can write it. Create the folder yourself
-first (`mkdir -p ~/wikis`, as in Step 2), or `sudo chown` it.
+first (`mkdir -p ~/wikis`, as in Step 2), or `sudo chown` it. Serving an empty folder Docker made
+stops with `ERR-WIKI-002` (no `wiki/` subfolder); installing into a root-owned parent stops with
+`ERR-WIKI-003`, which says the same.
 
 **Rootless Docker and Podman.** The container's user ids are mapped, so a folder you own looks
 like it belongs to root inside the container, and uid 1000 there maps to a different host user.
 Docker's rootless mode: run the container as root inside (`--user 0:0`), which is your own user
-on the host. Podman: add `--userns=keep-id --user $(id -u):$(id -g)`. These are the tools'
-documented behaviour and have not been run against this image.
+on the host. Podman: add `--userns=keep-id --user $(id -u):$(id -g)`. Both were run against this
+image on Ubuntu 24.04 (rootless Docker 29.10 and Podman 4.9) and work: install, server, sign-in and
+`docker exec --user 0` under rootless Docker. Rootless Docker and Podman are tested on that setup only.
 
 **With sign-in on and `SYNTHADOC_HOME=/state`.** A new named volume on `/state` is writable by
 any user id, and each user keeps its own private folder inside it. A volume you created earlier
-keeps its owner: give it to the user the container runs as.
+keeps its owner: give it to the user the container runs as. A folder Docker made for you on `/state`
+belongs to root: with sign-in on, the server then starts without its admin listener and `synthadoc
+user add` stops with a message naming the folder and the two user ids. Give the folder to the
+server's user (`sudo chown -R <uid> <folder>`) and start again.
 
 #### Who else on a shared Linux host can see the wiki
 
@@ -1200,6 +1207,9 @@ keeps its owner: give it to the user the container runs as.
   `/state/auth/<wiki id>/`, in folders only the server's user can open. On a named volume the data
   sits in Docker's own folder, which only root can open; if you bind-mount a host folder on `/state`,
   that folder's permissions decide who can reach it.
+- **The port.** Publishing on `127.0.0.1` keeps other machines out, not other accounts on this host.
+  With sign-in off, any account here can read the wiki and start jobs through the port. Turn sign-in
+  on (`[auth] enforce = true`) if anyone else has an account on the machine.
 - **Root and members of the `docker` group** can read everything, because that group can mount any
   folder. Grant it as you would root.
 
@@ -1355,7 +1365,8 @@ Both paths are absolute, the key has no passphrase, and the key must not be read
 
 **🆕 v1.6.0 — Per-user state and secrets (`SYNTHADOC_HOME`):** besides the wiki, Synthadoc keeps per-user state under `~/.synthadoc` (inside a container, the container's own throwaway filesystem): the wiki registry, the default wiki, the cross-wiki routing file, global skills, the embedding model cache, and, from v1.6.0, API-key hashes (`auth/<wiki-id>/auth.db`). Set `SYNTHADOC_HOME` to an **absolute path on a mounted volume** so all of it survives a recreated container, for example `-e SYNTHADOC_HOME=/state -v synthadoc-state:/state`. It is optional: without it the container still works, but the registry and, with auth on, the API keys disappear with the container. Treat it as required once authentication is enabled.
 
-**🆕 v1.6.0 — Volume ownership.** The server runs as uid 1000. From the image that ships with this change, `/state` exists and is owned by uid 1000, so a new named volume such as `synthadoc-state` is writable with no extra step (existing volumes keep their content and ownership). Images up to 1.5.7 have no `/state`: a fresh volume is root-owned and the server cannot write to it, so give the volume to uid 1000 once: `docker run --rm --user root -v synthadoc-state:/state chenp/synthadoc:latest chown 1000:1000 /state`. The same applies to a bind-mounted host folder (`sudo chown -R 1000:1000 <folder>`), and to Podman or Kubernetes volumes, which do not copy ownership from the image. Set it before the process starts; a relative path is refused with a one-line message. `FASTEMBED_CACHE_PATH` still overrides only the model cache.
+**🆕 v1.6.0 — Volume ownership.** The server runs as uid 1000. From the image that ships with this change, `/state` exists and is owned by uid 1000, so a new named volume such as `synthadoc-state` is writable with no extra step (existing volumes keep their content and ownership). Images up to 1.5.7 have no `/state`: a fresh volume is root-owned and the server cannot write to it, so give the volume to uid 1000 once: `docker run --rm --user root -v synthadoc-state:/state chenp/synthadoc:latest chown 1000:1000 /state`. The same applies to a bind-mounted host folder (`sudo chown -R 1000:1000 <folder>`), and to Podman or Kubernetes volumes, which may not copy ownership from the image (Podman 4.9 does copy a new volume's mode; older Podman
+and Kubernetes may not). Set it before the process starts; a relative path is refused with a one-line message. `FASTEMBED_CACHE_PATH` still overrides only the model cache.
 
 - **Run key commands as the server's user.** `docker exec` as root against a server running as another user fails the owner check on the secret folder, by design. Use `docker exec --user <server-user> ...`.
 - **The wiki backup does not include the secret home.** `synthadoc backup` zips the wiki folder only; back up the `SYNTHADOC_HOME` volume separately and deliberately.
