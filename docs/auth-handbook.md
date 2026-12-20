@@ -203,7 +203,14 @@ For a script, pipe it in with `--password-stdin` (`printf '%s\n' "$PW" | synthad
 A password is 12 to 128 characters and not a common one; a passphrase of several words is easiest
 (`[auth] password_rules = "complexity"` also asks for upper, lower, digit and symbol).
 
-**6. Turn enforcement on** in the wiki's `.synthadoc/config.toml`, and restart the server:
+**6. Turn enforcement on.** Order matters: **stop the server first, then edit the file, then
+start it.** While enforcement is still off, `synthadoc stop` needs no credential.
+
+```bash
+synthadoc stop -w history-of-computing
+```
+
+Add this to the wiki's `.synthadoc/config.toml`:
 
 ```toml
 [auth]
@@ -211,9 +218,13 @@ enforce = true
 ```
 
 ```bash
-synthadoc stop -w history-of-computing
 synthadoc serve -w history-of-computing
 ```
+
+If you edit the file while the server is still running, the server carries on with enforcement
+off (it reads the setting at start), but the CLI reads the file at once, expects a key it does not
+have yet, and refuses: `synthadoc stop` answers *this wiki requires a key and the CLI has no key to
+send*. Stop that server with Ctrl+C in its terminal (or stop the container), then start it again.
 
 The first start with enforcement on creates the local admin key and says so:
 
@@ -288,10 +299,11 @@ synthadoc key revoke probe -w history-of-computing
 #   Revoked: 'probe' (…)
 ```
 
-In the web UI, sign in as each role and check the table: a viewer sees no ingest or lint controls,
-a contributor can open Review, but the server refuses Promote and Discard; an operator can promote
-and run lint; an admin sees the audit views. The server enforces the table whatever the console
-shows.
+In the web UI, sign in as each role and compare it with the table. The console is a chat box plus
+Chat, Graph and (for roles that may ingest) Review tabs; it has no separate ingest or lint
+buttons. A viewer sees the chat and the graph only; a contributor and above also see Review. Ingest,
+lint and the like are asked for in the chat (or run from the CLI), and the server checks every
+request against the table whatever the console shows.
 
 ---
 
@@ -313,7 +325,7 @@ with a message that says why. The account menu (top right) changes the password 
 ![The account menu](images/auth/04-account-menu.png)
 
 **Contributor.** Everything a viewer does, plus **ingest**: add a file, a URL or a search from the
-chat or the Ingest control. New pages may be *staged* for review instead of going straight in
+chat (for example, ask it to ingest a URL) or with `synthadoc ingest`. New pages may be *staged* for review instead of going straight in
 (the admin's staging policy decides). A contributor can open the Review view and *read* what is
 waiting. Promote and Discard need `operate`: the server refuses them for a contributor with
 `403 Not permitted`, even though the console shows the buttons.
@@ -329,7 +341,8 @@ out of answers, so after promoting, run lint.
 ![Review, as an operator](images/auth/06-operator-review.png)
 
 **Admin.** Everything above, plus the audit log and costs, staging policy and routing, scheduling
-from chat, and stopping the server. Admins also use the CLI on the server's machine
+from chat, and stopping the server. The audit log is read with `synthadoc audit events` (or the
+REST API), not in the web console. Admins also use the CLI on the server's machine
 ([section 9](#9-operating-it)).
 
 ![The console, signed in as an admin](images/auth/07-admin.png)
@@ -548,7 +561,7 @@ synthadoc cross-wiki unlink research   history-of-computing   # revoke it
 | | Host | Docker |
 |---|---|---|
 | Running `synthadoc` commands | In your shell | `docker exec -it <container> synthadoc …` (as the user that runs the server; see below) |
-| Password prompt | Hidden by the terminal | `-it` hides it; `-i` alone may echo it. In scripts use `--password-stdin` |
+| Password prompt | Hidden by the terminal | Use `-it`. Without `-t` Docker gives the command no terminal, so what you type may be shown; that is how `docker exec` behaves, not something Synthadoc controls. In scripts use `--password-stdin` |
 | Where secrets live | `~/.synthadoc` (or `$SYNTHADOC_HOME`) | The container's own filesystem unless you set `SYNTHADOC_HOME=/state` **and** mount a volume on `/state` |
 | Keeping users and keys | Automatic | Without both of those, the secrets vanish with the container and enforcement **fails closed** (no one can sign in) |
 | Plain HTTP beyond loopback | Refused to start | Inside a container the server listens on `0.0.0.0`; accept that deliberately with `SYNTHADOC_ALLOW_PLAIN_HTTP=1` and publish only `127.0.0.1:<port>:<port>`, or serve HTTPS ([Docker guide](docker-deploy.md#f-security)) |
@@ -681,8 +694,10 @@ use the wiki again, so roll back only on a server nobody else can reach.
 - **Scheduled entries** made before the upgrade are skipped until `synthadoc schedule confirm`.
 - **The Obsidian plugin** gets two settings once enforcement is on: a **Key file** (a path to a
   file holding an API key, or the local admin key) and, on the server's machine, an admin URL.
-  `synthadoc serve` fills both in for a vault on the same machine. A plugin on another machine
-  needs an API key in a file you make, and an `https://` server URL.
+  `synthadoc serve` fills in the key file and the admin URL **only for a vault on the server's own
+  machine**. A plugin on another machine has **no admin URL** (the admin listener is loopback-only):
+  it uses a key file holding an API key you create (`synthadoc key create`) and an `https://`
+  server URL.
 
 ---
 
@@ -693,10 +708,11 @@ use the wiki again, so roll back only on a server nobody else can reach.
 | `401 Authentication required` | No credential, or an expired, revoked or wrong one | Sign in, or send `Authorization: Bearer <key>`; `key list --all` shows whether it expired or was revoked |
 | `403 Not permitted` | The credential is fine but its role lacks the scope | Compare with the [table](#3-roles); use a key or user with the right role |
 | `429 Too many attempts` | Sign-in failures from this name and address | Wait `Retry-After` seconds; it never locks the account |
-| Sign-in refused: needs HTTPS | You reached the server over plain HTTP from another machine | Use HTTPS ([section 6](#6-tls-for-serve)) or the server's own machine |
+| `403 Sign-in needs HTTPS or a connection from this machine` | You reached the server over plain HTTP from another machine | Use HTTPS ([section 6](#6-tls-for-serve)) or the server's own machine |
 | `ERR-SRV-006` | Enforcement is on and the CLI has nothing to send | On the server's machine run as the user that runs the server; elsewhere set `SYNTHADOC_API_KEY` |
 | The server will not start: plain HTTP | It would listen beyond loopback over plain HTTP with enforcement on | Bind to loopback behind a TLS proxy, serve HTTPS, or accept it on purpose (`allow_plain_http`; Docker) |
 | A message about the secret folder's owner or permissions | The secret home is owned by someone else or readable by others | Run as the owning user; in Docker use `docker exec --user 1000` |
+| `ERR-CFG-007` | The server's TLS settings (`tls_cert`, `tls_key`) cannot be used | Read the message: it names the file or setting. Both paths must be absolute and set together, `[auth] enforce` must be on, the key must have no passphrase and must not be readable or writable by every user |
 | `ERR-CFG-006` | An unknown or mistyped setting under `[auth]` | Correct it; `enforce` must be a TOML boolean (`true`, not `"true"`) |
 | Everyone is refused after a restart in Docker | The secret home was not on a volume | Mount a volume on `/state` **and** set `SYNTHADOC_HOME=/state`, then create the admin again |
 | Locked out: no admin can sign in | Every admin is disabled, or the password is lost | On the host: `synthadoc user passwd <admin> --temporary`, or add a new admin ([section 9](#9-operating-it)) |
