@@ -971,9 +971,12 @@ def serve_cmd(
             if getattr(cfg.agents, slot, None) is not None
         )
         _llm_note = f"(+ {_override_count} override{'s' if _override_count != 1 else ''})" if _override_count else ""
+        from synthadoc.cli._ownership import _in_container
+        from synthadoc.integration.http_server import resolve_display_name
         _banner_kwargs = dict(port=effective_port, wiki=str(root), mode=mode,
                               provider=_agent_cfg.provider, model=_agent_cfg.model,
-                              llm_note=_llm_note)
+                              llm_note=_llm_note, display_name=resolve_display_name(cfg, root),
+                              in_container=_in_container())
 
     if background:
         log_path = root / ".synthadoc" / "logs" / "synthadoc.log"

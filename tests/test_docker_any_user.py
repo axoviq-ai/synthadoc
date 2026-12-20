@@ -55,3 +55,11 @@ def test_the_handbook_does_not_tie_docker_exec_to_uid_1000():
     handbook = (Path(__file__).resolve().parents[1] / "docs" / "auth-handbook.md").read_text(encoding="utf-8")
     row = handbook[handbook.index("| The local admin key file |"):][:900]
     assert "Owned by uid 1000, the server's user" not in row and "`--user`" in row
+
+
+def test_the_guide_explains_the_degraded_health_answer_and_the_podman_health_command():
+    guide = _guide()
+    section = " ".join(guide[guide.index("### Health check"):][:2600].split())
+    assert '"status": "degraded"' in section and "secret folder" in section
+    assert '--health-cmd "python /usr/local/bin/synthadoc-healthcheck.py"' in section
+    assert "synthadoc-healthcheck.py" in DOCKERFILE        # the command the guide names is the image's own

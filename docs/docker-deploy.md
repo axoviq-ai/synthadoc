@@ -650,6 +650,16 @@ If the status is `unhealthy`, check the logs (see below) and try the health endp
 curl http://localhost:7070/health
 ```
 
+With sign-in on (`[auth] enforce = true`) the check also fails when the server cannot use its
+secret folder, for example a `/state` volume that belongs to another user. `/health` then answers
+`{"status": "degraded", ...}` and the logs say which folder and which users. Give the folder to
+the server's user and the status returns to `healthy` with no restart.
+
+**Podman** may not show a health status. Podman drops the image's HEALTHCHECK in some cases (an
+image loaded from `docker save`, or built in OCI format). Give it the same check yourself:
+`--health-cmd "python /usr/local/bin/synthadoc-healthcheck.py" --health-interval 30s`, then
+`podman healthcheck run <name>`.
+
 ### Pinning a version
 
 `latest` always pulls the newest release, which can introduce breaking changes. For a stable deployment, pin to a specific release tag:

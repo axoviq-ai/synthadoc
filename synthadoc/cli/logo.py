@@ -58,6 +58,14 @@ def _c(code: str, text: str, use_color: bool) -> str:
     return f"{code}{text}{_RESET}" if use_color else text
 
 
+def _web_hint(port: int, wiki: str, in_container: bool, use_color: bool) -> list[str]:
+    if in_container:
+        return [_c(_YELLOW, "  Open the Query Agent Web-UI:", use_color),
+                _c(_YELLOW, f"    http://localhost:{port}/app", use_color)]
+    return [_c(_YELLOW, "  Launch Query Agent Web-UI:", use_color),
+            _c(_YELLOW, f"    synthadoc web -w {Path(wiki).name}", use_color)]
+
+
 # ──────────────────────────────────────────────
 #  Public API
 # ──────────────────────────────────────────────
@@ -70,8 +78,15 @@ def print_banner(
     model: str = "",
     llm_note: str = "",
     pid: int | None = None,
+    display_name: str = "",
+    in_container: bool = False,
 ) -> None:
-    """Print the startup banner to stdout."""
+    """Print the startup banner to stdout.
+
+    *display_name* is the label for the wiki (a container mounts every wiki at ``/wiki``, so the
+    folder name says nothing). The ``synthadoc web`` command keeps using the folder name, which is
+    what the CLI resolves. In a container there is no browser to launch, so the address is shown.
+    """
     use_color = _color_supported()
 
     logo_lines = _LOGO.strip("\n").splitlines()
@@ -85,12 +100,11 @@ def print_banner(
         "",
         _c(_WHITE,          f"  Mode:  {mode}", use_color),
         _c(_WHITE,          f"  Port:  {port}", use_color),
-        _c(_WHITE,          f"  Wiki:  {Path(wiki).name}", use_color),
+        _c(_WHITE,          f"  Wiki:  {display_name or Path(wiki).name}", use_color),
         _c(_WHITE,          f"  LLM:   {llm_label}", use_color),
         _c(_WHITE,          f"  PID:   {pid if pid is not None else os.getpid()}", use_color),
         "",
-        _c(_YELLOW,         "  Launch Query Agent Web-UI:", use_color),
-        _c(_YELLOW,         f"    synthadoc web -w {Path(wiki).name}", use_color),
+        *_web_hint(port, wiki, in_container, use_color),
     ]
 
     # Pad shorter list so we can zip
