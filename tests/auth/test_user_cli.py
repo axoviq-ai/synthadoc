@@ -165,8 +165,8 @@ def test_no_command_prints_the_password(env):
         assert GOOD not in text and OTHER not in text
 
 
-def test_the_user_group_is_hidden_from_help_but_runs(env):
-    assert "Manage users" not in runner.invoke(app, ["--help"]).output
+def test_the_user_group_is_listed_in_help_and_runs(env):
+    assert "Manage the users" in runner.invoke(app, ["--help"]).output
     help_text = runner.invoke(app, ["user", "--help"]).output
     for command in ("add", "passwd", "disable", "enable", "role", "list"):
         assert command in help_text

@@ -33,7 +33,7 @@ Replace `<wiki>` with your wiki name (the directory name, not the domain).
 ## Server
 
 The Synthadoc server must be running before any ingest, query, or lint operation.
-Default address: `http://127.0.0.1:7070`
+Default address: `http://127.0.0.1:7070` (`https://127.0.0.1:7070` when `[server] tls_cert` is set in `.synthadoc/config.toml`; the CLI works that out itself, so use the same commands)
 
 ```bash
 synthadoc serve -w <wiki>       # start (keep this terminal open)

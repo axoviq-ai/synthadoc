@@ -62,6 +62,7 @@ Compiling documents into a wiki is the starting point. What decides whether you 
 | **Built for scale and recovery** | Hybrid keyword and semantic search with a published [benchmark](https://github.com/axoviq-ai/synthadoc/blob/main/benchmarks/retrieval/README.md), a graph that opens a 5,000-page wiki as named clusters, and a resumable job queue that survives a crash | [Job queue](https://github.com/axoviq-ai/synthadoc/blob/main/docs/design.md#14-job-queue) |
 | **Open and integrable** | Full REST API, a 12-tool MCP server, hooks, Docker image, single-zip backup and restore, plain Markdown with OKF export, AGPL-3.0 licence | [MCP server](https://github.com/axoviq-ai/synthadoc/blob/main/docs/design.md#27-mcp-server), [Docker](https://github.com/axoviq-ai/synthadoc/blob/main/docs/docker-deploy.md) |
 | **Hardened input and a security policy** | Source text is sanitised before any LLM call, file access is confined to the wiki root, and vulnerabilities are reported privately | [Source sanitizer](https://github.com/axoviq-ai/synthadoc/blob/main/docs/design.md#29-pre-llm-source-sanitizer), [SECURITY.md](https://github.com/axoviq-ai/synthadoc/blob/main/SECURITY.md) |
+| **Sign-in, roles and HTTPS** | Opt-in sign-in for a shared wiki: four roles (viewer, contributor, operator, admin), passwords and API keys, a loopback-only admin key, and built-in HTTPS or a proxy | [Authentication handbook](https://github.com/axoviq-ai/synthadoc/blob/main/docs/auth-handbook.md), [threat model](https://github.com/axoviq-ai/synthadoc/blob/main/docs/auth-threat-model.md) |
 
 For the capability-by-capability comparison with typical RAG, NotebookLM and Notion AI, see [Why Synthadoc?](#why-synthadoc).
 
@@ -111,6 +112,7 @@ For the capability-by-capability comparison with typical RAG, NotebookLM and Not
 - [Administrative Reference](#administrative-reference)
 - [Understanding Logs and the Audit Trail](#understanding-logs-and-the-audit-trail)
 - [Customization](https://github.com/axoviq-ai/synthadoc/blob/main/docs/design.md#customization)
+- [Sharing a wiki: sign-in, roles and HTTPS](https://github.com/axoviq-ai/synthadoc/blob/main/docs/auth-handbook.md)
 - [Links](#links)
 
 ---
@@ -360,7 +362,7 @@ docker run -d --name history-of-computing \
   chenp/synthadoc:latest
 ```
 
-`127.0.0.1` keeps the server reachable from this computer only. Keep it: Synthadoc has no built-in authentication, and publishing the port without an address would expose it to your network. Before sharing it, or if you started a container from earlier instructions, read [Network access](https://github.com/axoviq-ai/synthadoc/blob/main/docs/docker-deploy.md#f-security).
+`127.0.0.1` keeps the server reachable from this computer only. Keep it: sign-in is off by default, and publishing the port without an address would expose it to your network. Before sharing it, or if you started a container from earlier instructions, read [Network access](https://github.com/axoviq-ai/synthadoc/blob/main/docs/docker-deploy.md#f-security). To share a wiki with a team, turn on sign-in and roles: the [authentication handbook](https://github.com/axoviq-ai/synthadoc/blob/main/docs/auth-handbook.md).
 
 **4. Use it.** Open the Web UI at `http://localhost:7070/app`, or run the CLI inside the container (same on every platform):
 

@@ -1,8 +1,5 @@
 # Authentication handbook
 
-> 🚧 **In progress (v1.6.0):** not yet available; may change before release. Commands marked
-> hidden in `--help` (`user`, `key`, `wiki`, `cross-wiki link`) appear when 1.6.0 ships.
-
 This is the one place to go to turn on sign-in for a Synthadoc wiki and run it afterwards. It is
 ordered by what you do, not by feature. Where a step differs between a server on your own machine
 ("host") and one in a container ("Docker"), both are shown.
@@ -210,12 +207,15 @@ start it.** While enforcement is still off, `synthadoc stop` needs no credential
 synthadoc stop -w history-of-computing
 ```
 
-Add this to the wiki's `.synthadoc/config.toml`:
+In the wiki's `.synthadoc/config.toml`, change `enforce` under `[auth]` from `false` to `true`:
 
 ```toml
 [auth]
 enforce = true
 ```
+
+A wiki installed before 1.6.0 has no `[auth]` section: add the two lines above to the file. A
+second `[auth]` heading in the same file is an error, so check first.
 
 ```bash
 synthadoc serve -w history-of-computing
@@ -734,5 +734,6 @@ use the wiki again, so roll back only on a server nobody else can reach.
   listener accepts nothing else. It never leaves the machine.
 - **The plain port** must not face a network. Keep the server on loopback or behind TLS; publish
   Docker ports only on `127.0.0.1`.
-- **What the threat model covers** is described in the design document's authentication section
-  (`design.md`), with the threat-model document added in the final part of this handbook.
+- **What the threat model covers** and what it leaves out are in the
+  [threat model](auth-threat-model.md); how it is built is in the
+  [design](design.md#authentication-v160).

@@ -99,11 +99,12 @@ def test_unlink_and_peers(world):
     assert "nothing to unlink" in run("unlink", "a", "b").output
 
 
-def test_commands_are_hidden_from_help():
+def test_commands_are_listed_in_help():
     res = run("--help")
-    assert res.exit_code == 0 and "routing" in res.output
+    plain = re.sub(r"\x1b\[[0-9;]*m", "", res.output)       # CI colours the help; a laptop does not
+    assert res.exit_code == 0 and "routing" in plain
     for word in ("link", "unlink", "peers"):
-        assert not re.search(rf"{word}", res.output)
+        assert re.search(r"\b" + word + r"\b", plain)
 
 
 def test_peers_is_read_only_and_shows_a_dash_for_a_wiki_without_an_id(world):

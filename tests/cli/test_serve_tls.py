@@ -200,11 +200,13 @@ def test_mcp_only_skips_the_tls_check(tmp_path, capsys, tmp_wiki, home):
     assert "ERR-CFG-007" not in capsys.readouterr().err
 
 
-def test_an_expiring_certificate_warns_at_startup(tmp_path, capsys, tmp_wiki, home, caplog):
+def test_the_startup_notice_leaves_the_expiry_warning_to_the_watch(tmp_path, capsys, tmp_wiki,
+                                                                   home, caplog):
+    """The daily watch warns as soon as it starts; warning here too printed it twice."""
     cert, key = make_tls_pair(tmp_path / "soon", days=5)
     with caplog.at_level("WARNING"):
         _auth_startup_notice(_cfg(cert, key), tmp_wiki, "w", False)
-    assert any("restart" in m.lower() for m in caplog.messages)
+    assert not any("restart" in m.lower() for m in caplog.messages)
 
 
 def test_the_lifespan_starts_a_certificate_watch_when_tls_is_on(pair, tmp_wiki, home):

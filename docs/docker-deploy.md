@@ -23,7 +23,7 @@
 - [G. Local Build and Test (Windows)](#g-local-build-and-test-windows)
 - [H. Troubleshooting](#h-troubleshooting)
 
-> 🚧 **Changes in v1.6.0** (in progress; may change before release). Each is also marked **🆕 v1.6.0** where it appears:
+> **Changes in v1.6.0.** Each is also marked **🆕 v1.6.0** where it appears:
 >
 > - [`SYNTHADOC_HOME`: keep keys and state across container recreates](#v160-synthadoc-home), and the `/state` mount point that now ships in the image.
 
@@ -1258,7 +1258,7 @@ docker exec history-of-computing synthadoc export --format okf --output /wiki/ex
 
 ### F. Security
 
-The **Synthadoc Open Source Community Edition** does not yet include built-in authentication. For localhost-only use this is fine.
+Sign-in with roles is built in but **off by default**; for localhost-only use that is fine. To share a wiki, turn on `[auth] enforce = true` and use HTTPS: the [authentication handbook](auth-handbook.md) has the steps, with the Docker differences (where keys live, running `synthadoc` commands in the container) shown beside the host ones, and the [threat model](auth-threat-model.md) says what it does and does not protect.
 
 #### Network access
 
@@ -1306,15 +1306,11 @@ tls_key  = "/certs/privkey.pem"
 
 Both paths are absolute, the key has no passphrase, and the key must not be readable by every user (`chmod 400`, owned by uid 1000; a Docker or Compose secret, which mounts at `/run/secrets`, is accepted as is). The server refuses to start with a message that names the fix otherwise. To let clients on other machines connect, publish the port on the address they reach (`0.0.0.0:7070:7070`, or `0.0.0.0:443:7070` for the standard HTTPS port); `allow_plain_http` is not needed, because the server speaks HTTPS itself. Publish on `127.0.0.1:7070:7070` only when a proxy or tunnel on the same host sits in front. The container's health check follows the setting. `synthadoc` commands run inside the container keep working. The certificate is read when the server starts, so restart the container after you renew it.
 
-> 🚧 **In progress (v1.6.0):** not yet available; may change before release.
-
 **`allow_external_paths` and reverse proxies:** do **not** set `allow_external_paths = true` (or `SYNTHADOC_ALLOW_EXTERNAL_PATHS=1`) on any instance reachable through a reverse proxy. When a proxy forwards requests to the container over loopback, every remote caller appears to come from `127.0.0.1`. That made the old IP-based guard ineffective; the flag is now a server-side config key precisely to prevent that. Leave it `false` (the default) on any proxy-fronted deployment. It is only safe to enable on a purely local `synthadoc serve` instance where no proxy or loopback bridge exists between the network and the server process.
 
 **URLs on your host or intranet:** inside a container, `localhost` means the container itself, and a host service reached as `host.docker.internal` (or a LAN address) is a private address that the URL guard refuses by default. If you deliberately ingest from such a URL, set `SYNTHADOC_ALLOW_PRIVATE_URLS=1` in the container environment; cloud-metadata addresses and the ports of your wiki servers stay blocked even then.
 
 **API keys:** always use `--env-file ~/wikis/.env`, never `-e KEY=value` on the command line. Restrict who can read the `.env` file: `chmod 600 ~/wikis/.env` on Linux/macOS; on Windows, keep it under your user profile, which other standard users cannot read.
-
-> 🚧 **In progress (v1.6.0):** not yet available; may change before release.
 
 <a id="v160-synthadoc-home"></a>
 

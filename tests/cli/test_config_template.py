@@ -23,12 +23,9 @@ LEFT_OUT = {
     ("queue", "max_parallel_ingest"), ("cost", "auto_resolve_confidence_threshold"),
     ("content_health", "token_budget"), ("lint", "contradiction_resolver_timeout_seconds"),
     ("web_search", "provider"), ("security", "custom_patterns"),
-    # Authentication settings are not offered until v1.6.0 ships.
-    ("server", "admin_host"), ("server", "admin_port"), ("server", "allow_plain_http"),
-    ("server", "tls_cert"), ("server", "tls_key"),
 }
 SECTIONS = ["wiki", "server", "ingest", "query", "search", "lint", "content_health", "chat",
-            "cost", "queue", "web_search", "audit", "logs", "security"]
+            "cost", "queue", "web_search", "audit", "logs", "auth", "security"]
 AGENT_SETTINGS = ["llm_timeout_seconds", "scaffold_max_tokens", "query_max_tokens",
                   "workflow_max_tokens"]
 
@@ -82,9 +79,11 @@ def test_comments_are_above_settings_and_short():
             assert len(line) <= 90, line
 
 
-def test_nothing_unreleased_is_mentioned():
-    assert "auth" not in tomllib.loads(TEXT)
-    assert not re.search(r"\[auth\]|enforce", TEXT)
+def test_authentication_is_offered_but_off():
+    """A new wiki shows the setting so it can be found; turning it on is a deliberate step
+    that the authentication handbook walks through in order."""
+    auth = tomllib.loads(TEXT)["auth"]
+    assert auth["enforce"] is False
 
 
 @pytest.mark.parametrize("line", [l for l in TEXT.splitlines()
