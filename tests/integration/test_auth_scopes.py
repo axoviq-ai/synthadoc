@@ -248,3 +248,16 @@ def test_citation_excerpts_are_unchanged_with_enforcement_off(tmp_wiki, home):
     asyncio.run(seed())
     with TestClient(create_app(wiki_root=tmp_wiki), base_url=BASE) as client:
         assert client.get("/provenance/citations").json()["citations"][0]["claim_excerpt"] == "text"
+
+
+def test_status_shows_a_non_admin_the_display_name_not_the_mount_name(enforced, monkeypatch):
+    """In Docker every wiki is mounted at /wiki; the name Peter chose is what a reader should see."""
+    wiki, made, _ = enforced
+    monkeypatch.delenv("SYNTHADOC_WIKI_NAME", raising=False)
+    config = wiki / ".synthadoc" / "config.toml"
+    config.write_text(config.read_text() + '\n[wiki]\ndisplay_name = "History of Computing"\n')
+    with TestClient(create_app(wiki_root=wiki), base_url=BASE) as client:
+        viewer = client.get("/status", headers=_bearer(made["viewer"])).json()
+        admin = client.get("/status", headers=_bearer(made["admin"])).json()
+    assert viewer["wiki"] == "History of Computing"
+    assert admin["wiki"] == str(wiki)                 # admin tools still get the folder
