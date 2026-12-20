@@ -59,12 +59,17 @@ These are known limits, not bugs to be fixed in 1.6.0.
   proxy that adds them if you need them.
 - **Another process on the server's machine.** A local process running as the same OS user, or as
   an administrator, can read the secret home. On a shared host, use a dedicated account.
-  A process that listens on the wiki's port **before** the server does could impersonate it to the
-  local CLI, which does not check the certificate for `127.0.0.1` (the certificate names the
-  public address). It cannot read the admin key, which is protected by the HMAC proof, but it
-  could receive an API key the CLI was told to send.
-- **The Windows key-file ACL.** The TLS key's permissions are checked on POSIX systems; on Windows
-  keep the key in a folder only the server's account can read.
+  Accepted limit: on a machine with other user accounts, one of them can open the wiki's port
+  while the server is stopped or restarting, and the local CLI cannot tell it from the server,
+  because it does not check the certificate for `127.0.0.1` (the certificate names the public
+  address). While the server runs the port is taken, so this cannot happen. The impostor cannot
+  read the admin key, which is protected by the HMAC proof, but it could receive an API key the
+  CLI was told to send. On a shared host run the CLI only while the server is up, or use a
+  dedicated account. Pinning the certificate would close this; it was left out of 1.6.0 for the
+  narrow case it covers.
+- **The Windows key-file ACL.** The TLS key's permissions are checked on POSIX systems and not on
+  Windows (accepted for 1.6.0; a warning that reuses the secret-file ACL reader could be added).
+  On Windows keep the key in a folder only the server's account can read.
 - **Raw secrets in source URLs.** A URL you ingest may carry a token. It is shown masked, but the
   original is kept so the page can be refetched, so backups and the audit database hold it.
 - **Denial of service.** The server limits body size, concurrency and request time, and slows

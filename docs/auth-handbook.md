@@ -484,7 +484,11 @@ enforce = true                                # required
 - **The admin listener stays plain HTTP on loopback.** The CLI, `status`, `stop`, the Obsidian
   plugin and cross-wiki calls on the same machine keep working with no extra setup: they reach the
   public port at `https://127.0.0.1`, without a name check, because the certificate names the
-  public address and not `127.0.0.1`.
+  public address and not `127.0.0.1`. On a machine shared with other accounts, run these commands
+  only while the server is up: while it is stopped another account could open its port and
+  receive the key the CLI sends.
+- **Windows.** The key file's permissions are not checked on Windows: keep it in a folder only the
+  server's account can read.
 - **Renewal.** The certificate is read when the server starts: **restart after each renewal.** The
   server warns at start-up, and once a day, when the certificate has 14 days or fewer left.
 - **Edit TLS settings with the server stopped.** Commands that look at several wikis (`status
