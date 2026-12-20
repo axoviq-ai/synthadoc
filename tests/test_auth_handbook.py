@@ -168,8 +168,8 @@ def test_the_command_check_can_fail(monkeypatch):
 
 
 def test_every_screenshot_is_used_and_every_embedded_image_exists():
-    images = ROOT / "docs" / "images" / "auth"
-    used = set(re.findall(r"!\[[^\]]*\]\(images/auth/([^)]+)\)", TEXT))
+    images = ROOT / "docs" / "png" / "auth"
+    used = set(re.findall(r"!\[[^\]]*\]\(png/auth/([^)]+)\)", TEXT))
     assert used and used == {p.name for p in images.glob("*.png")}
 
 

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Peter White / axoviq.com
-"""Screenshots for the authentication handbook (docs/images/auth/).
+"""Screenshots for the authentication handbook (docs/png/auth/).
 
 Installs the bundled demo wiki into a temporary folder with sign-in on (own SYNTHADOC_HOME and
 port; nothing of yours is touched, and your running servers are left alone), makes one user per
@@ -48,7 +48,7 @@ def forbidden_strings(*extra: Path) -> list[str]:
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--out", default=str(REPO / "docs" / "images" / "auth"))
+    ap.add_argument("--out", default=str(REPO / "docs" / "png" / "auth"))
     ap.add_argument("--port", type=int, default=17491)
     args = ap.parse_args()
     sys.stdout.reconfigure(encoding="utf-8")
