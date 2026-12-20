@@ -568,6 +568,53 @@ async def test_job_list_with_jobs(tmp_path):
     assert "lint" in result.message
 
 @pytest.mark.asyncio
+async def test_job_list_error_with_newlines_stays_in_its_table_row(tmp_path):
+    """A multi-line error (a YouTube block message runs to many lines) used to end the table row
+    at its first newline, so the rest rendered as loose text and the following rows were lost."""
+    def _job(i, error):
+        j = MagicMock()
+        j.id, j.operation, j.status, j.error = i, "ingest", "dead", error
+        j.created_at = "2026-12-18 21:22:00"
+        return j
+    long_error = "Could not retrieve a transcript!\n\nYou have done too many requests\n- a | b\n\nWays to work around this"
+    agent, _ = _make_agent(tmp_path, '{"action": "job_list", "params": {}}')
+    agent._orch.queue.list_jobs = AsyncMock(return_value=[_job("j1", long_error), _job("j2", None)])
+    result = await agent.run("list jobs")
+    rows = [ln for ln in result.message.split("\n")]
+    assert len(rows) == 4, rows                      # header, rule, two jobs: nothing spilled
+    assert all(r.startswith("|") and r.endswith("|") for r in rows), rows
+    assert "`j2`" in rows[3]
+    assert "Could not retrieve a transcript!" in rows[2]
+
+
+@pytest.mark.asyncio
+async def test_job_list_error_is_shortened(tmp_path):
+    j = MagicMock()
+    j.id, j.operation, j.status, j.error = "j1", "ingest", "dead", "x" * 2000
+    j.created_at = "2026-12-18 21:22:00"
+    agent, _ = _make_agent(tmp_path, '{"action": "job_list", "params": {}}')
+    agent._orch.queue.list_jobs = AsyncMock(return_value=[j])
+    result = await agent.run("list jobs")
+    assert len(result.message) < 600 and "…" in result.message
+
+
+def test_schedule_result_with_newlines_stays_in_its_row():
+    e = MagicMock()
+    e.id, e.op, e.cron, e.next_run = "s1", "lint run", "0 9 * * 1", None
+    e.last_result = "failed:\nline two | pipe"
+    text = _format_schedule_list([e])
+    assert all(r.startswith("|") for r in text.split("\n")[2:]), text
+    assert len(text.split("\n")) == 5
+
+
+def test_routing_prompt_sends_scheduled_jobs_to_schedule_list():
+    """"list scheduled jobs" holds the word "jobs": the prompt must say it means schedules."""
+    from synthadoc.agents import action_agent as aa
+    src = open(aa.__file__, encoding="utf-8").read()
+    assert "'list scheduled jobs'" in src and "NOT job_list" in src
+
+
+@pytest.mark.asyncio
 async def test_job_status_with_id(tmp_path):
     job = MagicMock()
     job.id = "abc-123"

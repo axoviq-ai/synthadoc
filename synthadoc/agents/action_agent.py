@@ -285,7 +285,9 @@ _EXTRACT_PROMPT_TEMPLATE = (
     "words. NEVER return action='none' or treat a scheduling request as a question to answer: the "
     "system checks the requested op in code and replies with exactly what can and cannot be "
     "scheduled from chat, so every scheduling request must reach schedule_add.\n"
-    "  schedule_list    : (no params) — use for 'list schedules', 'show scheduled tasks', 'what schedules exist'\n"
+    "  schedule_list    : (no params) — use for 'list schedules', 'show scheduled tasks', 'what schedules exist',\n"
+    "                     'list scheduled jobs', 'show my scheduled jobs' — a SCHEDULED job is a schedule entry,\n"
+    "                     so 'scheduled' (or 'recurring', 'cron') plus 'jobs' is schedule_list, NOT job_list\n"
     "  schedule_history : (no params) — use for 'schedule history', 'show schedule history',\n"
     "                     'view scheduled run history', 'recent scheduled runs'\n"
     "                     IMPORTANT: if the word 'history' or 'run' or 'log' appears with 'schedule', use schedule_history not schedule_list\n"
@@ -298,7 +300,8 @@ _EXTRACT_PROMPT_TEMPLATE = (
     "            'Restore an archived page' → lifecycle_restore, state_filter='archived'\n"
     "            'Archive the alan-turing page' → lifecycle_archive, slug='alan-turing'\n"
     "  job_list      : status_filter (list of pending|running|completed|failed|dead|skipped, or null) —\n"
-    "                  use for 'list jobs', 'show failed jobs', 'show failed and skipped jobs'.\n"
+    "                  use for 'list jobs', 'show failed jobs', 'show failed and skipped jobs' (the queue of runs,\n"
+    "                  never schedules: 'scheduled jobs' is schedule_list).\n"
     "                  Set status_filter to a JSON array when user names one or more states, e.g.\n"
     "                  'failed jobs' → [\"failed\"], 'failed and skipped' → [\"failed\",\"skipped\"].\n"
     "                  Use null for 'all jobs'.\n"
@@ -1492,7 +1495,7 @@ class ActionAgent(BaseAgent):
         if has_errors:
             lines = ["| ID | Operation | Status | Started | Error |", "|---|---|---|---|---|"]
             for j in jobs:
-                err = (j.error or "").replace("|", "\\|")
+                err = _table_cell(j.error)
                 lines.append(
                     f"| `{j.id}` | {j.operation} | {self._fmt_job_status(j.status)}"
                     f" | {fmt_ts(str(j.created_at))} | {err} |"
@@ -1581,6 +1584,20 @@ class ActionAgent(BaseAgent):
 
 # ── helpers ───────────────────────────────────────────────────────────────────
 
+_CELL_MAX = 160
+
+
+def _table_cell(value: object, limit: int = _CELL_MAX) -> str:
+    """Text made safe for one cell of a markdown table: a newline would end the row and a bare
+    ``|`` would start a new cell, so whitespace runs become one space and ``|`` is escaped. A long
+    value (a job error can be a whole paragraph) is cut with an ellipsis; the full text stays in
+    ``synthadoc jobs status``."""
+    text = " ".join(str(value or "").split())
+    if len(text) > limit:
+        text = text[:limit].rstrip() + "…"
+    return text.replace("|", "\\|")
+
+
 def _format_schedule_list(entries: list) -> str:
     if not entries:
         return "**Scheduled tasks:** none. Add one with `synthadoc schedule add`."
@@ -1589,6 +1606,6 @@ def _format_schedule_list(entries: list) -> str:
     for e in entries:
         lines.append(
             f"| `{e.id}` | `{e.op}` | `{e.cron}` "
-            f"| {e.next_run or '—'} | {e.last_result or '—'} |"
+            f"| {e.next_run or '—'} | {_table_cell(e.last_result) or '—'} |"
         )
     return "\n".join(lines)
