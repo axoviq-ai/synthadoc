@@ -127,6 +127,6 @@ def test_the_opt_out_shows_one_plain_http_warning_not_two(capsys, wiki):
 def test_on_says_what_is_required_and_nothing_stale(capsys, wiki):
     err = _say(capsys, wiki, True)
     assert "Authentication is ON" in err
-    assert "signed-in user or an API key" in err
+    assert "needs a sign-in" in err and "need an API key" in err and "local admin key" in err
     # the web UI, CLI, scheduled jobs and cross-wiki calls all send credentials now
     assert "in progress" not in err and "no key yet" not in err
