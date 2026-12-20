@@ -20,6 +20,7 @@ from synthadoc.cli._wiki import (
     resolve_wiki_path, read_registry_all, _raise_wiki_not_registered,
 )
 from synthadoc import errors as E
+from synthadoc.cli._ownership import not_writable_hint
 from synthadoc.cli._memory import (
     DEFAULT_WIKI_ESTIMATE_MB, MemoryGate, format_memory_display, format_memory_size,
     parse_memory_size,
@@ -362,7 +363,7 @@ def _check_wiki(root: Path, wiki_arg: str = "") -> None:
         E.cli_error(
             E.WIKI_NOT_WRITABLE,
             f"Wiki directory is not writable: {wiki_dir}",
-            "Check file permissions.",
+            not_writable_hint(wiki_dir),
         )
 
 

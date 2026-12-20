@@ -1,0 +1,68 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 Peter White / axoviq.com
+"""A folder the process cannot write is explained with both user ids and a fix, not a
+traceback. Uses real permissions where the platform has them."""
+import os
+from pathlib import Path
+
+from typer.testing import CliRunner
+
+from synthadoc.cli import _ownership as own
+from synthadoc.cli.main import app
+
+runner = CliRunner()
+
+
+def test_a_missing_folder_is_judged_by_its_closest_existing_parent(tmp_path):
+    assert own.nearest_existing(tmp_path / "a" / "b") == tmp_path
+
+
+def test_a_writable_folder_is_fine(tmp_path):
+    assert own.cannot_write(tmp_path / "new") is False
+
+
+def test_where_permissions_are_not_user_ids_nothing_is_blocked(monkeypatch, tmp_path):
+    monkeypatch.delattr(own.os, "geteuid", raising=False)
+    assert own.cannot_write(tmp_path) is False
+    assert "permissions" in own.not_writable_hint(tmp_path)
+
+
+def _as_other_user(monkeypatch, tmp_path, *, container):
+    """A folder owned by someone else, as the kernel would report it. Real chown needs root,
+    so the owner and the access check are stood in for."""
+    monkeypatch.setattr(own.os, "geteuid", lambda: 1000, raising=False)
+    monkeypatch.setattr(own.os, "access", lambda p, mode: False)
+    monkeypatch.setattr(own, "_in_container", lambda: container)
+    real_stat = Path.stat
+
+    class _Stat:
+        def __init__(self, st): self._st = st
+        st_uid = 1001
+        def __getattr__(self, name): return getattr(self._st, name)
+
+    monkeypatch.setattr(Path, "stat", lambda self, **kw: _Stat(real_stat(self, **kw)))
+
+
+def test_the_hint_names_both_users_and_both_fixes_in_a_container(monkeypatch, tmp_path):
+    _as_other_user(monkeypatch, tmp_path, container=True)
+    text = own.not_writable_hint(tmp_path)
+    assert "uid 1001" in text and "uid 1000" in text
+    assert "--user $(id -u):$(id -g)" in text and "chown -R 1000:1000" in text
+    assert "Docker Desktop" in text
+
+
+def test_outside_a_container_the_hint_does_not_talk_about_docker(monkeypatch, tmp_path):
+    _as_other_user(monkeypatch, tmp_path, container=False)
+    text = own.not_writable_hint(tmp_path)
+    assert "uid 1001" in text and "docker" not in text.lower() and "chown" in text
+
+
+def test_install_into_a_folder_it_cannot_write_says_why_and_leaves_nothing(monkeypatch, tmp_path):
+    _as_other_user(monkeypatch, tmp_path, container=True)
+    monkeypatch.setenv("SYNTHADOC_HOME", str(tmp_path / "home"))
+    result = runner.invoke(app, ["install", "history-of-computing", "--target", str(tmp_path),
+                                 "--demo"])
+    assert result.exit_code == 1
+    assert "ERR-WIKI-003" in result.output and "--user" in result.output
+    assert "Traceback" not in result.output
+    assert not (tmp_path / "history-of-computing").exists()
