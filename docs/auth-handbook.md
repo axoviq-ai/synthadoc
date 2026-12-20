@@ -309,20 +309,20 @@ request against the table whatever the console shows.
 
 ## 5. Each role's first day
 
-![The sign-in screen](images/auth/01-sign-in.png)
+![The sign-in screen](png/auth/01-sign-in.png)
 
 **Viewer.** Sign in with the temporary password you were given. The page asks for a new password:
 choose a passphrase of at least 12 characters.
 
-![Choosing a new password after a temporary one](images/auth/02-temporary-password.png)
+![Choosing a new password after a temporary one](png/auth/02-temporary-password.png)
 
 Then explore: ask questions in the chat, open pages,
 look at the graph. A viewer cannot add or change anything; asking the chat to do so is refused
 with a message that says why. The account menu (top right) changes the password and signs out.
 
-![A viewer's console](images/auth/03-viewer.png)
+![A viewer's console](png/auth/03-viewer.png)
 
-![The account menu](images/auth/04-account-menu.png)
+![The account menu](png/auth/04-account-menu.png)
 
 **Contributor.** Everything a viewer does, plus **ingest**: add a file, a URL or a search from the
 chat (for example, ask it to ingest a URL) or with `synthadoc ingest`. New pages may be *staged* for review instead of going straight in
@@ -332,7 +332,7 @@ contributor can see who decides; pressing one only shows "Only an operator or ad
 discard. Ask one of them." and sends nothing. (Through the API the server answers
 `403 Not permitted`.)
 
-![Review, as a contributor](images/auth/05-contributor-review.png)
+![Review, as a contributor](png/auth/05-contributor-review.png)
 
 **Operator.** Everything a contributor does, plus the upkeep: **promote or discard** staged pages;
 run **lint** and the maintenance **workflows** (each shows a diff and waits for confirmation);
@@ -340,14 +340,14 @@ change page lifecycle (activate, archive, restore, roll back); export; retract s
 and manage every job. A promoted page stays a *draft* until lint publishes it, and drafts are left
 out of answers, so after promoting, run lint.
 
-![Review, as an operator](images/auth/06-operator-review.png)
+![Review, as an operator](png/auth/06-operator-review.png)
 
 **Admin.** Everything above, plus the audit log and costs, staging policy and routing, scheduling
 from chat, and stopping the server. The audit log is read with `synthadoc audit events` (or the
 REST API), not in the web console. Admins also use the CLI on the server's machine
 ([section 9](#9-operating-it)).
 
-![The console, signed in as an admin](images/auth/07-admin.png)
+![The console, signed in as an admin](png/auth/07-admin.png)
 
 These images are made by `python scripts/auth_screens.py` from a throwaway demo wiki, so they can
 be retaken after a UI change.
