@@ -318,7 +318,8 @@ max_pages_per_ingest = 15
 # Characters read from one source before the rest is cut off (about 8,000 tokens).
 max_source_chars = 32000
 
-# Review new pages before they join the wiki: "off", "all" or "threshold".
+# Review new pages before they join the wiki: "off", "all" or "threshold". For a shared
+# wiki, "threshold" with "medium" below holds only low-confidence pages for review.
 staging_policy = "off"
 
 # With "threshold": the lowest confidence that skips review: "high", "medium" or "low".
