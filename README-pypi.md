@@ -207,7 +207,7 @@ RAG retrieves document chunks at query time. Synthadoc **compiles** knowledge at
 | **Knowledge locked in proprietary tools** | Plain Markdown + YAML frontmatter; [OKF v0.3](https://github.com/open-knowledge-format/open-knowledge-format/blob/main/SPEC.md) compatible; fully offline-readable in any editor                                     |
 | **Wiki structure drifts with growth**     | `scaffold` regenerates index, AGENTS.md, and purpose.md from current wiki state without touching linked pages                    |
 | **Migration requires full re-ingestion**  | Single-zip backup + restore with port/domain rewriting; no re-ingestion needed                                                   |
-| **Cost and compliance exposure**          | Localhost-only; per-job token+cost log; configurable soft-warn and hard-gate thresholds                                          |
+| **Cost and compliance exposure**          | Your data stays on your own machine or server (localhost-only by default; sign-in, roles and HTTPS when shared); per-job token+cost log; configurable soft-warn and hard-gate thresholds |
 
 > **Citation quality:** Generated pages include inline citations linking every claim to its source lines. Pages without citations trigger a model-compatibility warning — use Gemini 2.5 Flash or higher for reliable citation annotation.
 >
@@ -536,7 +536,7 @@ synthadoc serve -w history-of-computing
 synthadoc serve -w history-of-computing --background
 ```
 
-The server binds to `http://localhost:7070` (localhost-only). Leave it running while you work — the Obsidian plugin, CLI ingest commands, and query commands all talk to it.
+By default the server binds to `http://localhost:7070` (localhost-only); sharing it is covered in [Share It with Your Team](#share-it-with-your-team). Leave it running while you work — the Obsidian plugin, CLI ingest commands, and query commands all talk to it.
 
 To switch LLM provider, edit `[agents]` in `<wiki-root>/.synthadoc/config.toml` and restart `synthadoc serve`. See [Appendix — Switching LLM providers](https://github.com/axoviq-ai/synthadoc/blob/main/docs/user-quick-start-guide.md#appendix-c--switching-llm-providers) for step-by-step instructions.
 
