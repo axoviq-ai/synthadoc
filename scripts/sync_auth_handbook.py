@@ -25,10 +25,10 @@ HANDBOOK = REPO / "docs" / "auth-handbook.md"
 
 # What a scope allows, in plain words. Every scope in the code must have a line (a test checks).
 SCOPE_TEXT = {
-    "read": "ask questions, read pages, the graph and lint reports, and see their own chat sessions and jobs",
-    "write": "ingest sources, and read the staged pages waiting for review",
+    "read": "ask questions, read pages, the graph and lint reports, and see their own chat sessions",
+    "write": "ingest sources and follow their own ingest jobs, and read the staged pages waiting for review",
     "operate": ("run lint, scaffold and the maintenance workflows, change page lifecycle, "
-                "promote or discard staged pages, retract, export, and retry or delete any job"),
+                "promote or discard staged pages, retract, export, and see, retry or delete any job"),
     "admin": ("read the audit log and costs, change the staging policy and routing, "
               "schedule jobs from chat, see every wiki's state, and stop the server"),
 }

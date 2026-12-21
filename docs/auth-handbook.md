@@ -90,9 +90,9 @@ everywhere.
 <!-- generated:roles -->
 | Role | Scopes held | What it adds |
 |---|---|---|
-| **viewer** | `read` | ask questions, read pages, the graph and lint reports, and see their own chat sessions and jobs |
-| **contributor** | `read`, `write` | Everything the role before it can do, plus: ingest sources, and read the staged pages waiting for review |
-| **operator** | `read`, `write`, `operate` | Everything the role before it can do, plus: run lint, scaffold and the maintenance workflows, change page lifecycle, promote or discard staged pages, retract, export, and retry or delete any job |
+| **viewer** | `read` | ask questions, read pages, the graph and lint reports, and see their own chat sessions |
+| **contributor** | `read`, `write` | Everything the role before it can do, plus: ingest sources and follow their own ingest jobs, and read the staged pages waiting for review |
+| **operator** | `read`, `write`, `operate` | Everything the role before it can do, plus: run lint, scaffold and the maintenance workflows, change page lifecycle, promote or discard staged pages, retract, export, and see, retry or delete any job |
 | **admin** | `read`, `write`, `operate`, `admin` | Everything the role before it can do, plus: read the audit log and costs, change the staging policy and routing, schedule jobs from chat, see every wiki's state, and stop the server |
 <!-- /generated:roles -->
 
@@ -728,7 +728,7 @@ use the wiki again, so roll back only on a server nobody else can reach.
 | `ERR-CFG-006` | An unknown or mistyped setting under `[auth]` | Correct it; `enforce` must be a TOML boolean (`true`, not `"true"`) |
 | Everyone is refused after a restart in Docker | The secret home was not on a volume | Mount a volume on `/state` **and** set `SYNTHADOC_HOME=/state`, then create the admin again |
 | Locked out: no admin can sign in | Every admin is disabled, or the password is lost | On the host: `synthadoc user passwd <admin> --temporary`, or add a new admin ([section 9](#9-operating-it)) |
-| A job is not in the list | A viewer or contributor sees only their own jobs | Ask an operator, or check the role |
+| A job is not in the list | A contributor sees only the jobs they submitted, and a viewer submits none | Ask an operator, or check the role |
 | After moving the wiki folder, nobody can sign in | The folder no longer matches its secrets | `synthadoc wiki rebind -w <wiki>` |
 
 ---
