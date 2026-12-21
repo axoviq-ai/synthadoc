@@ -90,7 +90,7 @@ For the capability-by-capability comparison with typical RAG, Gemini Notebook (f
 
 ```bash
 synthadoc user add --name dan --role admin -w my-wiki        # first admin; the password is asked twice
-synthadoc stop -w my-wiki                                    # stop, then set  [auth] enforce = true
+synthadoc stop -w my-wiki                                    # then set enforce = true under [auth] in my-wiki/.synthadoc/config.toml
 synthadoc serve -w my-wiki                                   # web UI now asks for sign-in; API calls need a key
 synthadoc key create --name ci-ingest --role contributor --expires 90d -w my-wiki
 ```

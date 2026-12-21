@@ -3680,13 +3680,24 @@ Four roles, each able to do what the one before can:
 | **operator** | also run lint and the maintenance workflows, promote or discard staged pages, see the schedule and its history |
 | **admin** | also manage users and keys, read the audit log and costs, change staging and routing, add scheduled jobs |
 
-Create the first admin, then turn enforcement on (stop the server first, edit the file, then start it):
+Create the first admin, then turn enforcement on. Order matters: stop the server first, then edit the file, then start it.
 
 ```bash
-synthadoc user add --name dan --role admin           # the password is asked twice
-synthadoc stop
-# in .synthadoc/config.toml:   [auth]   enforce = true
-synthadoc serve
+synthadoc user add --name dan --role admin -w history-of-computing   # the password is asked twice
+synthadoc stop -w history-of-computing
+```
+
+Open the wiki's `.synthadoc/config.toml` (inside the wiki's own folder, next to `wiki/`) and change `enforce` under `[auth]` from `false` to `true`:
+
+```toml
+[auth]
+enforce = true
+```
+
+A wiki installed before 1.6.0 has no `[auth]` section: add the two lines above. A second `[auth]` heading in the same file is an error, so check first. Then start the server:
+
+```bash
+synthadoc serve -w history-of-computing
 ```
 
 From then on the web UI shows a sign-in screen and an account menu, and scripts and AI clients send an API key. Add people and keys with:
