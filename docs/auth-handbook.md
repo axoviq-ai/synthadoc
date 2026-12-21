@@ -400,7 +400,27 @@ be retaken after a UI change.
 ## 6. TLS for `serve`
 
 Sign-in sends a password and a session cookie, so beyond your own machine it must travel over
-HTTPS. Pick one way to get HTTPS, then check it ([Check your setup](#check-your-setup)).
+HTTPS. There are two ways to get it. Pick one:
+
+- **A proxy in front of Synthadoc** (a, b or c). The proxy holds the certificate and passes
+  requests to Synthadoc, which runs on the same machine.
+- **Synthadoc's own HTTPS** (d, or e for a lab). You give Synthadoc a certificate and key and it
+  serves HTTPS itself, with no proxy.
+
+| Where the wiki runs | Choose |
+|---|---|
+| Public or cloud, you own a domain, no open port wanted | **[a. Cloudflare Tunnel](#a-cloudflare-tunnel)** |
+| A server with a public name and ports 80/443 open | **[b. Caddy or nginx](#b-caddy-and-nginx)** |
+| Private intranet | **[c. an internal CA or `mkcert`](#c-a-private-intranet)**, Let's Encrypt with the DNS challenge, or `tailscale serve` |
+| A host with a trusted certificate and no proxy (including Docker) | **[d. Built-in HTTPS](#d-built-in-https)** |
+| A lab | **[e. Self-signed](#e-self-signed-labs-only)** |
+
+When it is running, confirm it: with a proxy (a, b, c), follow [Check your setup](#check-your-setup)
+at the end of this section; with built-in HTTPS (d, e) the server refuses to start unless the
+certificate and key are usable, so a running server is a good sign. With (d) the browser shows a
+padlock; with (e) it warns, as it always does for a self-signed certificate.
+
+### How a proxy is trusted (options a to c)
 
 **What the server needs to see.** Synthadoc never terminates anyone else's TLS; it trusts a
 proxy only when **all** of these hold, and ignores the proxy's headers otherwise:
@@ -419,14 +439,6 @@ allowed_hosts = ["wiki.example.com"]     # every name the proxy serves the wiki 
 
 Keep `host = "127.0.0.1"` (the default) so the plain port is not reachable except through the
 proxy. A request for any other `Host` is refused (`403 Request refused: unknown host name`).
-
-| Where the wiki runs | Choose |
-|---|---|
-| Public or cloud, you own a domain, no open port wanted | **a. Cloudflare Tunnel** |
-| A server with a public name and ports 80/443 open | **b. Caddy** or nginx |
-| Private intranet | **c. an internal CA or `mkcert`**, Let's Encrypt with the DNS challenge, or `tailscale serve` |
-| A host with a trusted certificate and no proxy (including Docker) | **d. Built-in HTTPS** |
-| A lab | **e. Self-signed** |
 
 ### a. Cloudflare Tunnel
 
