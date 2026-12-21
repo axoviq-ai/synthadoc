@@ -4,6 +4,11 @@ This is the one place to go to turn on sign-in for a Synthadoc wiki and run it a
 ordered by what you do, not by feature. Where a step differs between a server on your own machine
 ("host") and one in a container ("Docker"), both are shown.
 
+**Related guides:** [Quick start, Step 28](user-quick-start-guide.md#step-28--share-the-wiki-sign-in-roles-and-https) (the short
+walkthrough), [Step 18](user-quick-start-guide.md#step-18--configure-candidates-staging) (staging, which fills the Review
+tab), the [Docker deployment guide](docker-deploy.md#users-and-api-keys-sign-in-on) (running these commands in a
+container), the [threat model](auth-threat-model.md) and the [design document](design.md#authentication-v160).
+
 **Contents**
 
 1. [Concepts](#1-concepts)

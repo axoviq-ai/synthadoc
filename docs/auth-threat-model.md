@@ -84,3 +84,7 @@ These are known limits, not bugs to be fixed in 1.6.0.
 ## Out of scope for 1.6.0
 
 Per-page ACLs, isolation between tenants inside one wiki, SSO group mapping and hardware-token MFA.
+
+## Related guides
+
+[Authentication handbook](auth-handbook.md) (setup and operation), [Docker deployment guide](docker-deploy.md#f-security) (network access and HTTPS in a container), [design document](design.md#authentication-v160) (how it is built) and [Quick start, Step 28](user-quick-start-guide.md#step-28--share-the-wiki-sign-in-roles-and-https).
