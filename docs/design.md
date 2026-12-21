@@ -1475,9 +1475,10 @@ synthadoc audit queries -n 50 --offset 50 -w my-wiki
 synthadoc audit cost -w my-wiki
 synthadoc audit cost --days 7 -w my-wiki
 
-# Last 100 audit events; supports --limit and --offset for paging
+# First 100 audit events, oldest first; supports --limit and --offset for paging
 synthadoc audit events -w my-wiki
 synthadoc audit events -n 100 --offset 100 -w my-wiki
+synthadoc audit events -n 20 --latest -w my-wiki     # the newest 20 instead
 ```
 
 ### Wiki targeting

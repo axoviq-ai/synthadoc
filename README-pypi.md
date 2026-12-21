@@ -1180,8 +1180,9 @@ synthadoc audit cost -w my-wiki               # last 30 days
 synthadoc audit cost --days 7 -w my-wiki      # last 7 days
 
 # Audit events: contradictions found, auto-resolutions, cost gate triggers
-synthadoc audit events -w my-wiki                      # last 100 events (shows total)
+synthadoc audit events -w my-wiki                      # first 100 events, oldest first (shows total)
 synthadoc audit events -n 100 --offset 100 -w my-wiki  # page 2 (events 101-200)
+synthadoc audit events -n 20 --latest -w my-wiki       # the newest 20 events
 synthadoc audit events --json -w my-wiki               # raw JSON for scripting
 
 # Fill the provenance view from citations already in the pages (demos, imported wikis)

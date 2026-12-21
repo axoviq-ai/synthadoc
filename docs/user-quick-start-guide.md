@@ -1729,7 +1729,8 @@ synthadoc audit events
 ```
 
 Shows raw job-level audit events (start/finish, errors). Use `--limit N` and `--offset N` to page:
-`synthadoc audit events -n 100 --offset 100` shows events 101–200.
+`synthadoc audit events -n 100 --offset 100` shows events 101–200. Events are listed oldest first;
+`synthadoc audit events -n 20 --latest` shows the newest 20.
 Paginated in the Obsidian Audit modal (100 events per page) with ← Prev / Next → navigation and a total count in the page label.
 
 Expected after Steps 6–10:

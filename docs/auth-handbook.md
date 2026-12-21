@@ -704,12 +704,16 @@ for the name from then on; add it once HTTPS works.
 Sign in through the public name, then ask the server who it thought you were:
 
 ```bash
-synthadoc audit events -w history-of-computing -n 5
+synthadoc audit events -w history-of-computing -n 5 --latest
 ```
 
-- `signin_ok` is recorded with your **real address**, not `127.0.0.1`. If you see the proxy's
-  address, the proxy is not sending `X-Forwarded-For` as required above, and the sign-in limit will treat
-  every visitor as one.
+(`--latest` shows the newest events; without it the list starts with the oldest, so a wiki with
+more than five events would never show your sign-in.)
+
+- `signin_ok` is recorded with your **real address**, not `127.0.0.1`, when you come through a proxy
+  (d, e). If you see the proxy's address there, the proxy is not sending `X-Forwarded-For` as
+  required above, and the sign-in limit will treat every visitor as one. With Synthadoc's own HTTPS
+  (a, b) and a browser on the same machine, `127.0.0.1` is the right address.
 - The browser's cookie for the site has the **Secure** flag (developer tools, Application,
   Cookies). If it does not, the proxy is not sending `X-Forwarded-Proto: https`.
 - `403 Sign-in needs HTTPS or a connection from this machine` means the proxy's request was not
@@ -828,7 +832,7 @@ in all, and at once when the user is disabled or the password changes.
 Sign-ins, failures, user and key changes and job decisions are written to `audit.db`:
 
 ```bash
-synthadoc audit events -w history-of-computing -n 20        # needs the admin role or the local admin key
+synthadoc audit events -w history-of-computing -n 20 --latest   # needs the admin role or the local admin key
 ```
 
 ```

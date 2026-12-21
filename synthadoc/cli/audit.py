@@ -505,15 +505,26 @@ def events_cmd(
     wiki: Optional[str] = typer.Option(None, "--wiki", "-w"),
     limit: int = typer.Option(100, "--limit", "-n"),
     offset: int = typer.Option(0, "--offset"),
+    latest: bool = typer.Option(False, "--latest",
+        help="Show the newest events (the last -n), still in time order. Events are listed "
+             "oldest first otherwise."),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Show raw audit events."""
+    """Show raw audit events, oldest first. Use --latest for the newest ones."""
     from synthadoc.cli._wiki import resolve_wiki
+    if latest and offset:
+        typer.echo("--latest and --offset cannot be used together: --latest already chooses "
+                   "where to start.", err=True)
+        raise typer.Exit(2)
     wiki = resolve_wiki(wiki)
     db = _get_audit_db(wiki)
 
     async def _fetch():
+        nonlocal offset
         await db.init()
+        if latest:
+            _, total_count = await db.list_events(limit=1)
+            offset = max(total_count - limit, 0)
         events, total = await db.list_events(limit=limit, offset=offset)
         return events, total
 
