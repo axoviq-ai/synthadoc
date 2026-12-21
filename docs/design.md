@@ -4876,6 +4876,7 @@ The cross-wiki feature is accessible from the web chat UI (`synthadoc web`):
 - **Context bar** — when the toggle is ON, a narrow strip above the conversation shows which wikis will be queried (`🌐 Querying across: finance-wiki · legal-wiki · ops-wiki`). After a response it updates to show which wikis responded and which were offline (`🌐 Searched: finance-wiki · legal-wiki  ·  ⚠ ops-wiki offline`).
 - **Citation pills** — cross-wiki citations use the format `[[wiki-name::PageTitle]]`, rendered as a two-part pill: `[wiki-name]  Page Title`.
 - **Offline indicator** — when one or more target wikis were unreachable, the context bar updates to show which wikis were offline: `🌐 Searched: finance-wiki · legal-wiki  ·  ⚠ ops-wiki offline`.
+- **Not-linked indicator (v1.6.0)** — with sign-in on, a peer the coordinator holds no key for (never linked, unlinked since, or its key was refused) was not read. It is left out of the searched list and named apart: `🌐 Searched: finance-wiki  ·  ⚠ legal-wiki not linked, ask an admin to link it`.
 - **Operation detection** — if the query text matches an operation keyword (`run`, `lint`, `ingest`, `resolve`, `orphan`, `promote`, etc.) while cross-wiki is ON, a dim footnote appears before submission: "This looks like an operation — will run on `finance-wiki` only." Operations always execute on the active wiki; they are never cross-wiki fanned out. When the server detects this pattern, `cross_wiki_skipped: true` is set in the response.
 - **Blocked operations (v1.5.2)** - when cross-wiki mode is ON and the question is classified as *any* synthadoc operation (lint, ingest, lifecycle, resolvers), nothing is dispatched: the coordinator returns a distinct "action required" box telling the user to deselect the globe icon, and the hint chips and typed question are kept so it can be re-sent. Classification uses `ActionAgent.classify()` (LLM extraction without dispatch), so regex false positives such as "how do I roll back a Kubernetes deployment?" fall through to normal cross-wiki search; a provider error in `classify()` also falls through instead of returning a 500.
 
@@ -4946,6 +4947,7 @@ Coordinator endpoint. Picks relevant wikis, fans out, merges, synthesises.
   "routing_warning": "",
   "cross_wiki_searched": ["finance-wiki", "legal-wiki", "ops-wiki"],
   "cross_wiki_offline": ["ops-wiki"],
+  "cross_wiki_unlinked": [],
   "cross_wiki_skipped": false,
   "cross_wiki_skip_reason": ""
 }
@@ -4960,7 +4962,7 @@ SSE stream with new event types emitted before the token stream:
 | Event | Payload | Description |
 |---|---|---|
 | `wikis_querying` | `{"wikis": []}` | Fan-out starting (spinner signal; actual wikis in `wikis_result`) |
-| `wikis_result` | `{"responded": ["finance-wiki"], "offline": ["ops-wiki"]}` | Fan-out complete; offline wikis listed |
+| `wikis_result` | `{"responded": ["finance-wiki"], "offline": ["ops-wiki"], "unlinked": ["legal-wiki"]}` | Fan-out complete; offline and not-linked wikis listed apart, and neither is in `responded`. `unlinked` is absent from servers older than 1.6.0 |
 | `token` | `{"text": "…"}` | LLM output token |
 | `citations` | `{"citations": ["finance-wiki::valuation-methods", …]}` | Citation list (omitted when empty) |
 | `gap` | `{"gap": true, "suggested_searches": []}` | Knowledge gap detected (omitted when `knowledge_gap` is false) |
@@ -5067,6 +5069,7 @@ To stop all running wikis: synthadoc stop --all
 | Scenario | Behaviour |
 |---|---|
 | Target wiki offline | Excluded from fan-out; `cross_wiki_offline` populated; offline indicator in Web UI context bar; answer synthesised from available wikis |
+| Target wiki not linked, or its key refused (sign-in on) | Not read; `cross_wiki_unlinked` populated and a `routing_warning` names `synthadoc cross-wiki link`; the Web UI context bar shows it as not linked, never as searched; answer synthesised from the other wikis |
 | All target wikis offline | `knowledge_gap: true`; message: "All target wikis were offline. Try `synthadoc serve --all --background`." |
 | Target wiki returns empty pages | Not a degradation; absent pages are simply not included in the merge; synthesis proceeds |
 | Target wiki HTTP timeout (> 15 s) | Treated as offline |
@@ -5185,7 +5188,7 @@ Pull the new image and re-create the container; wiki data lives on the host (for
 - **People and programs** — password accounts (`synthadoc user add | list | role | passwd | disable | enable`, Argon2id, temporary passwords, a sign-in throttle that never locks) and named API keys (`synthadoc key create | list | revoke`, with expiry and a warning before it). A loopback-only admin listener and local admin key let the CLI manage a server on its own machine; the CLI sends that key only to a server that proves it holds it.
 - **Web UI** — sign-in, account bar with role badge and menu, controls shown by role, About footer, WCAG AA contrast, a sidebar drawer on narrow windows, and a "Cannot reach the server" message in place of "Unexpected error".
 - **Built-in HTTPS** — `[server] tls_cert` and `tls_key`; TLS 1.2 or later with ECDHE and AEAD suites only; start-up checks (`ERR-CFG-007`) and an expiry warning. A TLS proxy or tunnel in front is the alternative.
-- **Cross-wiki** — per-peer read keys (`cross-wiki link | unlink | peers`), a `sensitive` wiki that refuses unlisted coordinators, and peers that serve TLS.
+- **Cross-wiki** — per-peer read keys (`cross-wiki link | unlink | peers`), a `sensitive` wiki that refuses unlisted coordinators, peers that serve TLS, and a peer that is not linked is named as such (`cross_wiki_unlinked`), not shown as searched.
 - **Candidate review for teams** — promote and discard need `operator`; the audit log records who decided; a reviewer approves only the text they opened; `retract` scans staged pages; an ingest job's result reports the pages it staged. Staging is off unless you turn it on (domain-template installs turn it on).
 - **Scheduler** — entries carry their creator, scopes and an integrity tag; `schedule confirm` re-signs them after a hand-edit, a restore, or before enabling enforcement.
 - **Chat** — follows ingest, lint and scaffold jobs and posts the result; asks for the URL on a bare ingest; chat ingest is limited to URLs when sign-in is on.

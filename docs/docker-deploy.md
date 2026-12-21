@@ -1057,7 +1057,7 @@ After the response the bar updates to show what was actually reached:
 🌐  Searched: history-of-computing · ai-research
 ```
 
-If a peer was unreachable, it is flagged inline: `⚠ ai-research offline`. The coordinator still returns an answer from the available wikis.
+If a peer was unreachable, it is flagged inline: `⚠ ai-research offline`. With sign-in on, a peer that has not been linked is flagged as `⚠ ai-research not linked` instead (see [Cross-wiki](auth-handbook.md#7-cross-wiki)). Either way the coordinator still returns an answer from the available wikis.
 
 **Step 3 — Handle an offline wiki**
 

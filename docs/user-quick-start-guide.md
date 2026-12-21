@@ -4965,7 +4965,7 @@ synthadoc cross-wiki peers history-of-computing               # which wikis it h
 synthadoc cross-wiki unlink history-of-computing ai-research  # stop it, and revoke the key
 ```
 
-A wiki with `[auth] sensitive = true` refuses coordinators not listed in its `cross_wiki_allow`. A peer that is not running is reported as offline in the answer. The [authentication handbook](auth-handbook.md#7-cross-wiki) has the full steps.
+A wiki with `[auth] sensitive = true` refuses coordinators not listed in its `cross_wiki_allow`. A peer that is not running is reported as offline in the answer. A peer you have not linked is not read: the bar says `⚠ ai-research not linked, ask an admin to link it`, and the command line prints the `cross-wiki link` command to run. The [authentication handbook](auth-handbook.md#7-cross-wiki) has the full steps.
 
 ---
 

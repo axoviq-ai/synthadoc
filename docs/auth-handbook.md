@@ -563,7 +563,8 @@ synthadoc cross-wiki unlink research   history-of-computing   # revoke it
   retrieve), and nothing that writes or administers. It is made and stored by `link` and never
   shown; `unlink` revokes it.
 - **Unlinked or off.** A peer that is not linked is skipped, with a warning naming the command to
-  run. A peer that is down is reported offline.
+  run; the web UI lists it as not linked, never as searched. A peer that is down is reported
+  offline.
 
 ---
 
