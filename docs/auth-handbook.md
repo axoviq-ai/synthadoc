@@ -268,7 +268,7 @@ off (it reads the setting at start), but the CLI reads the file at once, expects
 have yet, and refuses: `synthadoc stop` answers *this wiki requires a key and the CLI has no key to
 send*. Stop that server with Ctrl+C in its terminal (or stop the container), then start it again.
 
-The first start with enforcement on creates the local admin key and says so:
+The first start with enforcement on creates the local admin key. A server run in the foreground says so (with `--background` the message is not shown; the key is created all the same):
 
 ```
 Authentication is ON for this wiki …
@@ -558,7 +558,9 @@ What to know:
   certificate yourself, for example `https://localhost:7080/app` for a self-signed lab certificate,
   or `https://wiki.example.com/app` for a real name.
 
-**Docker.** Mount the certificate and key read-only and publish the port on the address your
+**Docker.** Put the certificate and key where the container can read them (a volume the key is
+copied into, or Compose secrets: on Docker Desktop for Windows or macOS a key mounted straight from
+the host looks readable by everyone and is refused) and publish the port on the address your
 clients use; `allow_plain_http` is not needed. The image's health check follows `tls_cert`. The
 steps, with the commands, are in the Docker guide:
 [Step 6, share it with a team](docker-deploy.md#step-6--share-it-with-a-team-sign-in-and-https-optional).

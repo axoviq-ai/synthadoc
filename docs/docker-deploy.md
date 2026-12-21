@@ -235,7 +235,6 @@ default = { provider = "gemini", model = "gemini-2.5-flash-lite" }
 # default = { provider = "anthropic", model = "claude-haiku-5-5" }
 # default = { provider = "anthropic", model = "claude-sonnet-5-5", effort = "low" }
 # default = { provider = "minimax", model = "MiniMax-M3", thinking = "disabled" }
-# default = { provider = "groq", model = "openai/gpt-oss-20b" }
 # default = { provider = "deepseek", model = "deepseek-flash", thinking = "disabled" }
 # default = { provider = "qwen", model = "qwen3.8-flash", thinking = "disabled" }
 # default = { provider = "kimi", model = "kimi-k3", thinking = "disabled" }
@@ -252,7 +251,6 @@ To switch providers: **comment out the active line** and **uncomment the one you
 [agents]
 # default = { provider = "gemini", model = "gemini-2.5-flash-lite" }
 default = { provider = "minimax", model = "MiniMax-M3", thinking = "disabled" }
-# default = { provider = "groq", model = "openai/gpt-oss-20b" }
 # ...
 ```
 
@@ -323,11 +321,21 @@ http://localhost:7070/app
 
 For a wiki several people use. A wiki only you use needs none of this. The roles, the ways to get a certificate and the checks are in the [authentication handbook](auth-handbook.md); this step is only what is different in Docker. The commands are for Linux and macOS; on Windows write the paths and line breaks as in [Step 4](#step-4--start-the-container).
 
-**1. Get a certificate and key onto the host,** for example `~/wikis/tls/cert.pem` and `~/wikis/tls/key.pem`. The handbook has the options, from a [self-signed certificate](auth-handbook.md#a-self-signed) to an [internal CA](auth-handbook.md#c-an-internal-ca-or-mkcert). The server in the container runs as uid 1000, and refuses a key that other users can read, so on Linux:
+**1. Get a certificate and key, then copy them into a Docker volume.** Make or obtain `cert.pem` and `key.pem` on the host (the handbook has the options, from a [self-signed certificate](auth-handbook.md#a-self-signed) to an [internal CA](auth-handbook.md#c-an-internal-ca-or-mkcert)), for example in `~/wikis/tls`. Then copy them into a volume with one throwaway container. The server runs as uid 1000 and refuses a key that other users can read (`ERR-CFG-007`), and a file mounted straight from a Windows or macOS host always looks readable by everyone, so a volume is the way that works on every platform:
 
+**Linux / macOS:**
 ```bash
-sudo chown 1000 ~/wikis/tls/key.pem && chmod 400 ~/wikis/tls/key.pem
+docker run --rm --user 0 --entrypoint sh \
+  -v synthadoc-certs:/certs -v ~/wikis/tls:/src:ro chenp/synthadoc:latest \
+  -c "cp /src/cert.pem /src/key.pem /certs/ && chown 1000 /certs/*.pem && chmod 644 /certs/cert.pem && chmod 400 /certs/key.pem"
 ```
+
+**Windows:**
+```bat
+docker run --rm --user 0 --entrypoint sh -v synthadoc-certs:/certs -v "%USERPROFILE%\wikis\tls:/src:ro" chenp/synthadoc:latest -c "cp /src/cert.pem /src/key.pem /certs/ && chown 1000 /certs/*.pem && chmod 644 /certs/cert.pem && chmod 400 /certs/key.pem"
+```
+
+(With Docker Compose you can use [secrets](https://docs.docker.com/compose/how-tos/use-secrets/) instead: the server accepts a key mounted at `/run/secrets` as it is, and the `tls_cert` and `tls_key` paths in step 3 become `/run/secrets/<secret name>`.)
 
 **2. Create the first admin.** Re-create the container with a state volume, so users and keys survive restarts, and with the certificates mounted read-only. It is still reachable from this machine only. Your wiki folder is not affected.
 
@@ -335,7 +343,7 @@ sudo chown 1000 ~/wikis/tls/key.pem && chmod 400 ~/wikis/tls/key.pem
 docker rm -f history-of-computing
 docker run -d --name history-of-computing \
   -v ~/wikis/history-of-computing:/wiki \
-  -v ~/wikis/tls:/certs:ro \
+  -v synthadoc-certs:/certs:ro \
   -v synthadoc-state:/state -e SYNTHADOC_HOME=/state \
   -p 127.0.0.1:7070:7070 \
   --env-file ~/wikis/.env \
@@ -361,7 +369,7 @@ tls_key  = "/certs/key.pem"
 enforce = true
 ```
 
-**4. Start it again on the address your team reaches.** A published port cannot be changed on an existing container, so remove it and run it again with the same command as in step 2, with the port line changed to publish beyond this machine (`0.0.0.0:7070:7070`, or `0.0.0.0:443:7070` for the standard HTTPS port). `SYNTHADOC_ALLOW_PLAIN_HTTP` is not needed: the server speaks HTTPS itself. If the server refuses the key as readable by every user, which can happen when the files come from a Windows or macOS host, pass the files as [Docker secrets](#f-security) instead; those are accepted as mounted.
+**4. Start it again on the address your team reaches.** A published port cannot be changed on an existing container, so remove it and run it again with the same command as in step 2, with the port line changed to publish beyond this machine (`0.0.0.0:7070:7070`, or `0.0.0.0:443:7070` for the standard HTTPS port). `SYNTHADOC_ALLOW_PLAIN_HTTP` is not needed: the server speaks HTTPS itself.
 
 **5. Check it.** Open `https://<your name>:7070/app` and sign in, then:
 
@@ -371,7 +379,7 @@ docker exec history-of-computing synthadoc audit events -n 5 --latest
 
 You should see your `signin_ok`. The handbook's [Check your setup](auth-handbook.md#check-your-setup) says what else to look at.
 
-**Renewing the certificate.** Replace the two files on the host, then `docker restart history-of-computing`: the certificate is read only when the server starts. To change the certificate or key paths, edit `config.toml` the same way and restart.
+**Renewing the certificate.** Replace the files on the host, run the copy command from step 1 again, then `docker restart history-of-computing`: the certificate is read only when the server starts. To change the certificate or key paths, edit `config.toml` the same way and restart.
 
 ---
 
@@ -1430,7 +1438,7 @@ allowed_hosts = ["wiki.example.com"]
 
 Synthadoc refuses requests a browser makes for any other website. A server run directly with `synthadoc serve` on its default address also answers only to `127.0.0.1`, `localhost` and the names listed here.
 
-**HTTPS without a proxy.** A server that requires sign-in (`[auth] enforce = true`) can serve HTTPS itself when you have a certificate your clients already trust. Mount the certificate and its key read-only, then name them in the wiki's `.synthadoc/config.toml`:
+**HTTPS without a proxy.** A server that requires sign-in (`[auth] enforce = true`) can serve HTTPS itself when you have a certificate your clients already trust. Mount the certificate and its key read-only, then name them in the wiki's `.synthadoc/config.toml`. (On Docker Desktop for Windows or macOS a key mounted from the host is refused as readable by everyone: follow [Step 6](#step-6--share-it-with-a-team-sign-in-and-https-optional), which copies the files into a volume.)
 
 ```yaml
     volumes:
