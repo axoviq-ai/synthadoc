@@ -292,6 +292,8 @@ class CrossWikiQueryAgent(BaseAgent):
         ))
 
         pages, offline_wikis, warnings = self._merge_results(target_wikis, raw_results)
+        unlinked_wikis = [name for (name, _), r in zip(target_wikis, raw_results)
+                          if isinstance(r, (PeerNotLinked, PeerRefused))]
 
         purpose_summaries = {
             name: resp.purpose_summary
@@ -323,6 +325,7 @@ class CrossWikiQueryAgent(BaseAgent):
                     cacheable=False,
                     routing_warning="; ".join(warnings),
                     cross_wiki_offline=offline_wikis,
+                    cross_wiki_unlinked=unlinked_wikis,
                     cross_wiki_searched=[n for n, _ in target_wikis],
                 )
             return QueryResult(
@@ -333,6 +336,7 @@ class CrossWikiQueryAgent(BaseAgent):
                 suggested_searches=suggested,
                 cacheable=False,
                 routing_warning="; ".join(warnings),
+                cross_wiki_unlinked=unlinked_wikis,
                 cross_wiki_searched=[n for n, _ in target_wikis],
             )
 
@@ -366,6 +370,7 @@ class CrossWikiQueryAgent(BaseAgent):
                 cacheable=False,
                 routing_warning="; ".join(warnings),   # never the provider's text
                 cross_wiki_offline=offline_wikis,
+                cross_wiki_unlinked=unlinked_wikis,
                 cross_wiki_searched=[n for n, _ in target_wikis],
             )
 
@@ -462,6 +467,7 @@ class CrossWikiQueryAgent(BaseAgent):
             routing_warning="; ".join(warnings) if warnings else "",
             cacheable=True,
             cross_wiki_offline=offline_wikis,
+            cross_wiki_unlinked=unlinked_wikis,
             cross_wiki_searched=[n for n, _ in target_wikis],
         )
 
