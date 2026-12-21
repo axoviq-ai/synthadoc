@@ -492,7 +492,8 @@ allowed_hosts = ["wiki.example.com"]     # every name the proxy serves the wiki 
 enforce = true
 ```
 
-**2. Set up the proxy, on the same machine as the server.** Pick one.
+**2. Set up the proxy, on the same machine as the server.** Pick one. The certificate lives in the
+proxy's configuration; Synthadoc's `tls_cert` and `tls_key` stay empty.
 
 *Caddy* obtains and renews a Let's Encrypt certificate by itself and sets the forwarding headers.
 Put this in the `Caddyfile` and reload Caddy:
@@ -545,9 +546,15 @@ self-signed warning from the server's side. Do these steps in order.
   with a real certificate, so for this one skip step 2. Whether it sends the forwarding headers
   depends on the version; run [Check your setup](#check-your-setup).
 
-**2. Put that certificate to use.** Follow (b) with this certificate in place of Let's Encrypt
-(point `ssl_certificate` and `ssl_certificate_key`, or Caddy's `tls`, at your files), or follow
-(d) to let Synthadoc serve it directly.
+**2. Put that certificate to use.** Choose one, and note where the certificate and key go:
+
+- **With a proxy: follow (b).** The certificate and key go in the *proxy's* configuration, not in
+  Synthadoc's `config.toml`. In nginx set `ssl_certificate` and `ssl_certificate_key` to your
+  files. In Caddy add `tls /path/to/cert.pem /path/to/key.pem` inside the site block (this replaces
+  the automatic Let's Encrypt certificate). In `config.toml` you set only `allowed_hosts` (step 1
+  of (b)) and leave `tls_cert` and `tls_key` empty.
+- **Without a proxy: follow (d).** The certificate and key go in Synthadoc's `config.toml`, as
+  `tls_cert` and `tls_key` (step 2 of (d)).
 
 **3. Check it.** With a proxy, use [Check your setup](#check-your-setup); with (d), follow its check.
 
