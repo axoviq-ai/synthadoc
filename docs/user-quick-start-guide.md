@@ -3687,7 +3687,7 @@ synthadoc user add --name dan --role admin -w history-of-computing   # the passw
 synthadoc stop -w history-of-computing
 ```
 
-Open the wiki's `.synthadoc/config.toml` (inside the wiki's own folder, next to `wiki/`) and change `enforce` under `[auth]` from `false` to `true`:
+Open the wiki's own `config.toml`: `history-of-computing/.synthadoc/config.toml`, inside the wiki's folder next to `wiki/` (not the `.synthadoc` folder in your home directory, which holds the list of your wikis). Change `enforce` under `[auth]` from `false` to `true`:
 
 ```toml
 [auth]
