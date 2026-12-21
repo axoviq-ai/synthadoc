@@ -19,7 +19,7 @@ major engine feature. No setup beyond following the steps below is required.
 ## Table of Contents
 
 1. [Verify the demo server has started](#step-1--verify-the-demo-server-has-started)
-2. [Install the Synthadoc plugin](#step-2--install-the-synthadoc-plugin)
+2. [Install the Synthadoc plugin](#step-2--plugin-already-installed)
 3. [Open the vault in Obsidian](#step-3--open-the-vault-in-obsidian)
 4. [Review the wiki structure and key files](#step-4--review-the-wiki-structure-and-key-files)
 5. [Query the pre-built wiki (CLI + Obsidian)](#step-5--query-the-pre-built-wiki-cli--obsidian)
@@ -45,6 +45,7 @@ major engine feature. No setup beyond following the steps below is required.
 25. [Ingest an AI session transcript](#session-ingest)
 26. [Agentic Maintenance Workflows](#agentic-workflows)
 27. [Scan and retract sensitive data](#step-27--scan-and-retract-sensitive-data)
+28. [Share the wiki: sign-in, roles and HTTPS](#step-28--share-the-wiki-sign-in-roles-and-https)
 
 **Appendices**
 
@@ -1828,6 +1829,8 @@ synthadoc schedule remove sched-c9f3e201
 > fires the scheduled task. If a run is missed (server down or machine asleep), it will
 > not automatically retry — check `synthadoc schedule history` for failures and re-run
 > manually if needed.
+
+> **With sign-in on ([Step 28](#step-28--share-the-wiki-sign-in-roles-and-https)):** each schedule entry records who created it and is signed, so a hand-edited or restored schedule file is refused until the operator approves it with `synthadoc schedule confirm`. Run it once before you turn sign-in on for the first time.
 
 ---
 
@@ -3664,12 +3667,50 @@ The command asks for two confirmations — a yes/no prompt and then requires you
 
 ---
 
+## Step 28 — Share the wiki: sign-in, roles and HTTPS
+
+Until now the wiki has been yours alone: the server answers only on this machine and asks nobody to sign in. To let a team use it on an intranet, or to host it for partners and vendors in a private or public cloud, turn on sign-in. **It is off by default, and nothing in this guide needs it.**
+
+Four roles, each able to do what the one before can:
+
+| Role | Can |
+|---|---|
+| **viewer** | ask questions, read pages and reports |
+| **contributor** | also ingest sources, and read staged pages |
+| **operator** | also run lint and the maintenance workflows, promote or discard staged pages |
+| **admin** | also manage users and keys, read the audit log and costs, change staging and routing |
+
+Create the first admin, then turn enforcement on (stop the server first, edit the file, then start it):
+
+```bash
+synthadoc user add --name dan --role admin           # the password is asked twice
+synthadoc stop
+# in .synthadoc/config.toml:   [auth]   enforce = true
+synthadoc serve
+```
+
+From then on the web UI shows a sign-in screen and an account menu, and scripts and AI clients send an API key. Add people and keys with:
+
+```bash
+synthadoc user add --name alice --role contributor --temporary   # alice must choose her own password
+synthadoc key create --name ci-ingest --role contributor --expires 90d   # shown once
+synthadoc user list
+synthadoc key list
+```
+
+The CLI on the server's own machine keeps working without a password, through a local admin key. Beyond that machine, use HTTPS: either point `[server] tls_cert` and `tls_key` at a certificate and key (the server refuses to start if they are unusable), or put a proxy or tunnel in front. In Docker, see [Appendix M](#appendix-m--run-the-demo-in-docker) and the [Docker Deployment Guide](docker-deploy.md).
+
+Before you share a wiki, decide who reviews new pages: [Step 18](#step-18--configure-candidates-staging) turns on staging, and the **Review** tab stays empty until you do.
+
+**More:** the [authentication handbook](auth-handbook.md) has the setup in order, every role's first day, TLS options, Docker, cross-wiki and troubleshooting, and the [threat model](auth-threat-model.md) says what it defends against and the limits we accept.
+
 ## What's next?
 
 You have now walked through every major Synthadoc feature on the demo wiki. When you're
 ready to build a wiki for your own domain:
 
 - **[README — Creating Your Own Wiki](../README.md#creating-your-own-wiki)** — step-by-step guide: install, configure, scaffold, ingest, and grow your wiki
+- **[Authentication handbook](auth-handbook.md)** — share a wiki with a team or host it for partners: sign-in, roles, API keys, HTTPS, Docker (and the [threat model](auth-threat-model.md))
 - **[Docker Deployment Guide](docker-deploy.md)** — run Synthadoc on a server, in CI/CD, or as a team shared instance using Docker; covers platform-native runtimes (macOS `container`, Windows `wslc`), Docker Compose, API key security, and maintenance
 
 Key differences from the demo:
@@ -3965,7 +4006,7 @@ You do not need to configure anything to run the demo. The demo wiki ships with 
 
 Read this appendix when you are ready to run a real wiki or change a default.
 
-A new wiki's `.synthadoc/config.toml` lists the settings with their values, each under a short explanation. **To change one, edit the line that is already there.** Each section may appear only once: adding a second `[query]` or `[server]` heading stops the server from starting. Wikis created by earlier versions keep their file; add the lines you need to the matching section.
+A new wiki's `.synthadoc/config.toml` lists the settings with their values, each under a short explanation, including sign-in (`[auth]`), HTTPS (`[server] tls_cert`, `tls_key`) and staging (`[ingest] staging_policy`); see [Step 28](#step-28--share-the-wiki-sign-in-roles-and-https) and [Step 18](#step-18--configure-candidates-staging). A wiki created before v1.6.0 keeps its old file, so add those lines yourself. **To change one, edit the line that is already there.** Each section may appear only once: adding a second `[query]` or `[server]` heading stops the server from starting. Wikis created by earlier versions keep their file; add the lines you need to the matching section.
 
 ### How configuration works
 
@@ -4912,7 +4953,19 @@ Then re-run your query to include it.
 
 ### Reference
 
-For full architecture detail, API reference, and graceful degradation behaviour see [§40 Cross-Wiki Queries in the design doc](design.md#40-cross-wiki-queries-v140).
+For full architecture detail, API reference, and graceful degradation behaviour see [§41 Cross-Wiki Queries in the design doc](design.md#41-cross-wiki-queries-v140).
+
+### With sign-in on
+
+When a wiki has `[auth] enforce = true`, the coordinator needs permission to read each peer. On the machine that runs them, grant it once and the key is kept for you (never shown):
+
+```bash
+synthadoc cross-wiki link history-of-computing ai-research    # or: link history-of-computing --all
+synthadoc cross-wiki peers history-of-computing               # which wikis it holds a key for
+synthadoc cross-wiki unlink history-of-computing ai-research  # stop it, and revoke the key
+```
+
+A wiki with `[auth] sensitive = true` refuses coordinators not listed in its `cross_wiki_allow`. A peer that is not running is reported as offline in the answer. The [authentication handbook](auth-handbook.md#7-cross-wiki) has the full steps.
 
 ---
 
@@ -4920,7 +4973,7 @@ For full architecture detail, API reference, and graceful degradation behaviour 
 
 New in v1.4.2: run the demo wiki in a container instead of `synthadoc serve`. **No Python, pip, or `synthadoc` install is needed on the host**; every command below runs in a container. Use this when you want an isolated runtime, a shared team server, or a CI/CD pipeline. The wiki files stay on your host, so Obsidian works exactly as in the main steps.
 
-> **Full guide:** [Docker Deployment Guide](docker-deploy.md) covers Docker Compose (multi-wiki and cross-wiki queries, Ollama sidecar), CI/CD, Linux file permissions, security, and troubleshooting.
+> **Full guide:** [Docker Deployment Guide](docker-deploy.md) covers Docker Compose (multi-wiki and cross-wiki queries, Ollama sidecar), CI/CD, Linux file permissions, security, and troubleshooting. To run a shared wiki in a container with sign-in, roles and HTTPS, see [the handbook's Docker section](auth-handbook.md#8-docker-and-host-differences).
 
 **Prerequisites:** Docker Desktop or Docker Engine, the Apple `container` tool (macOS 26+, Apple Silicon), or WSL Containers (`wslc`, Windows 11).
 

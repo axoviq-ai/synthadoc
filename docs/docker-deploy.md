@@ -1379,6 +1379,8 @@ Both paths are absolute, the key has no passphrase, and the key must not be read
 
 <a id="v160-synthadoc-home"></a>
 
+<a name="v160-synthadoc-home"></a>
+
 **🆕 v1.6.0 — Per-user state and secrets (`SYNTHADOC_HOME`):** besides the wiki, Synthadoc keeps per-user state under `~/.synthadoc` (inside a container, the container's own throwaway filesystem): the wiki registry, the default wiki, the cross-wiki routing file, global skills, the embedding model cache, and, from v1.6.0, API-key hashes (`auth/<wiki-id>/auth.db`). Set `SYNTHADOC_HOME` to an **absolute path on a mounted volume** so all of it survives a recreated container, for example `-e SYNTHADOC_HOME=/state -v synthadoc-state:/state`. It is optional: without it the container still works, but the registry and, with auth on, the API keys disappear with the container. Treat it as required once authentication is enabled.
 
 **🆕 v1.6.0 — Volume ownership.** The server runs as uid 1000. From the image that ships with this change, `/state` exists and is owned by uid 1000, so a new named volume such as `synthadoc-state` is writable with no extra step (existing volumes keep their content and ownership). Images up to 1.5.7 have no `/state`: a fresh volume is root-owned and the server cannot write to it, so give the volume to uid 1000 once: `docker run --rm --user root -v synthadoc-state:/state chenp/synthadoc:latest chown 1000:1000 /state`. The same applies to a bind-mounted host folder (`sudo chown -R 1000:1000 <folder>`), and to Podman or Kubernetes volumes, which may not copy ownership from the image (Podman 4.9 does copy a new volume's mode; older Podman

@@ -705,7 +705,7 @@ claude mcp add --transport sse synthadoc-my-market-wiki http://localhost:7070/mc
 ```
 
 → Routing performance benchmarks: [Quick-Start Guide — Appendix H](https://github.com/axoviq-ai/synthadoc/blob/main/docs/user-quick-start-guide.md#appendix-h--bm25-routing-performance-benchmarks)
-→ Context packs and MCP integration: [docs/design.md — Context packs](https://github.com/axoviq-ai/synthadoc/blob/main/docs/design.md#context-packs)
+→ Context packs and MCP integration: [docs/design.md — Context packs](https://github.com/axoviq-ai/synthadoc/blob/main/docs/design.md#20-context-packs)
 → Knowledge gap workflow: [docs/design.md — Knowledge gap workflow](https://github.com/axoviq-ai/synthadoc/blob/main/docs/design.md#knowledge-gap-workflow)
 → Semantic search: [docs/design.md — Semantic search](https://github.com/axoviq-ai/synthadoc/blob/main/docs/design.md#semantic-search)
 → How retrieval quality and speed are measured, and how to rerun it: [benchmarks/README.md](https://github.com/axoviq-ai/synthadoc/blob/main/benchmarks/README.md)
@@ -924,7 +924,7 @@ synthadoc cross-wiki routing edit    # open in $EDITOR
 
 Citations in cross-wiki answers use the format `[[wiki-name::PageTitle]]`. In the web UI these render as two-part pills; clicking opens the page in that wiki's server. When a target wiki is offline, an amber warning appears and the answer is synthesised from the available wikis only.
 
-For full architecture detail see [Cross-Wiki Queries in the design doc](https://github.com/axoviq-ai/synthadoc/blob/main/docs/design.md#40-cross-wiki-queries-v140).
+For full architecture detail see [Cross-Wiki Queries in the design doc](https://github.com/axoviq-ai/synthadoc/blob/main/docs/design.md#41-cross-wiki-queries-v140).
 
 ### Web Chat UI
 
@@ -1380,7 +1380,7 @@ synthadoc uninstall my-wiki
 
 Uninstalling also removes what the wiki keeps under `~/.synthadoc`: its users, API keys and other secrets, its cross-wiki links, and its name as the saved default.
 
-For Obsidian plugin commands see [Appendix A — Obsidian Plugin Command Reference](https://github.com/axoviq-ai/synthadoc/blob/main/docs/user-quick-start-guide.md#appendix-a--obsidian-plugin-commands) in the Quick-Start Guide.
+For Obsidian plugin commands see [Appendix A — Obsidian Plugin Command Reference](https://github.com/axoviq-ai/synthadoc/blob/main/docs/user-quick-start-guide.md#appendix-a--obsidian-plugin-command-reference) in the Quick-Start Guide.
 
 ---
 
@@ -1506,7 +1506,7 @@ synthadoc ingest --force problem.pdf -w my-wiki
 
 Synthadoc writes three log artefacts per wiki: `log.md` (human-readable Markdown, open in Obsidian), `synthadoc.log` (JSON lines, rotate-by-size, grep with `jq`), and `audit.db` (append-only SQLite — source hashes, cost records, job history).
 
-For the full field reference, log levels, rotation config, traces, and audit query examples see [docs/design.md — Logs and Audit Trail](https://github.com/axoviq-ai/synthadoc/blob/main/docs/design.md#logs-and-audit-trail).
+For the full field reference, log levels, rotation config, traces, and audit query examples see [docs/design.md — Logs and Audit Trail](https://github.com/axoviq-ai/synthadoc/blob/main/docs/design.md#15-observability-and-logging).
 
 ---
 
