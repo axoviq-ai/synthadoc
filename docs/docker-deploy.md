@@ -672,19 +672,19 @@ ignores it with a warning).
 
 **Windows:**
 ```bat
-docker pull chenp/synthadoc:1.5.5
-docker run -d --name history-of-computing -v "%USERPROFILE%\wikis\history-of-computing:/wiki" -p 127.0.0.1:7070:7070 --env-file "%USERPROFILE%\wikis\.env" chenp/synthadoc:1.5.5
+docker pull chenp/synthadoc:1.6.0
+docker run -d --name history-of-computing -v "%USERPROFILE%\wikis\history-of-computing:/wiki" -p 127.0.0.1:7070:7070 --env-file "%USERPROFILE%\wikis\.env" chenp/synthadoc:1.6.0
 ```
 
 **Linux / macOS:**
 ```bash
-docker pull chenp/synthadoc:1.5.5
+docker pull chenp/synthadoc:1.6.0
 docker run -d \
   --name history-of-computing \
   -v ~/wikis/history-of-computing:/wiki \
   -p 127.0.0.1:7070:7070 \
   --env-file ~/wikis/.env \
-  chenp/synthadoc:1.5.5
+  chenp/synthadoc:1.6.0
 ```
 
 ### Viewing logs
