@@ -1,7 +1,7 @@
 # History of Computing — Demo Wiki
 
 A pre-built Synthadoc wiki demonstrating the full ingest lifecycle: clean merges,
-source conflicts, and orphan detection — using real PDF, XLSX, and PNG source files.
+source conflicts, and orphan detection — using real Markdown, CSV and PNG source files.
 
 ## Install
 
@@ -40,16 +40,14 @@ To confirm which wiki is active: `synthadoc use`
 
 ## Source documents (pre-built)
 
-Four source documents are included in `raw_sources/` — no generation step needed:
+Six source documents and a `public-domain/` folder of ten longer texts are included in `raw_sources/` — no generation step needed:
 
 | File | Format | Scenario |
 |------|--------|----------|
-| `turing-enigma-decryption.pdf` | PDF | **Clean merge** — enriches `alan-turing` |
-| `computing-pioneers-timeline.xlsx` | XLSX | **Clean merge** — structured timeline, enriches multiple pages |
-| `first-compiler-controversy.pdf` | PDF | **Conflict** — contradicts `grace-hopper` (A-0 vs FORTRAN) |
+| `turing-enigma-decryption.md` | Markdown | **Clean merge** — enriches `alan-turing` |
+| `computing-pioneers-timeline.csv` | CSV | **Clean merge** — structured timeline, enriches multiple pages |
+| `first-compiler-controversy.md` | Markdown | **Conflict** — contradicts `grace-hopper` (A-0 vs FORTRAN) |
 | `quantum-computing-primer.png` | PNG | **Orphan** — completely new topic, no existing page links to it |
-
-If you want to regenerate them: `python raw_sources/generate_sources.py`
 
 ---
 
@@ -95,34 +93,34 @@ Restart `synthadoc serve` after changing the provider.
 
 ## Step 2 — Scenario A: Clean merge
 
-Ingest the PDF about Turing's Enigma work. It adds new detail to the existing
+Ingest the note about Turing's Enigma work. It adds new detail to the existing
 `alan-turing` page without contradicting anything.
 
 ```
-synthadoc ingest raw_sources/turing-enigma-decryption.pdf -w history-of-computing
+synthadoc ingest raw_sources/turing-enigma-decryption.md -w history-of-computing
 synthadoc jobs status <job-id> -w history-of-computing
 ```
 
-Then ingest the structured timeline spreadsheet. It enriches several pages at once:
+Then ingest the structured timeline. It enriches several pages at once:
 
 ```
-synthadoc ingest raw_sources/computing-pioneers-timeline.xlsx -w history-of-computing
+synthadoc ingest raw_sources/computing-pioneers-timeline.csv -w history-of-computing
 synthadoc jobs status <job-id> -w history-of-computing
 ```
 
 **Expected result:** job status shows `completed`. Open `alan-turing.md` in Obsidian —
-it should have new content from the PDF. Check `wiki/index.md` — new pages appear
+it should have new content from the note. Check `wiki/index.md` — new pages appear
 under `## Recently Added`.
 
 ---
 
 ## Step 3 — Scenario B: Conflict and resolution
 
-Ingest the controversy PDF. It argues that Hopper's A-0 was a loader, not a compiler —
+Ingest the controversy note. It argues that Hopper's A-0 was a loader, not a compiler —
 directly contradicting the existing `grace-hopper` page.
 
 ```
-synthadoc ingest raw_sources/first-compiler-controversy.pdf -w history-of-computing
+synthadoc ingest raw_sources/first-compiler-controversy.md -w history-of-computing
 synthadoc jobs status <job-id> -w history-of-computing
 ```
 

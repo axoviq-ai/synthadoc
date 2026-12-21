@@ -927,7 +927,7 @@ The `progress` field is updated in real time during execution (e.g. `{"phase": "
 ```json
 {
   "page_slug": "alan-turing",
-  "source_file": "turing-enigma-decryption.pdf",
+  "source_file": "turing-enigma-decryption.md",
   "line_start": 8,
   "line_end": 10,
   "claim_excerpt": "## Bletchley Park and the Bombé",

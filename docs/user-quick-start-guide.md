@@ -3,8 +3,8 @@
 **Version: v1.6.0 (Community Edition)**
 
 This guide walks you through the **History of Computing** demo wiki — a fully wired
-Synthadoc environment with 13 pre-built pages and six raw source files that cover every
-major engine feature. No setup beyond following the steps below is required.
+Synthadoc environment with 11 pre-built pages and sixteen raw source files (six built to show
+each ingest scenario, ten public-domain texts) that cover every major engine feature. No setup beyond following the steps below is required.
 
 > **Before you start:** complete the [README Installation](../README.md#installation) section —
 > install synthadoc (production or development), set your API key, install the demo wiki, and start the engine.
@@ -208,8 +208,8 @@ history-of-computing/
     purpose.md            ← scope definition — what belongs in this wiki and what to skip
     overview.md           ← LLM-generated 2-paragraph summary of the entire wiki
     alan-turing.md        ← example pre-built topic page
-    grace-hopper.md       ← ...and so on for each of the 13 pre-built pages
-  raw_sources/            ← source documents to ingest (PDF, PPTX, XLSX, PNG, MD)
+    grace-hopper.md       ← ...and so on for each of the 11 pre-built pages
+  raw_sources/            ← source documents to ingest (MD, CSV, PNG, TXT)
   AGENTS.md               ← LLM instructions for Codex/OpenCode — domain guidelines for ingest and query
   CLAUDE.md               ← same instructions, Claude Code format (read automatically when you open this folder in Claude Code)
   GEMINI.md               ← same instructions, Gemini CLI format
@@ -270,7 +270,7 @@ synthadoc lifecycle restore <slug> --reason "source re-added"
 
 ### CLI queries
 
-The wiki already has 13 pages on computing history — query them before ingesting anything:
+The wiki already has 11 pages on computing history — query them before ingesting anything:
 
 ```bash
 synthadoc query "How did Alan Turing influence modern computers?"
@@ -419,16 +419,16 @@ The `--force` flag skips the duplicate check and re-runs the analysis pass, whic
 
 ## Step 6 — Batch ingest all demo sources
 
-The six source files in `raw_sources/` are designed to demonstrate every ingest scenario:
+The six files at the top of `raw_sources/` are designed to demonstrate every ingest scenario. (A seventh item, the `public-domain/` folder, holds ten longer public-domain texts such as Turing's biography and the Unix history; they give lint and queries more to work on.)
 
 
 | File                               | Skill      | Scenario                                                                                                                                                                 |
 | ---------------------------------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `turing-enigma-decryption.pdf`     | `pdf`      | **A — Clean merge**: enriches `alan-turing` with Bletchley Park and Bombe detail                                                                                        |
-| `computing-pioneers-timeline.xlsx` | `xlsx`     | **A — Clean merge**: structured two-sheet timeline; enriches multiple pages                                                                                             |
-| `cs-milestones-overview.pptx`      | `pptx`     | **A — Clean merge + new pages**: 6-slide deck; creates `eniac`, `transistor-and-moores-law`, `internet-history`; enriches `ada-lovelace`, `alan-turing`, `grace-hopper` |
-| `first-compiler-controversy.pdf`   | `pdf`      | **B — Conflict**: contradicts `grace-hopper` (A-0 vs FORTRAN dispute)                                                                                                   |
-| `quantum-computing-primer.png`     | `image`    | **A — New page**: vision LLM extracts key concepts; creates `quantum-computing`                                                                                         |
+| `turing-enigma-decryption.md`      | `markdown` | **A — Clean merge**: enriches `alan-turing` with Bletchley Park and Bombe detail                                                                                        |
+| `computing-pioneers-timeline.csv`  | `markdown` | **A — Clean merge**: a structured timeline; creates `computing-timeline` and enriches other pages                                                                                             |
+| `cs-milestones-overview.md`        | `markdown` | **A — Clean merge + new pages**: a short overview of milestones; creates `eniac` and enriches existing pages such as `alan-turing` and `grace-hopper` |
+| `first-compiler-controversy.md`    | `markdown` | **B — Conflict**: contradicts `grace-hopper` (A-0 vs FORTRAN dispute)                                                                                                   |
+| `quantum-computing-primer.png`     | `image`    | **A — New page**: vision LLM extracts key concepts; creates `quantum-computing-history`                                                                                         |
 | `konrad-zuse-z3-computer.md`       | `markdown` | **C — Orphan**: specific niche topic; creates `konrad-zuse` with no inbound links                                                                                       |
 
 ### Run batch ingest
@@ -443,7 +443,7 @@ synthadoc ingest --batch raw_sources/
 
 ![Synthadoc Ingest modal — All raw_sources tab queuing source files for batch ingest](png/synthadoc-batch-ingest-raw-sources.png)
 
-Both enqueue one job per file. Watch them:
+Both enqueue one job per file, including the files in `public-domain/`. Watch them:
 
 ```bash
 synthadoc jobs list
@@ -451,7 +451,7 @@ synthadoc jobs list
 
 ![synthadoc jobs list terminal output](png/job-list-terminal.png)
 
-Wait until all six show `completed`. Filter by status if needed:
+Wait until all sixteen show `completed` (a few minutes; each job is one model call or more). Filter by status if needed:
 
 ```bash
 synthadoc jobs list --status pending
@@ -496,19 +496,20 @@ Expected output (after batch ingest, before lint):
 ```
 [wiki: history-of-computing]
 Wiki:         ~/wikis/history-of-computing
-Pages:        18
+Pages:        15
 Jobs pending: 0
-Jobs total:   6
+Jobs total:   16
 
 Page lifecycle:
   active         0
-  draft          5  <- run `synthadoc lint run` to promote
+  draft          4  <- run `synthadoc lint run` to promote
   stale          0
-  contradicted   0
+  contradicted   1  <- review required
   archived       0
+  unlinted      10  <- run `synthadoc lint run`
 ```
 
-The 5 `draft` pages are the new pages created by ingest. The 13 pre-built demo pages are not shown yet — they have no lifecycle record until lint runs for the first time and syncs their state.
+The numbers on your screen will differ a little, because a model decides which pages to create, merge or flag. The `draft` pages are the new pages created by ingest; `contradicted` is the conflict that `first-compiler-controversy.md` raises against `grace-hopper` (Step 9). The pre-built demo pages show as `unlinted`: they have no lifecycle record until lint runs for the first time and syncs their state.
 
 ### 2. Run lint
 
@@ -534,19 +535,20 @@ Expected output:
 ```
 [wiki: history-of-computing]
 Wiki:         ~/wikis/history-of-computing
-Pages:        18
+Pages:        15
 Jobs pending: 0
-Jobs total:   7
+Jobs total:   17
 
 Page lifecycle:
-  active        17
+  active        11
   draft          0
   stale          0
   contradicted   1  <- review required
-  archived       0
+  held           2  <- adversarial check; fix flagged claims, re-run lint
+  archived       1
 ```
 
-All 5 draft pages were promoted to `active`. The 13 pre-built pages were registered in the lifecycle system for the first time — 12 became `active`, and `grace-hopper` became `contradicted` (see Step 9).
+The draft pages were promoted, and the pre-built pages were registered in the lifecycle system for the first time. `grace-hopper` stays `contradicted` (see Step 9). A page the adversarial check finds unreliable claims in is `held` until you fix them and lint again; the report in the next section names each one. Your counts will differ a little.
 
 ### 4. Review the lint report
 
@@ -907,7 +909,7 @@ surface for everything above.
 
 ## Step 9 — Resolve a contradiction
 
-After `first-compiler-controversy.pdf` is processed, `wiki/grace-hopper.md` will have:
+After `first-compiler-controversy.md` is processed, `wiki/grace-hopper.md` will have:
 
 ```yaml
 status: contradicted
@@ -1255,7 +1257,7 @@ first gives the adversarial review more content to work with.
 
 The reviewer flags **up to 3 issues per page by default** (configurable via `adversarial_max_per_page` in `config.toml`) and only flags claims it is highly confident
 about — defensible or nuanced statements are skipped. The full history-of-computing demo
-wiki (13 pre-built pages plus pages created in Step 6) typically produces **10–15 warnings**,
+wiki (11 pre-built pages plus pages created in Step 6) typically produces **10–15 warnings**,
 giving a meaningful but not overwhelming signal.
 
 Sample output for the history-of-computing demo wiki (after Step 6 batch ingest; exact
@@ -1327,7 +1329,7 @@ consensus. Fix it:
 
 1. Open `wiki/alan-turing.md` in Obsidian
 2. Find the sentence in the **Wartime Contributions** section that mentions lives saved
-   (added when you ingested `turing-enigma-decryption.pdf` in Step 6)
+   (added when you ingested `turing-enigma-decryption.md` in Step 6)
 3. Remove the specific casualty figure and replace with qualified language:
    ```
    Historians credit Turing's Bombe with dramatically accelerating Allied codebreaking,
@@ -1736,7 +1738,7 @@ Paginated in the Obsidian Audit modal (100 events per page) with ← Prev / Next
 Expected after Steps 6–10:
 
 ```
-2026-04-21 10:12  contradiction_found   grace-hopper ← first-compiler-controversy.pdf
+2026-04-21 10:12  contradiction_found   grace-hopper ← first-compiler-controversy.md
 2026-04-21 10:14  auto_resolved         grace-hopper (confidence: 0.91)
 ```
 
@@ -3069,7 +3071,7 @@ Nine workflows are available, listed in the order the web UI will pre-prompt the
 ### Demo — resolve contradicted pages
 
 **Prerequisites:** At least one page in `contradicted` state. Complete Step 9
-setup (ingest `first-compiler-controversy.pdf`) or run a full lint pass — the
+setup (ingest `first-compiler-controversy.md`) or run a full lint pass — the
 adversarial gate will demote any page whose flagged-claim count meets the
 threshold.
 
@@ -3878,7 +3880,7 @@ git log --oneline -3
 
 ```
 a3f1b2c wiki: ingest konrad-zuse-z3-computer.md → created konrad-zuse
-d9e4c81 wiki: ingest turing-enigma-decryption.pdf → updated alan-turing
+d9e4c81 wiki: ingest turing-enigma-decryption.md → updated alan-turing
 ```
 
 > **More hooks:** see [`hooks/README.md`](../hooks/README.md) for the full library and

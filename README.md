@@ -588,7 +588,7 @@ See [Docker Deployment Guide — Updating the image](docs/docker-deploy.md#updat
 
 ## Quick-Start Guide
 
-The **History of Computing** demo includes 13 pre-built pages, raw source files covering clean-merge, contradiction, and orphan scenarios, and a full walkthrough of key Synthadoc feature.
+The **History of Computing** demo includes 11 pre-built pages, raw source files covering clean-merge, contradiction, and orphan scenarios, and a full walkthrough of key Synthadoc feature.
 
 **Full step-by-step walkthrough: [docs/user-quick-start-guide.md](docs/user-quick-start-guide.md)**
 
