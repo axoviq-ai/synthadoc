@@ -169,10 +169,34 @@ prompt hide what you type; section 8 has the rest).
 
 ```bash
 synthadoc install history-of-computing --target ~/wikis --demo
+# for your own domain: synthadoc install <name> --target ~/wikis --template <category/template>
 ```
 
-Set the provider key the usual way (see the quick start). Do this first: it is easier to see
-whether the model works while nothing requires sign-in.
+The wiki asks a model to read and write, so it needs a provider and that provider's key. Set both
+now: it is easier to see whether the model works while nothing requires sign-in.
+
+*Choose the provider* in the wiki's own `history-of-computing/.synthadoc/config.toml`. Under
+`[agents]` keep exactly one `default` line active; a new wiki uses Gemini and lists the others as
+commented examples:
+
+```toml
+[agents]
+default = { provider = "anthropic", model = "claude-haiku-5-5" }
+```
+
+*Give the server that provider's key* in the environment of the process that runs it, never in
+`config.toml`:
+
+```bash
+export ANTHROPIC_API_KEY=sk-ant-…     # macOS / Linux; add it to ~/.bashrc or ~/.zshrc to keep it
+set ANTHROPIC_API_KEY=sk-ant-…        # Windows cmd, current session only
+```
+
+The variable is `GEMINI_API_KEY`, `OPENAI_API_KEY`, `DEEPSEEK_API_KEY` and so on, one per provider;
+Ollama and the coding-tool providers (`claude-code`, `opencode`) need no key. In Docker, pass the
+keys with `--env-file` ([section 8](#8-docker-and-host-differences)). Restart the server after
+either change. The full provider list, model names and free tiers are in the
+[quick start, Appendix C](user-quick-start-guide.md#appendix-c--switching-llm-providers).
 
 **2. Build a baseline.** Ingest what you want, then lint, so there is something worth protecting
 and a known-good state to compare with.
