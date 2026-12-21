@@ -407,6 +407,10 @@ HTTPS. There are two ways to get it. Pick one:
 - **Synthadoc's own HTTPS** (d, or e for a lab). You give Synthadoc a certificate and key and it
   serves HTTPS itself, with no proxy.
 
+**Not sure?** If you only want to see HTTPS working, on one machine or a few you control, go to
+[e. Self-signed](#e-self-signed-labs-only): it is a short list of steps with nothing to buy or
+install. For a real team, choose by where the wiki runs:
+
 | Where the wiki runs | Choose |
 |---|---|
 | Public or cloud, you own a domain, no open port wanted | **[a. Cloudflare Tunnel](#a-cloudflare-tunnel)** |
@@ -562,15 +566,50 @@ on the host, avoids that.
 
 ### e. Self-signed (labs only)
 
+The quickest way to see HTTPS working. Every browser warns about a self-signed certificate, so do
+not use it for a team: move to (a) to (d) for that. Do these steps in order, with the server
+stopped.
+
+**1. Make a certificate and a key** (needs `openssl`; Git for Windows includes one), in a folder
+only you can read:
+
 ```bash
+mkdir -p ~/wikis/tls && cd ~/wikis/tls
 openssl req -x509 -newkey rsa:2048 -nodes -days 365 -keyout key.pem -out cert.pem \
   -subj "/CN=localhost" -addext "subjectAltName=DNS:localhost,IP:127.0.0.1"
 chmod 600 key.pem
 ```
 
-Use them as in (d). Every browser warns, and every client other than the server's own machine has
-to be given `cert.pem` to trust: `curl --cacert cert.pem https://localhost:7070/health` works; the
-Obsidian plugin and a remote CLI do not trust it. Do not use this for a team.
+To reach the wiki by another name or address, add it to `subjectAltName`, for example
+`DNS:localhost,IP:127.0.0.1,DNS:wiki.lab,IP:192.168.1.20`. In Git Bash on Windows, put
+`MSYS_NO_PATHCONV=1` in front of the `openssl` command: Git Bash otherwise rewrites `/CN=localhost`
+into a Windows path and `openssl` fails.
+
+**2. Point the wiki at them,** in `history-of-computing/.synthadoc/config.toml`. Both paths are
+absolute (on Windows, `C:/Users/<you>/wikis/tls/cert.pem` works), and `enforce` must be on:
+
+```toml
+[server]
+tls_cert = "/home/<you>/wikis/tls/cert.pem"
+tls_key  = "/home/<you>/wikis/tls/key.pem"
+# host = "0.0.0.0"          # only if other machines must connect to it
+
+[auth]
+enforce = true
+```
+
+**3. Start the server and check it:**
+
+```bash
+synthadoc serve -w history-of-computing
+curl --cacert ~/wikis/tls/cert.pem https://localhost:7070/health
+```
+
+The `curl` answer means HTTPS works. In a browser, open `https://localhost:7070/app` and accept the
+warning. The server's own machine (the CLI, `status`, `stop`) keeps working. Any other client has
+to be given `cert.pem` to trust: the Obsidian plugin and a remote CLI do not trust it, which is one
+more reason to use (a) to (d) for a team. The server's rules about the key file, TLS versions and
+renewal are the ones listed under [d](#d-built-in-https).
 
 ### Check your setup
 
