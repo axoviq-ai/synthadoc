@@ -447,24 +447,55 @@ proxy. A request for any other `Host` is refused (`403 Request refused: unknown 
 ### a. Cloudflare Tunnel
 
 Free, a real certificate, and no inbound port: `cloudflared` on the server's machine makes an
-outbound connection and Cloudflare serves the public name.
+outbound connection and Cloudflare serves the public name. A permanent tunnel needs a domain on
+Cloudflare; a quick test does not. Do these steps in order.
 
-```bash
-cloudflared tunnel --url http://127.0.0.1:7070          # quick test: prints a temporary public name
+**1. Tell the wiki its public name,** in `history-of-computing/.synthadoc/config.toml`, then restart
+the server. Keep `host = "127.0.0.1"` so the plain port is reachable only through the tunnel:
+
+```toml
+[server]
+allowed_hosts = ["wiki.example.com"]     # the public name you will use
+
+[auth]
+enforce = true
 ```
 
-For a permanent tunnel, create one in the Cloudflare dashboard, point the public hostname at
-`http://127.0.0.1:7070`, and list that hostname in `allowed_hosts`. Run `cloudflared` on the same
-host as the server (not in a separate container), so it connects over loopback.
+**2. Run the tunnel on the same machine as the server** (not in a separate container, so it connects
+over loopback).
+
+- *Quick test:* `cloudflared tunnel --url http://127.0.0.1:7070` prints a temporary public name.
+  Add that name to `allowed_hosts` and restart the server, or the wiki refuses it as an unknown host.
+- *Permanent:* create a tunnel in the Cloudflare dashboard and point the public hostname at
+  `http://127.0.0.1:7070`.
+
+**3. Check it** with [Check your setup](#check-your-setup): the sign-in audit should show visitors'
+addresses, not `127.0.0.1`. Cloudflare adds the visitor's address to `X-Forwarded-For` and sets
+`X-Forwarded-Proto`.
 
 Know that **Cloudflare terminates TLS and can read the traffic**, including passwords and page
-content. If that is not acceptable, use (b) or (d). Cloudflare adds the visitor's address to
-`X-Forwarded-For` and sets `X-Forwarded-Proto`; check that the sign-in audit shows visitors'
-addresses, not `127.0.0.1`.
+content. If that is not acceptable, use (b) or (d).
 
 ### b. Caddy and nginx
 
-**Caddy** obtains and renews a Let's Encrypt certificate by itself and sets the forwarding headers:
+For a server with a public name and ports 80 and 443 open. Use either Caddy or nginx, not both. Do
+these steps in order.
+
+**1. Tell the wiki its public name,** in `history-of-computing/.synthadoc/config.toml`, then restart
+the server. Keep `host = "127.0.0.1"` so the plain port is reachable only through the proxy:
+
+```toml
+[server]
+allowed_hosts = ["wiki.example.com"]     # every name the proxy serves the wiki under
+
+[auth]
+enforce = true
+```
+
+**2. Set up the proxy, on the same machine as the server.** Pick one.
+
+*Caddy* obtains and renews a Let's Encrypt certificate by itself and sets the forwarding headers.
+Put this in the `Caddyfile` and reload Caddy:
 
 ```
 wiki.example.com {
@@ -473,7 +504,7 @@ wiki.example.com {
 }
 ```
 
-**nginx** (with a certificate from certbot or your own):
+*nginx* (with a certificate from certbot or your own). Put this in a server file and reload nginx:
 
 ```nginx
 server {
@@ -493,14 +524,16 @@ server {
 }
 ```
 
-Both are shown as the usual configuration; they were not run for this handbook, so use
-[Check your setup](#check-your-setup) on yours. HSTS tells browsers to refuse plain HTTP for the
-name from then on; add it once HTTPS works.
+**3. Check it** with [Check your setup](#check-your-setup). Both configurations are the usual ones;
+they were not run for this handbook, so the check matters. HSTS tells browsers to refuse plain HTTP
+for the name from then on; add it once HTTPS works.
 
 ### c. A private intranet
 
 Browsers trust a certificate only when a CA they know signed it, and no one can remove a browser's
-self-signed warning from the server's side. On an intranet:
+self-signed warning from the server's side. Do these steps in order.
+
+**1. Get a certificate for the wiki's name that your machines trust.** Pick one:
 
 - **An internal CA.** Your organization's CA signs a certificate for the wiki's name; its root is
   already (or is installed) on every machine. For a small team, [`mkcert`](https://github.com/FiloSottile/mkcert)
@@ -509,15 +542,25 @@ self-signed warning from the server's side. On an intranet:
   internet: you prove you own the domain through a DNS record. Use any ACME client that supports
   your DNS provider.
 - **`tailscale serve`.** For a tailnet, it serves the wiki at `https://<machine>.<tailnet>.ts.net`
-  with a real certificate. Whether it sends the headers above depends on the version; run
-  [Check your setup](#check-your-setup).
+  with a real certificate, so for this one skip step 2. Whether it sends the forwarding headers
+  depends on the version; run [Check your setup](#check-your-setup).
 
-Then use the certificate with Caddy or nginx (b), or with built-in HTTPS (d).
+**2. Put that certificate to use.** Follow (b) with this certificate in place of Let's Encrypt
+(point `ssl_certificate` and `ssl_certificate_key`, or Caddy's `tls`, at your files), or follow
+(d) to let Synthadoc serve it directly.
+
+**3. Check it.** With a proxy, use [Check your setup](#check-your-setup); with (d), follow its check.
 
 ### d. Built-in HTTPS
 
 For a server that has a certificate its clients already trust and no proxy in front of it
-(typically one name, one machine, or a container). Add two settings under `[server]` and restart:
+(typically one name, one machine, or a container). Do these steps in order.
+
+**1. Get a certificate and key** your clients trust (from your CA, or Let's Encrypt), as two files.
+Both paths must be absolute, the key must have no passphrase, and the key must not be readable by
+every user of the machine.
+
+**2. Point the wiki at them,** in `history-of-computing/.synthadoc/config.toml`:
 
 ```toml
 [server]
@@ -528,6 +571,12 @@ host     = "0.0.0.0"                          # now safe to listen beyond loopba
 [auth]
 enforce = true                                # required
 ```
+
+**3. Restart the server and check it.** `synthadoc serve -w history-of-computing` refuses to start
+(`ERR-CFG-007`, with the fix) if anything is wrong, so a running server is a good sign. Then open
+`https://<your name>:7070/app`: the browser should show a padlock.
+
+What to know:
 
 - **Both paths are absolute**, set together, and the key has no passphrase.
 - **TLS 1.2 or later**, and for 1.2 only ECDHE suites with AES-GCM or ChaCha20-Poly1305. The port
