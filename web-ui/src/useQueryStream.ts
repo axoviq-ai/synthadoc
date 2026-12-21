@@ -4,6 +4,8 @@
 import { useState, useCallback, useEffect, useRef } from "react";
 import { streamQuery, streamCrossWikiQuery, type JobRef, type ConfirmRequestData, type ScopedEditConfirmData, type CrossWikiCallbacks } from "./api";
 
+const UNREACHABLE = "Cannot reach the Synthadoc server. Check that it is running, then try again.";
+
 export interface CrossWikiMetaCallbacks {
     onWikisQuerying?: (wikis: string[]) => void;
     onWikisResult?: (responded: string[], offline: string[]) => void;
@@ -247,10 +249,11 @@ export function useQueryStream(
             } else {
                 await streamQuery(question, sessionId, baseCallbacks, controller.signal, noCache, timeoutSeconds);
             }
-        } catch {
+        } catch (e) {
             if (!controller.signal.aborted) {
                 cancelFlush();
-                setError("Unexpected error");
+                // A request that cannot reach the server, or loses the connection, fails with a TypeError.
+                setError(e instanceof TypeError ? UNREACHABLE : "Unexpected error");
                 setMessages((prev) => prev.slice(0, -1));
                 setStreaming(false);
                 streamingRef.current = false;
