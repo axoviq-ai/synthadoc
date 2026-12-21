@@ -416,10 +416,11 @@ no proxy. Options d and e put a **proxy** in front of it, which holds the certif
 requests to Synthadoc on the same machine. Option c is about getting a certificate; you then use it
 with b or e.
 
-When it is running, confirm it: with a proxy (d, e), follow [Check your setup](#check-your-setup)
-at the end of this section; with Synthadoc's own HTTPS (a, b) the server refuses to start unless the
-certificate and key are usable, so a running server is a good sign. With b the browser shows a
-padlock; with a it warns, as it always does for a self-signed certificate.
+Whichever you choose, finish with [Check your setup](#check-your-setup) at the end of this section:
+it confirms that sign-in works over HTTPS and shows what the server recorded. With Synthadoc's own
+HTTPS (a, b) the server also refuses to start unless the certificate and key are usable, so a running
+server is a good sign. With b the browser shows a padlock; with a it warns, as it always does for a
+self-signed certificate.
 
 ### a. Self-signed
 
@@ -480,7 +481,7 @@ curl --cacert ~/wikis/tls/cert.pem https://localhost:7070/health
 
 The `curl` answer means HTTPS works. In a browser, open `https://localhost:7070/app` and accept the
 warning (or import `cert.pem` to remove it). The server's own machine (the CLI, `status`, `stop`)
-keeps working.
+keeps working. Then sign in and follow [Check your setup](#check-your-setup).
 
 **Know the limit.** The Synthadoc CLI on *another* machine trusts only publicly trusted
 certificates: it does not read the machine's trust store or `SSL_CERT_FILE`, so it cannot connect to
@@ -524,7 +525,8 @@ enforce = true                                # required
 
 **3. Restart the server and check it.** `synthadoc serve -w history-of-computing` refuses to start
 (`ERR-CFG-007`, with the fix) if anything is wrong, so a running server is a good sign. Then open
-`https://<your name>:7070/app`: the browser should show a padlock.
+`https://<your name>:7070/app`: the browser should show a padlock. Then sign in and follow
+[Check your setup](#check-your-setup).
 
 What to know:
 
@@ -592,7 +594,7 @@ self-signed warning from the server's side. Do these steps in order.
 - **Without a proxy: follow (b).** The certificate and key go in Synthadoc's `config.toml`, as
   `tls_cert` and `tls_key` (step 2 of (b)).
 
-**3. Check it.** With a proxy, use [Check your setup](#check-your-setup); with (b), follow its check.
+**3. Check it** with [Check your setup](#check-your-setup).
 
 ### How a proxy is trusted (options d and e)
 
@@ -701,7 +703,8 @@ for the name from then on; add it once HTTPS works.
 
 ### Check your setup
 
-Sign in through the public name, then ask the server who it thought you were:
+The last step for every option above. Open the web UI at the address you use, sign in, then ask the
+server what it recorded:
 
 ```bash
 synthadoc audit events -w history-of-computing -n 5 --latest
@@ -710,12 +713,22 @@ synthadoc audit events -w history-of-computing -n 5 --latest
 (`--latest` shows the newest events; without it the list starts with the oldest, so a wiki with
 more than five events would never show your sign-in.)
 
-- `signin_ok` is recorded with your **real address**, not `127.0.0.1`, when you come through a proxy
-  (d, e). If you see the proxy's address there, the proxy is not sending `X-Forwarded-For` as
-  required above, and the sign-in limit will treat every visitor as one. With Synthadoc's own HTTPS
-  (a, b) and a browser on the same machine, `127.0.0.1` is the right address.
+**For every option:**
+
+- A `signin_ok` event for your user is the newest, or close to it. A `signin_failed` event means the
+  password was wrong; no sign-in event at all means the request never reached the sign-in (see the
+  `403` below).
 - The browser's cookie for the site has the **Secure** flag (developer tools, Application,
-  Cookies). If it does not, the proxy is not sending `X-Forwarded-Proto: https`.
+  Cookies). With a proxy, if it does not, the proxy is not sending `X-Forwarded-Proto: https`.
+
+**With Synthadoc's own HTTPS (a, b):** the event's `address` is the client's: `127.0.0.1` when the
+browser is on the same machine, and the other machine's address when it is not.
+
+**With a proxy (d, e, or c with a proxy):**
+
+- The `address` is your **real address**, not `127.0.0.1`. If you see the proxy's address there, the
+  proxy is not sending `X-Forwarded-For` as required above, and the sign-in limit will treat every
+  visitor as one.
 - `403 Sign-in needs HTTPS or a connection from this machine` means the proxy's request was not
   recognised: check the three conditions under [How a proxy is trusted](#how-a-proxy-is-trusted-options-d-and-e).
 
