@@ -1199,7 +1199,7 @@ The HTTP server runs a background task that polls `jobs.db` every 2 seconds and 
 
 **Package:** `synthadoc-obsidian` (TypeScript)
 **Location:** `obsidian-plugin/` in the repo
-**Version:** 1.5.7 (tracks the main project version)
+**Version:** 1.6.0 (tracks the main project version)
 
 Each vault configures its server URL in plugin settings (default `http://localhost:7070`).
 
@@ -1283,9 +1283,16 @@ synthadoc
 ├── install <name> --target <dir> [--demo] [--domain <str>] [--port <N>]
 ├── uninstall <name>
 ├── scaffold [-w wiki]
-├── demo list
+├── list                                             — list every installed wiki
+├── use [wiki]                                       — set or show the default wiki, so -w is not needed
+├── web [-w wiki]                                    — open the web UI in the browser (the port comes from the wiki's config)
+├── demo
+│   ├── list
+│   └── sync [name]                                  — deprecated; use templates sync
 ├── templates
-│   └── list                                     — browse all demos and domain templates
+│   ├── list                                         — browse all demos and domain templates
+│   ├── sync [name] [--force]                        — refresh seeds, routing and agent files from the bundled template or demo
+│   └── set-origin <ref> [--wiki-name <name>]        — record which template or demo a wiki came from
 ├── plugin
 │   ├── install <wiki>                            — copy plugin files into <wiki>/.obsidian/plugins/synthadoc/
 │   └── upgrade                                   — upgrade plugin in all registered wikis at once
@@ -1332,6 +1339,7 @@ synthadoc
 │   ├── cost [-w wiki] [--days N] [--json]
 │   ├── queries [-w wiki] [--limit N] [--offset N] [--json]
 │   ├── events [-w wiki] [--limit N] [--offset N] [--json]
+│   ├── backfill-citations [-w wiki]                 — fill the provenance view from citations already in the pages
 │   ├── citations [-w wiki]
 │   │   ├── --broken
 │   │   ├── --source <file>
@@ -1355,21 +1363,39 @@ synthadoc
 │       #   content-health:              [--slug SLUG] | list | roll back SLUG   (v1.4.2)
 ├── retract
 │   ├── scan [-w wiki] [--slug SLUG] [--apply] [--changed-only] [--yes]
+│   ├── backfill [-w wiki] [--yes]                   — one-time: mask snapshots, citations and sidecars of pages retracted earlier
 │   └── status [-w wiki] [--json]
 ├── backup [-w wiki] [--output <dir>] [--no-sources] [--no-exports] [--no-cache]
 ├── restore <backup.zip> [--name <wiki>] [--target <dir>] [--port <N>]
 ├── cache clear [-w wiki]
 ├── cross-wiki
 │   ├── query "<question>" [--timeout N]            — fan-out query across all relevant registered wikis
+│   ├── link <coordinator> [<peer> | --all]          — let a coordinator read a peer: makes a read-only key, never shown (v1.6.0)
+│   ├── unlink <coordinator> <peer>                  — revoke that key and delete the stored copy (v1.6.0)
+│   ├── peers <coordinator>                          — list the wikis a coordinator holds a key for (v1.6.0)
 │   └── routing
 │       ├── init                                    — scaffold ~/.synthadoc/CROSS_WIKI_ROUTING.md from registry
 │       ├── show                                    — print current cross-wiki routing rules
 │       └── edit                                    — open routing file in $EDITOR
+├── user                                             — sign-in accounts; need [auth] (v1.6.0)
+│   ├── add --name <n> --role <role> [--temporary] [--password-stdin] [-w wiki]
+│   ├── list [--all] [-w wiki]
+│   ├── role <user-id|name> <role> [-w wiki]
+│   ├── passwd <user-id|name> [--temporary] [--password-stdin] [-w wiki]
+│   ├── disable <user-id|name> [-w wiki]
+│   └── enable <user-id|name> [-w wiki]
+├── key                                              — API keys (v1.6.0)
+│   ├── create --name <n> [--role <role> | --scopes read,write,operate,admin] [--expires 30d] [--quiet] [-w wiki]
+│   ├── list [--all] [-w wiki]
+│   └── revoke <key-id|name> [-w wiki]
+├── wiki
+│   └── rebind [--wiki-id <id>] [-w wiki]            — point the wiki's secrets at its folder after a move, rename or restore (v1.6.0)
 └── schedule
     ├── add --op "<cmd>" --cron "<expr>" [-w wiki]
     ├── list [-w wiki]
     ├── remove <id> [-w wiki]
     ├── apply [-w wiki]
+    ├── confirm [<id>] [-w wiki]                     — re-sign entries after a hand-edit or restore, and before turning on enforce (v1.6.0)
     ├── run --op "<cmd>" [-w wiki]
     └── history [-w wiki] [-n N]
 ```
@@ -5056,6 +5082,8 @@ Synthadoc ships an OCI image, `chenp/synthadoc`, for server deployments, shared 
 
 → Operator guide: [Docker Deployment Guide](docker-deploy.md)
 
+From v1.6.0 the image runs as any user id, keeps sign-in state in a `/state` volume (`SYNTHADOC_HOME`), and its health check reports a wiki whose sign-in storage is unusable. Running a shared wiki in a container, with sign-in, roles and HTTPS, is covered in the [authentication handbook](auth-handbook.md#8-docker-and-host-differences); what it defends against is in the [threat model](auth-threat-model.md).
+
 ---
 
 ## 43. Scoped Edit Confirm
@@ -5148,6 +5176,23 @@ Pull the new image and re-create the container; wiki data lives on the host (for
 ---
 
 ## Appendix A — Release Feature Index
+
+### v1.6.0
+
+**Main feature: a wiki you can share.** Sign-in, four roles and HTTPS turn Synthadoc from a local-first tool into a platform a team can run on an intranet, in a private cloud, or hosted for partners and vendors. Local-first stays the default: `[auth] enforce` is `false` until you turn it on. User guide: [authentication handbook](auth-handbook.md); defences and accepted limits: [threat model](auth-threat-model.md); containers: [Docker deployment guide](docker-deploy.md); walkthrough of the review step: [Quick-Start Guide, Step 18](user-quick-start-guide.md#step-18--configure-candidates-staging).
+
+- **Role-based access** — `viewer`, `contributor`, `operator`, `admin`, each a superset of the one before. Every HTTP route, MCP tool and chat action is classified by the scope it needs, and anything unclassified is refused to every role. See [Authentication (v1.6.0)](#authentication-v160).
+- **People and programs** — password accounts (`synthadoc user add | list | role | passwd | disable | enable`, Argon2id, temporary passwords, a sign-in throttle that never locks) and named API keys (`synthadoc key create | list | revoke`, with expiry and a warning before it). A loopback-only admin listener and local admin key let the CLI manage a server on its own machine; the CLI sends that key only to a server that proves it holds it.
+- **Web UI** — sign-in, account bar with role badge and menu, controls shown by role, About footer, WCAG AA contrast, a sidebar drawer on narrow windows, and a "Cannot reach the server" message in place of "Unexpected error".
+- **Built-in HTTPS** — `[server] tls_cert` and `tls_key`; TLS 1.2 or later with ECDHE and AEAD suites only; start-up checks (`ERR-CFG-007`) and an expiry warning. A TLS proxy or tunnel in front is the alternative.
+- **Cross-wiki** — per-peer read keys (`cross-wiki link | unlink | peers`), a `sensitive` wiki that refuses unlisted coordinators, and peers that serve TLS.
+- **Candidate review for teams** — promote and discard need `operator`; the audit log records who decided; a reviewer approves only the text they opened; `retract` scans staged pages; an ingest job's result reports the pages it staged. Staging is off unless you turn it on (domain-template installs turn it on).
+- **Scheduler** — entries carry their creator, scopes and an integrity tag; `schedule confirm` re-signs them after a hand-edit, a restore, or before enabling enforcement.
+- **Chat** — follows ingest, lint and scaffold jobs and posts the result; asks for the URL on a bare ingest; chat ingest is limited to URLs when sign-in is on.
+- **Source URLs** — a token or key in a URL is warned about when queued and masked wherever the URL is shown; system certificates and `SSL_CERT_FILE` are trusted; TLS, name-resolution and missing-transcript failures are reported with their cause.
+- **Docker** — the image runs as any user id, `/state` holds `SYNTHADOC_HOME`, the health check reports unusable sign-in storage and stays degraded until the admin key is loaded, `ERR-WIKI-003` explains an unwritable folder (including rootless Docker), and Podman notes. Checked on Linux with Docker (rootful and rootless) and Podman.
+- **Other** — `synthadoc wiki rebind` after a move, rename or restore; `synthadoc audit backfill-citations` and `retract backfill`; the provenance view is filled for demo pages; a new wiki's `config.toml` lists every sign-in, TLS and staging setting.
+- **Known limits** — a hostile local process that grabs the wiki's port before the server starts; Windows key-file permissions are not checked; Review shows Promote and Discard to contributors (pressing them asks for an operator); session lifetime (12 h idle, 7 days) is fixed. Details in the [threat model](auth-threat-model.md).
 
 ### v1.5.7
 
