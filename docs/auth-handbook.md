@@ -563,9 +563,20 @@ self-signed warning from the server's side. Do these steps in order.
 For a server that has a certificate its clients already trust and no proxy in front of it
 (typically one name, one machine, or a container). Do these steps in order.
 
-**1. Get a certificate and key** your clients trust (from your CA, or Let's Encrypt), as two files.
-Both paths must be absolute, the key must have no passphrase, and the key must not be readable by
-every user of the machine.
+**1. Get a certificate and its private key** (from your CA, or Let's Encrypt), as two files: the
+certificate, often `fullchain.pem`, which goes in `tls_cert`, and the private key, often
+`privkey.pem`, which goes in `tls_key`. Then check three things:
+
+- **Absolute paths** in both settings.
+- **No passphrase on the key.** The server cannot ask for one, and refuses an encrypted key.
+- **The key is private to the account that runs the server.** Own it as that user and restrict it:
+  `chmod 600 /etc/ssl/wiki/privkey.pem` (or `640` if a group that account belongs to needs to read
+  it). The server refuses to start if any other user of the machine can read or write the key. The
+  certificate is public and can stay readable by everyone (`644`).
+
+Certbot keeps `privkey.pem` readable by root only. If the server runs as another user, copy the two
+files somewhere that user owns and set the permissions above, and copy them again after each
+renewal.
 
 **2. Point the wiki at them,** in `history-of-computing/.synthadoc/config.toml`:
 
