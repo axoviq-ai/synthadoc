@@ -450,7 +450,7 @@ To reach the wiki by another name or address, add it to `subjectAltName`, for ex
 `DNS:localhost,IP:127.0.0.1,DNS:wiki.lab,IP:192.168.1.20`.
 
 **2. Point the wiki at them,** in `history-of-computing/.synthadoc/config.toml`. Both paths are
-absolute (on Windows, `C:/Users/<you>/wikis/tls/cert.pem` works), and `enforce` must be on:
+absolute, and `enforce` must be on:
 
 ```toml
 [server]
@@ -460,6 +460,15 @@ tls_key  = "/home/<you>/wikis/tls/key.pem"
 
 [auth]
 enforce = true
+```
+
+**On Windows,** a backslash starts an escape in a double-quoted TOML string, so `"C:\Users\<you>\wikis\tls\cert.pem"`
+with single backslashes is an error. Write the path in any one of these forms:
+
+```toml
+tls_cert = "C:\\Users\\<you>\\wikis\\tls\\cert.pem"     # doubled backslashes
+tls_cert = 'C:\Users\<you>\wikis\tls\cert.pem'            # single quotes: no escaping
+tls_cert = "C:/Users/<you>/wikis/tls/cert.pem"              # forward slashes
 ```
 
 **3. Start the server and check it:**
@@ -490,7 +499,7 @@ For a server that has a certificate its clients already trust and no proxy in fr
 certificate, often `fullchain.pem`, which goes in `tls_cert`, and the private key, often
 `privkey.pem`, which goes in `tls_key`. Then check three things:
 
-- **Absolute paths** in both settings.
+- **Absolute paths** in both settings (on Windows see the note in [a](#a-self-signed), step 2, about backslashes).
 - **No passphrase on the key.** The server cannot ask for one, and refuses an encrypted key.
 - **The key is private to the account that runs the server.** Own it as that user and restrict it:
   `chmod 600 /etc/ssl/wiki/privkey.pem` (or `640` if a group that account belongs to needs to read
