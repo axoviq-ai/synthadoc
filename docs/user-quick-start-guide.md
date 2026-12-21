@@ -1830,7 +1830,7 @@ synthadoc schedule remove sched-c9f3e201
 > not automatically retry — check `synthadoc schedule history` for failures and re-run
 > manually if needed.
 
-> **With sign-in on ([Step 28](#step-28--share-the-wiki-sign-in-roles-and-https)):** each schedule entry records who created it and is signed, so a hand-edited or restored schedule file is refused until the operator approves it with `synthadoc schedule confirm`. Run it once before you turn sign-in on for the first time.
+> **With sign-in on ([Step 28](#step-28--share-the-wiki-sign-in-roles-and-https)):** each schedule entry records who created it and is signed, so an entry from a hand-edited or restored schedule is skipped until you approve it with `synthadoc schedule confirm`. Run it once before you turn sign-in on for the first time. The [handbook](auth-handbook.md) has the details.
 
 ---
 

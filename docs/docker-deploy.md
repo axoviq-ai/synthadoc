@@ -26,6 +26,10 @@
 > **Changes in v1.6.0.** Each is also marked **🆕 v1.6.0** where it appears:
 >
 > - [`SYNTHADOC_HOME`: keep keys and state across container recreates](#v160-synthadoc-home), and the `/state` mount point that now ships in the image.
+> - [Run as any user id](#d-file-permissions-on-linux-hosts), with a message that names the folder and the fix when the wiki folder is not writable (`ERR-WIKI-003`), including rootless Docker and Podman.
+> - [Health check](#health-check) that reports a wiki whose sign-in storage is unusable, and follows `tls_cert` when the server serves HTTPS.
+> - [HTTPS without a proxy](#f-security) (`[server] tls_cert` and `tls_key`), and [sign-in and roles](#users-and-api-keys-sign-in-on) for a shared wiki.
+> - A [shared-host note](#who-else-on-a-shared-linux-host-can-see-the-wiki): what other accounts on a Linux host can read, and how to close it.
 
 ---
 
@@ -501,6 +505,20 @@ docker exec history-of-computing synthadoc schedule add --op "lint run" --cron "
 docker exec history-of-computing synthadoc schedule apply
 ```
 
+### Users and API keys (sign-in on)
+
+With `[auth] enforce = true`, create people and keys inside the container. Use `-it` for commands that ask for a password, so what you type is hidden, and plain `docker exec` (no `--user`) so the command runs as the user the server runs as:
+
+```bash
+docker exec -it history-of-computing synthadoc user add --name dan --role admin
+docker exec -it history-of-computing synthadoc user passwd alice --temporary
+docker exec history-of-computing synthadoc key create --name ci-ingest --role contributor --expires 90d
+docker exec history-of-computing synthadoc user list
+docker exec history-of-computing synthadoc key list
+```
+
+Turning enforcement on, where the keys live (`/state`) and the roles are in the [authentication handbook](auth-handbook.md#8-docker-and-host-differences); the same steps on a host are in [Step 28 of the quick start](user-quick-start-guide.md#step-28--share-the-wiki-sign-in-roles-and-https).
+
 ### Monitoring and audit
 
 ```bash
@@ -560,7 +578,7 @@ No change to how MCP is configured — just substitute the host port for whateve
 
 ### Team deployments
 
-On a shared server, the Web UI (`http://<server>:<port>/app`) becomes the primary interface for teammates who don't have Obsidian set up locally. The wiki owner can still use Obsidian locally by mounting the same wiki folder and pointing the plugin at the remote server URL.
+On a shared server, the Web UI (`http://<server>:<port>/app`) becomes the primary interface for teammates who don't have Obsidian set up locally. The wiki owner can still use Obsidian locally by mounting the same wiki folder and pointing the plugin at the remote server URL. Before teammates, partners or vendors use it, turn on sign-in and roles (see [Users and API keys](#users-and-api-keys-sign-in-on) and the [authentication handbook](auth-handbook.md)), and decide who reviews new pages: the web UI's **Review** tab stays empty until a [staging policy](user-quick-start-guide.md#step-18--configure-candidates-staging) is set.
 
 ---
 

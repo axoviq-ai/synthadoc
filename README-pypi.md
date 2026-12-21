@@ -920,6 +920,11 @@ synthadoc status --all
 synthadoc cross-wiki routing init    # generate from registry, then edit
 synthadoc cross-wiki routing show    # print current contents
 synthadoc cross-wiki routing edit    # open in $EDITOR
+
+# With sign-in on: let a coordinator read a peer (a read-only key, never shown)
+synthadoc cross-wiki link my-wiki ai-research   # or: link my-wiki --all
+synthadoc cross-wiki peers my-wiki              # wikis my-wiki holds a key for
+synthadoc cross-wiki unlink my-wiki ai-research # revoke the key and delete the stored copy
 ```
 
 Citations in cross-wiki answers use the format `[[wiki-name::PageTitle]]`. In the web UI these render as two-part pills; clicking opens the page in that wiki's server. When a target wiki is offline, an amber warning appears and the answer is synthesised from the available wikis only.
@@ -1053,6 +1058,9 @@ synthadoc retract scan --apply --yes -w my-wiki
 # Show recent scan history from the audit log
 synthadoc retract status -w my-wiki
 synthadoc retract status --json -w my-wiki
+
+# One-time pass: also mask snapshots, citations and sidecars of pages retracted before this command existed
+synthadoc retract backfill -w my-wiki
 ```
 
 → Full walkthrough: [Quick-Start Guide — Step 27](https://github.com/axoviq-ai/synthadoc/blob/main/docs/user-quick-start-guide.md#step-27--scan-and-retract-sensitive-data)
@@ -1171,6 +1179,9 @@ synthadoc audit events -w my-wiki                      # last 100 events (shows 
 synthadoc audit events -n 100 --offset 100 -w my-wiki  # page 2 (events 101-200)
 synthadoc audit events --json -w my-wiki               # raw JSON for scripting
 
+# Fill the provenance view from citations already in the pages (demos, imported wikis)
+synthadoc audit backfill-citations -w my-wiki
+
 # Claim citations: source-line provenance for every annotated claim
 synthadoc audit citations -w my-wiki                    # all citations (last 50)
 synthadoc audit citations --page alan-turing -w my-wiki # citations for one page
@@ -1214,6 +1225,9 @@ synthadoc schedule list -w my-wiki
 
 # Remove a scheduled job
 synthadoc schedule remove <id> -w my-wiki
+
+# Approve the schedule file again after a hand-edit or a restore, and before turning on sign-in for the first time
+synthadoc schedule confirm -w my-wiki
 
 # Run a scheduled operation immediately and record the result in the audit trail
 synthadoc schedule run --op "lint run" -w my-wiki
@@ -1290,6 +1304,31 @@ synthadoc candidates discard my-page-slug -w my-wiki
 # Discard all candidates
 synthadoc candidates discard --all -w my-wiki
 ```
+
+### Sharing a wiki: users, keys and sign-in
+
+For a team or a hosted wiki. Sign-in is off until `[auth] enforce = true`; the [authentication handbook](https://github.com/axoviq-ai/synthadoc/blob/main/docs/auth-handbook.md) has the full setup in order, and [Step 28 of the quick start](https://github.com/axoviq-ai/synthadoc/blob/main/docs/user-quick-start-guide.md#step-28--share-the-wiki-sign-in-roles-and-https) is the short walkthrough.
+
+```bash
+# Users (roles: viewer, contributor, operator, admin); the password is asked for twice, hidden
+synthadoc user add --name dan --role admin -w my-wiki
+synthadoc user add --name alice --role contributor --temporary -w my-wiki   # alice must choose her own
+synthadoc user list [--all] -w my-wiki
+synthadoc user role alice operator -w my-wiki
+synthadoc user passwd alice --temporary -w my-wiki     # also how a lost password is recovered
+synthadoc user disable alice -w my-wiki                # history is kept
+synthadoc user enable alice -w my-wiki
+
+# API keys for scripts, CI and MCP clients (the key is shown once)
+synthadoc key create --name ci-ingest --role contributor --expires 90d -w my-wiki
+synthadoc key list [--all] -w my-wiki
+synthadoc key revoke ci-ingest -w my-wiki
+
+# After moving, renaming or restoring a wiki folder: point its secrets at the new place
+synthadoc wiki rebind -w my-wiki
+```
+
+In Docker, run these as `docker exec -it <container> synthadoc ...`: [Docker guide](https://github.com/axoviq-ai/synthadoc/blob/main/docs/docker-deploy.md#users-and-api-keys-sign-in-on).
 
 ### Context packs
 
