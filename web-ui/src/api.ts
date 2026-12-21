@@ -307,7 +307,7 @@ export async function getRegistry(): Promise<RegistryData> {
 
 export interface CrossWikiCallbacks extends StreamCallbacks {
     onWikisQuerying?: (wikis: string[]) => void;
-    onWikisResult?: (responded: string[], offline: string[]) => void;
+    onWikisResult?: (responded: string[], offline: string[], unlinked: string[]) => void;
     onCrossWikiSkipped?: (reason: string) => void;
 }
 
@@ -364,7 +364,7 @@ export async function streamCrossWikiQuery(
 
 // dispatchCrossWiki handles ONLY the two new cross-wiki events.
 // Everything else is delegated to the existing exported `dispatch` — no duplication.
-function dispatchCrossWiki(event: string, data: Record<string, unknown>, cb: CrossWikiCallbacks) {
+export function dispatchCrossWiki(event: string, data: Record<string, unknown>, cb: CrossWikiCallbacks) {
     switch (event) {
         case "wikis_querying":
             cb.onWikisQuerying?.(Array.isArray(data.wikis) ? data.wikis as string[] : []);
@@ -373,6 +373,8 @@ function dispatchCrossWiki(event: string, data: Record<string, unknown>, cb: Cro
             cb.onWikisResult?.(
                 Array.isArray(data.responded) ? data.responded as string[] : [],
                 Array.isArray(data.offline) ? data.offline as string[] : [],
+                // Absent from a server older than 1.6.0.
+                Array.isArray(data.unlinked) ? data.unlinked as string[] : [],
             );
             break;
         case "done": {

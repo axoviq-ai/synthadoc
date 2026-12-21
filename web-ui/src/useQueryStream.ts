@@ -8,7 +8,7 @@ const UNREACHABLE = "Cannot reach the Synthadoc server. Check that it is running
 
 export interface CrossWikiMetaCallbacks {
     onWikisQuerying?: (wikis: string[]) => void;
-    onWikisResult?: (responded: string[], offline: string[]) => void;
+    onWikisResult?: (responded: string[], offline: string[], unlinked: string[]) => void;
     onCrossWikiSkipped?: (reason: string) => void;
 }
 
@@ -235,8 +235,8 @@ export function useQueryStream(
                     onWikisQuerying: (wikis) => {
                         if (!controller.signal.aborted) crossWikiMetaRef.current?.onWikisQuerying?.(wikis);
                     },
-                    onWikisResult: (responded, offline) => {
-                        if (!controller.signal.aborted) crossWikiMetaRef.current?.onWikisResult?.(responded, offline);
+                    onWikisResult: (responded, offline, unlinked) => {
+                        if (!controller.signal.aborted) crossWikiMetaRef.current?.onWikisResult?.(responded, offline, unlinked);
                     },
                     onCrossWikiSkipped: (reason) => {
                         if (!controller.signal.aborted) {
