@@ -1840,6 +1840,8 @@ into named topic branches so queries only search the most relevant slice — red
 improving retrieval precision, and significantly cutting search latency on large wikis (see
 [Appendix H](#appendix-h--bm25-routing-performance-benchmarks) for measured results).
 
+Routing is a file, not a switch: it exists once `ROUTING.md` is created, which template installs do for you and other installs do with the command below after the first ingests. Each question then costs one small extra model call to pick the branches, so it pays off on larger wikis and adds little on a small one. With sign-in on, changing it needs the `admin` role.
+
 ![ROUTING.md scoped query flow](png/synthadoc-routing.png)
 
 ### Generate ROUTING.md from your current index
@@ -1915,6 +1917,8 @@ New pages created by ingest are auto-placed into the most appropriate branch.
 
 By default, every ingested source that produces a new page writes it directly to `wiki/`.
 **Candidates staging** lets you review new pages before they influence queries and lint.
+
+Installs from a domain template (`--template`) turn staging on for you (`staging_policy = all`); a plain install or a demo does not. Until pages are staged, the web UI's **Review** tab is empty, which is not an error. For a wiki that several people write to, turn staging on before you share it: `threshold` with `--min-confidence medium` holds only low-confidence pages, and `all` holds every new page. With sign-in on, changing the policy needs the `admin` role, and promoting or discarding needs `operator`.
 
 ### Enable staging
 
