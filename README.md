@@ -491,7 +491,6 @@ Synthadoc defaults to **Gemini Flash** — free tier, no credit card, 1 million 
 | Provider         | Free tier                                                 | Vision          | Get key                                                                                                                             |
 | ---------------- | --------------------------------------------------------- | --------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
 | **Gemini Flash** | Yes — 15 RPM / 1M tokens/day, no credit card             | Yes             | [aistudio.google.com](https://aistudio.google.com/app/apikey)                                                                       |
-| Groq             | Yes — rate-limited                                       | No              | [console.groq.com](https://console.groq.com/keys)                                                                                   |
 | Ollama           | Yes — runs locally, no key (**the local LLM needs a GPU**) | Model-dependent | [ollama.com](https://ollama.com)                                                                                                    |
 | Qwen             | Yes — 1M free tokens (90-day trial), then paid DashScope | Model-dependent | [bailian.console.aliyun.com](https://bailian.console.aliyun.com/)                                                                   |
 | MiniMax          | No — pay-per-token                                       | Yes             | [platform.minimax.io](https://platform.minimax.io/)                                                                                 |
@@ -509,7 +508,6 @@ Synthadoc defaults to **Gemini Flash** — free tier, no credit card, 1 million 
 ```bash
 # macOS / Linux — add to ~/.bashrc or ~/.zshrc to persist
 export GEMINI_API_KEY=AIza…          # default — free tier, 1M tokens/day
-export GROQ_API_KEY=gsk_…            # alternative free tier — 100K tokens/day
 export ANTHROPIC_API_KEY=sk-ant-…    # paid — highest quality
 export OPENAI_API_KEY=sk-…           # paid
 export MINIMAX_API_KEY=…             # paid — text rates (image support)
@@ -520,7 +518,6 @@ export TAVILY_API_KEY=tvly-…         # web search (optional)
 
 # Windows cmd — current session only
 set GEMINI_API_KEY=AIza…
-set GROQ_API_KEY=gsk_…
 set ANTHROPIC_API_KEY=sk-ant-…
 set OPENAI_API_KEY=sk-…
 set MINIMAX_API_KEY=…

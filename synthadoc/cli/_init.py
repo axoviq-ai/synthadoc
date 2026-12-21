@@ -285,7 +285,6 @@ default = {{ provider = "gemini", model = "gemini-2.5-flash-lite" }}
 # default = {{ provider = "anthropic", model = "claude-haiku-5-5" }}
 # default = {{ provider = "anthropic", model = "claude-sonnet-5-5", effort = "low" }}
 # default = {{ provider = "minimax", model = "MiniMax-M3", thinking = "disabled" }}
-# default = {{ provider = "groq", model = "openai/gpt-oss-20b" }}
 # default = {{ provider = "deepseek", model = "deepseek-flash", thinking = "disabled" }}
 # default = {{ provider = "qwen", model = "qwen3.8-flash", thinking = "disabled" }}
 # default = {{ provider = "kimi", model = "kimi-k3", thinking = "disabled" }}
@@ -296,7 +295,7 @@ default = {{ provider = "gemini", model = "gemini-2.5-flash-lite" }}
 # default = {{ provider = "opencode", model = "opencode/big-pickle" }}
 
 # A different model for one task: ingest, query, lint, adversarial, skill or workflow.
-# lint = {{ provider = "groq", model = "openai/gpt-oss-20b" }}
+# lint = {{ provider = "anthropic", model = "claude-haiku-5-5" }}
 
 # Seconds allowed for one model call. 0 = no limit from Synthadoc.
 # Set e.g. 90 to fail fast when a model hangs.
