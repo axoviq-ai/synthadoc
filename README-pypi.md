@@ -40,7 +40,7 @@
 
 **An LLM wiki you can trust and operate: compiled at ingest, cited to the source line, governed by an audit trail and spend limits, and kept accurate by agentic maintenance. Built for solo users and enterprises alike.**
 
-> Built for individuals, small teams, and large organizations who need a knowledge base that stays accurate as documents accumulate.
+> Built for individuals, small teams, and large organizations who need a knowledge base that stays accurate as documents accumulate. From v1.6.0 a team can share it behind sign-in, roles and HTTPS: [see how](#share-it-with-your-team).
 
 **Documentation, FAQ and articles:** https://axoviq.com/resources/synthadoc
 
@@ -65,6 +65,37 @@ Compiling documents into a wiki is the starting point. What decides whether you 
 | **Sign-in, roles and HTTPS** | Opt-in sign-in for a shared wiki: four roles (viewer, contributor, operator, admin), passwords and API keys, a loopback-only admin key, and built-in HTTPS or a proxy | [Authentication handbook](https://github.com/axoviq-ai/synthadoc/blob/main/docs/auth-handbook.md), [threat model](https://github.com/axoviq-ai/synthadoc/blob/main/docs/auth-threat-model.md) |
 
 For the capability-by-capability comparison with typical RAG, NotebookLM and Notion AI, see [Why Synthadoc?](#why-synthadoc).
+
+<a name="share-it-with-your-team"></a>
+
+## Share It with Your Team: Sign-in, Roles and HTTPS
+
+**New in v1.6.0.** Synthadoc started as a local-first tool for one person. It is now also a knowledge platform that a team or an organization can share, with the access control, encryption and deployment options that sharing needs. Local-first is still the default: nothing changes until you turn sign-in on with one line, `[auth] enforce = true`.
+
+| Use case | What it looks like |
+| --- | --- |
+| **A team or department on a private network** | One server on the intranet or in a private cloud. Colleagues sign in from the web UI, the CLI or Obsidian, each with the role that fits their job. The wiki, its sources and its audit trail stay inside the organization |
+| **Domain knowledge hosted for partners, vendors and customers** | One wiki on a cloud server, private or public, that outside parties reach over HTTPS. Give each person an account with the lowest role that does their work: a vendor asks questions (viewer), a partner adds sources that your team reviews (contributor) |
+| **Automation and AI clients** | CI jobs, scripts and MCP clients such as Claude use API keys, one per client, that can be revoked at any time |
+
+**What you get**
+
+- **Role-based access.** Four roles, each a superset of the one before: *viewer* (ask and read), *contributor* (also ingest sources), *operator* (also run maintenance and promote or discard staged pages) and *admin* (also users, keys, audit log, costs and policies). Every API route, MCP tool and chat action is checked against the caller's role, and anything not classified is refused.
+- **Sign-in for people, keys for programs.** Password accounts with temporary passwords that must be changed at first use and a sign-in throttle that slows guessing without locking anyone out. Named API keys with an expiry, a warning before they run out, and instant revocation.
+- **Review before publication.** With a staging policy, new pages wait for an operator to promote or discard them, and the audit log records who decided. A reviewer approves only the text they opened.
+- **Encrypted in transit.** Built-in HTTPS from a certificate and key in `config.toml` (TLS 1.2 or later, modern cipher suites only), or your own reverse proxy or tunnel.
+- **Docker ready.** The image runs as any user id, keeps its state in a volume, and its health check reports a wiki whose sign-in storage is unusable. Checked on Linux with Docker (rootful and rootless) and Podman.
+- **Accountability.** The audit log names who did what. Keys and passwords never appear in logs, and secrets in source URLs are masked wherever they are shown.
+- **Cross-wiki with limits.** Per-peer keys for cross-wiki queries, and a *sensitive* wiki refuses reads from coordinators you have not allowed.
+
+```bash
+synthadoc user add --name dan --role admin -w my-wiki        # first admin; the password is asked twice
+synthadoc stop -w my-wiki                                    # stop, then set  [auth] enforce = true
+synthadoc serve -w my-wiki                                   # sign-in is now required
+synthadoc key create --name ci-ingest --role contributor --expires 90d -w my-wiki
+```
+
+Start with the [authentication handbook](https://github.com/axoviq-ai/synthadoc/blob/main/docs/auth-handbook.md) (concepts, roles, setup in order, TLS, Docker, operating it, upgrading from 1.5.x), then the [threat model](https://github.com/axoviq-ai/synthadoc/blob/main/docs/auth-threat-model.md) for what it protects against and the limits we accept. For containers, see [Docker deployment](https://github.com/axoviq-ai/synthadoc/blob/main/docs/docker-deploy.md).
 
 ---
 
@@ -98,6 +129,7 @@ For the capability-by-capability comparison with typical RAG, NotebookLM and Not
 
 ## Table of Contents
 
+- [Share It with Your Team](#share-it-with-your-team)
 - [Who Is It For?](#who-is-it-for)
 - [Inspiration and Vision](#inspiration-and-vision)
 - [Problems Addressed](#problems-addressed)
