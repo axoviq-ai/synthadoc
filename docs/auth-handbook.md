@@ -551,8 +551,10 @@ What to know:
 - **Edit TLS settings with the server stopped.** Commands that look at several wikis (`status
   --all`, `serve --all`) take the scheme from the config file, so editing it while the server runs
   makes them look for the old one.
-- **`synthadoc web`** prints the address instead of opening a browser, because the certificate does
-  not name `127.0.0.1`. Open the public name.
+- **`synthadoc web`** does not open a browser, because the certificate does not name `127.0.0.1` and
+  the browser would warn about the name. It prints the form to use: open the name on the
+  certificate yourself, for example `https://localhost:7080/app` for a self-signed lab certificate,
+  or `https://wiki.example.com/app` for a real name.
 
 **Docker.** Mount the certificate and key read-only and publish the port on the address your
 clients use; `allow_plain_http` is not needed. The image's health check follows `tls_cert`. See
