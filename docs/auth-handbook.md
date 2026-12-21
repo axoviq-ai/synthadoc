@@ -430,21 +430,24 @@ small internal team whose machines you can set up. For many users, or people you
 later option. Do these steps in order, with the server stopped.
 
 **1. Make a certificate and a key** (needs `openssl`; Git for Windows includes one), in a folder
-only you can read. The one `openssl` command writes **both files**: `key.pem`, the private key
-(`-keyout`), and `cert.pem`, the certificate (`-out`):
+only you can read. When it succeeds, the one `openssl` command writes **both files**: `key.pem`,
+the private key (`-keyout`), and `cert.pem`, the certificate (`-out`):
 
 ```bash
 mkdir -p ~/wikis/tls && cd ~/wikis/tls
-openssl req -x509 -newkey rsa:2048 -nodes -days 365 -keyout key.pem -out cert.pem \
+MSYS_NO_PATHCONV=1 openssl req -x509 -newkey rsa:2048 -nodes -days 365 -keyout key.pem -out cert.pem \
   -subj "/CN=localhost" -addext "subjectAltName=DNS:localhost,IP:127.0.0.1"
 chmod 600 key.pem
-ls                          # shows cert.pem and key.pem
+ls                          # must show both cert.pem and key.pem
 ```
 
+The `MSYS_NO_PATHCONV=1` at the start is for Git Bash on Windows, which otherwise rewrites
+`/CN=localhost` into a Windows path (`C:/Program Files/Git/CN=localhost`); `openssl` then fails
+after writing only `key.pem`. It does no harm on Linux or macOS. If `ls` shows only `key.pem`,
+delete it and run the command again.
+
 To reach the wiki by another name or address, add it to `subjectAltName`, for example
-`DNS:localhost,IP:127.0.0.1,DNS:wiki.lab,IP:192.168.1.20`. In Git Bash on Windows, put
-`MSYS_NO_PATHCONV=1` in front of the `openssl` command: Git Bash otherwise rewrites `/CN=localhost`
-into a Windows path and `openssl` fails.
+`DNS:localhost,IP:127.0.0.1,DNS:wiki.lab,IP:192.168.1.20`.
 
 **2. Point the wiki at them,** in `history-of-computing/.synthadoc/config.toml`. Both paths are
 absolute (on Windows, `C:/Users/<you>/wikis/tls/cert.pem` works), and `enforce` must be on:
