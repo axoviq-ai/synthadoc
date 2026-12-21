@@ -3677,8 +3677,8 @@ Four roles, each able to do what the one before can:
 |---|---|
 | **viewer** | ask questions, read pages and reports |
 | **contributor** | also ingest sources, and read staged pages |
-| **operator** | also run lint and the maintenance workflows, promote or discard staged pages |
-| **admin** | also manage users and keys, read the audit log and costs, change staging and routing |
+| **operator** | also run lint and the maintenance workflows, promote or discard staged pages, see the schedule and its history |
+| **admin** | also manage users and keys, read the audit log and costs, change staging and routing, add scheduled jobs |
 
 Create the first admin, then turn enforcement on (stop the server first, edit the file, then start it):
 
