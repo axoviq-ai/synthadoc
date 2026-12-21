@@ -207,9 +207,22 @@ synthadoc ingest <source> -w history-of-computing
 synthadoc lint run -w history-of-computing
 ```
 
-**3. Decide staging and routing.** Who reviews new pages (`synthadoc staging policy`), and which
-questions go where (`synthadoc routing`). Both need `admin` once enforcement is on, so settle
-them now.
+**3. Decide staging and routing.** Who reviews new pages, and which questions go where. Both need
+`admin` once enforcement is on, so settle them now.
+
+```bash
+synthadoc staging policy threshold --min-confidence medium -w history-of-computing   # low-confidence pages wait for an operator
+synthadoc routing init -w history-of-computing                                       # groups pages into topic branches
+```
+
+*Staging* decides which new pages wait in `wiki/candidates/` for an operator to promote or discard.
+`all` holds every new page, `threshold` holds those below a confidence, `off` publishes at once (a
+template install starts at `all`, a plain install or demo at `off`, and the **Review** tab stays
+empty until pages are held). The options and the review steps are in the
+[quick start, Step 18](user-quick-start-guide.md#step-18--configure-candidates-staging). *Routing* narrows each question to the
+most relevant branch of the wiki, at the cost of one small extra model call per question; it is a
+`ROUTING.md` file, and it exists once you create it. How to build and tune it is in the
+[quick start, Step 17](user-quick-start-guide.md#step-17--set-up-routingmd--scoped-search).
 
 **4. If you use cross-wiki,** decide it now ([section 7](#7-cross-wiki)): which wikis may read which, and
 whether any wiki is `sensitive`.
