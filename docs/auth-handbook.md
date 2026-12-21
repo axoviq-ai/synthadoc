@@ -559,8 +559,9 @@ What to know:
   or `https://wiki.example.com/app` for a real name.
 
 **Docker.** Mount the certificate and key read-only and publish the port on the address your
-clients use; `allow_plain_http` is not needed. The image's health check follows `tls_cert`. See
-[HTTPS without a proxy](docker-deploy.md#f-security).
+clients use; `allow_plain_http` is not needed. The image's health check follows `tls_cert`. The
+steps, with the commands, are in the Docker guide:
+[Step 6, share it with a team](docker-deploy.md#step-6--share-it-with-a-team-sign-in-and-https-optional).
 
 Why not a proxy inside a container? A proxy in another container connects from the container
 network, not from loopback, so Synthadoc ignores its `X-Forwarded-Proto` and refuses sign-in unless
@@ -774,7 +775,8 @@ synthadoc cross-wiki unlink research   history-of-computing   # revoke it
 | The local admin key file | Owned by you | Owned by the user the container runs as: uid 1000 by default, or the `--user` you gave `docker run` |
 | Running as another user | n/a | `docker exec` with no `--user` runs as the user the container was started with, which is right. Naming a different one, such as root, fails the owner check on the secret folder, by design; the error names both users. Under rootless Docker the container runs as root inside (`--user 0:0`), so `docker exec --user 0` is correct there. When you do name one, give both ids: `--user $(id -u):$(id -g)` |
 
-Example (details in the [Docker guide](docker-deploy.md)):
+Example (details in the [Docker guide](docker-deploy.md); for HTTPS, follow its
+[Step 6](docker-deploy.md#step-6--share-it-with-a-team-sign-in-and-https-optional)):
 
 ```bash
 docker run -d --name history-of-computing \

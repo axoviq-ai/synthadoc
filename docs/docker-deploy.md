@@ -28,7 +28,7 @@
 > - [`SYNTHADOC_HOME`: keep keys and state across container recreates](#v160-synthadoc-home), and the `/state` mount point that now ships in the image.
 > - [Run as any user id](#d-file-permissions-on-linux-hosts), with a message that names the folder and the fix when the wiki folder is not writable (`ERR-WIKI-003`), including rootless Docker and Podman.
 > - [Health check](#health-check) that reports a wiki whose sign-in storage is unusable, and follows `tls_cert` when the server serves HTTPS.
-> - [HTTPS without a proxy](#f-security) (`[server] tls_cert` and `tls_key`), and [sign-in and roles](#users-and-api-keys-sign-in-on) for a shared wiki.
+> - [HTTPS without a proxy](#f-security) (`[server] tls_cert` and `tls_key`), and [sign-in and roles](#users-and-api-keys-sign-in-on) for a shared wiki; [Step 6](#step-6--share-it-with-a-team-sign-in-and-https-optional) puts them together for a team.
 > - A [shared-host note](#who-else-on-a-shared-linux-host-can-see-the-wiki): what other accounts on a Linux host can read, and how to close it.
 
 ---
@@ -316,6 +316,62 @@ http://localhost:7070/app
 ```
 
 **Verify Obsidian:** open the `history-of-computing` vault in Obsidian (the same folder you installed in Step 2) and click the **bookmark icon** in the left navigator. The plugin connects to `localhost:7070` — the same address it used before Docker, so no settings change is needed.
+
+---
+
+### Step 6 — Share it with a team: sign-in and HTTPS (optional)
+
+For a wiki several people use. A wiki only you use needs none of this. The roles, the ways to get a certificate and the checks are in the [authentication handbook](auth-handbook.md); this step is only what is different in Docker. The commands are for Linux and macOS; on Windows write the paths and line breaks as in [Step 4](#step-4--start-the-container).
+
+**1. Get a certificate and key onto the host,** for example `~/wikis/tls/cert.pem` and `~/wikis/tls/key.pem`. The handbook has the options, from a [self-signed certificate](auth-handbook.md#a-self-signed) to an [internal CA](auth-handbook.md#c-an-internal-ca-or-mkcert). The server in the container runs as uid 1000, and refuses a key that other users can read, so on Linux:
+
+```bash
+sudo chown 1000 ~/wikis/tls/key.pem && chmod 400 ~/wikis/tls/key.pem
+```
+
+**2. Create the first admin.** Re-create the container with a state volume, so users and keys survive restarts, and with the certificates mounted read-only. It is still reachable from this machine only. Your wiki folder is not affected.
+
+```bash
+docker rm -f history-of-computing
+docker run -d --name history-of-computing \
+  -v ~/wikis/history-of-computing:/wiki \
+  -v ~/wikis/tls:/certs:ro \
+  -v synthadoc-state:/state -e SYNTHADOC_HOME=/state \
+  -p 127.0.0.1:7070:7070 \
+  --env-file ~/wikis/.env \
+  chenp/synthadoc:latest
+
+docker exec -it history-of-computing synthadoc user add --name dan --role admin
+```
+
+**3. Turn on sign-in and HTTPS.** Stop the container:
+
+```bash
+docker stop history-of-computing
+```
+
+then edit the wiki's config **on the host**, `~/wikis/history-of-computing/.synthadoc/config.toml`. The certificate paths are the paths **inside the container**:
+
+```toml
+[server]
+tls_cert = "/certs/cert.pem"
+tls_key  = "/certs/key.pem"
+
+[auth]
+enforce = true
+```
+
+**4. Start it again on the address your team reaches.** A published port cannot be changed on an existing container, so remove it and run it again with the same command as in step 2, with the port line changed to publish beyond this machine (`0.0.0.0:7070:7070`, or `0.0.0.0:443:7070` for the standard HTTPS port). `SYNTHADOC_ALLOW_PLAIN_HTTP` is not needed: the server speaks HTTPS itself. If the server refuses the key as readable by every user, which can happen when the files come from a Windows or macOS host, pass the files as [Docker secrets](#f-security) instead; those are accepted as mounted.
+
+**5. Check it.** Open `https://<your name>:7070/app` and sign in, then:
+
+```bash
+docker exec history-of-computing synthadoc audit events -n 5 --latest
+```
+
+You should see your `signin_ok`. The handbook's [Check your setup](auth-handbook.md#check-your-setup) says what else to look at.
+
+**Renewing the certificate.** Replace the two files on the host, then `docker restart history-of-computing`: the certificate is read only when the server starts. To change the certificate or key paths, edit `config.toml` the same way and restart.
 
 ---
 
