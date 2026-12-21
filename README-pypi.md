@@ -664,7 +664,7 @@ synthadoc jobs list                            # watch progress
 
 ### 4. Review and promote candidates
 
-Template installs stage every new page in `candidates/` for review before it enters the wiki. Promote what belongs, discard what doesn't:
+Template installs (`--template`) stage every new page in `candidates/` for review before it enters the wiki. Other installs, including the demos, write new pages straight into the wiki, so the web UI's **Review** tab stays empty until you turn review on, for example `synthadoc staging policy threshold --min-confidence medium` (only low-confidence pages wait) or `synthadoc staging policy all`. For a wiki several people write to, turn it on before you share it. Promote what belongs, discard what doesn't:
 
 ```bash
 synthadoc candidates list
