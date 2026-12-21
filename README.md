@@ -95,6 +95,8 @@ synthadoc serve -w my-wiki                                   # web UI now asks f
 synthadoc key create --name ci-ingest --role contributor --expires 90d -w my-wiki
 ```
 
+**Working on your own?** Leave `[auth] enforce` off, which is the default. Synthadoc stays local-first, with no accounts, roles or sign-in, exactly as before.
+
 Start with the [authentication handbook](docs/auth-handbook.md) (concepts, roles, setup in order, TLS, Docker, operating it, upgrading from 1.5.x), then the [threat model](docs/auth-threat-model.md) for what it protects against and the limits we accept. For containers, see [Docker deployment](docs/docker-deploy.md).
 
 ---
