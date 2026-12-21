@@ -3726,8 +3726,12 @@ ready to build a wiki for your own domain:
 
 Key differences from the demo:
 
-- `synthadoc install <name> --target <dir> --domain "<your domain>"` generates LLM
-  scaffold for your domain at install time (index categories, AGENTS.md, CLAUDE.md, GEMINI.md, purpose.md)
+- **Start from a template** (30 across 9 categories): `synthadoc templates list`, then
+  `synthadoc install <name> --target <dir> --template <category/template>`. You get starter pages and
+  domain guidelines, a `ROUTING.md`, folders to drop sources into, review-before-publish turned on, and a
+  `seeds.md` with ready-to-run ingest commands: open it first.
+- **No template fits?** `synthadoc install <name> --target <dir> --domain "<your domain>"` has the LLM
+  generate the scaffold for your domain at install time (index categories, AGENTS.md, CLAUDE.md, GEMINI.md, purpose.md)
 - Drop your own source files into `raw_sources/` and run batch ingest
 - Use web search to fill knowledge gaps as your wiki grows
 - Schedule nightly ingests and weekly scaffold refresh to keep it current automatically

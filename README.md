@@ -656,7 +656,7 @@ synthadoc install my-wiki --target ~/wikis --domain "Your domain description"
 
 ### 2. Configure your LLM provider and start the server
 
-Open `~/.wikis/my-market-wiki/.synthadoc/config.toml` and set your LLM provider, then start:
+Open `~/wikis/my-market-wiki/.synthadoc/config.toml` and set your LLM provider, then start:
 
 ```bash
 synthadoc serve
