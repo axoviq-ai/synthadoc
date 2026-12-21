@@ -595,32 +595,35 @@ The **History of Computing** demo includes 13 pre-built pages, raw source files 
 The guide covers:
 
 1. Verify the demo server started (banner, health check)
-2. Install the Synthadoc plugin (auto-installs Dataview) and open the vault
-3. Review wiki structure and key files (index, purpose, AGENTS.md, dashboard)
-4. Query the pre-built wiki — including knowledge gap detection
-5. Batch ingest all demo source files
-6. Run lint — auto-promote clean pages to active
-7. Manage page lifecycle — 5-state machine (draft → active → stale/contradicted/archived), manual transitions, immutable audit trail
-8. Resolve a contradiction
-9. Fix an orphan page
-10. Run the adversarial lint pass — flag overstated claims across all pages
-11. Web search ingestion with automatic decomposition
-12. Ingest a YouTube video
-13. Enrich the wiki with scaffold (regenerate/update index, purpose, AGENTS.md)
-14. Audit features (token cost, history, events)
-15. Schedule recurring operations
-16. Set up query-scoped routing with ROUTING.md
-17. Stage and review candidate pages before promoting them
-18. Build a context pack for grounded LLM prompts
-19. Verify claim provenance — source-line citations, broken citation audit, global provenance table
-20. Export your wiki — llms.txt, llms-full.txt, GraphML wikilink graph, agent-ready JSON with provenance and lifecycle history, OKF v0.3 bundle for zero-code agent consumption
-21. Use the web chat UI — streaming answers, session-aware hint chips, citations in-browser
-22. Query caching — understand how answers are cached and how to bypass with `--no-cache`
-23. Backup and restore — create a portable wiki zip, restore on a different machine
+2. Check the Synthadoc plugin — installed with the demo, it auto-installs Dataview
+3. Open the vault in Obsidian
+4. Review wiki structure and key files (index, purpose, AGENTS.md, dashboard)
+5. Query the pre-built wiki — including knowledge gap detection
+6. Batch ingest all demo source files
+7. Run lint — auto-promote clean pages to active
+8. Manage page lifecycle — 5-state machine (draft → active → stale/contradicted/archived), manual transitions, immutable audit trail
+9. Resolve a contradiction
+10. Fix an orphan page
+11. Run the adversarial lint pass — flag overstated claims across all pages
+12. Web search ingestion with automatic decomposition
+13. Ingest a YouTube video
+14. Enrich the wiki with scaffold (regenerate/update index, purpose, AGENTS.md)
+15. Audit features (token cost, history, events)
+16. Schedule recurring operations
+17. Set up query-scoped routing with ROUTING.md
+18. Stage and review candidate pages before promoting them
+19. Build a context pack for grounded LLM prompts
+20. Verify claim provenance — source-line citations, broken citation audit, global provenance table
+21. Export your wiki — llms.txt, llms-full.txt, GraphML wikilink graph, agent-ready JSON with provenance and lifecycle history, OKF v0.3 bundle for zero-code agent consumption
+22. Use the web chat UI — streaming answers, session-aware hint chips, citations in-browser
+23. Query caching — understand how answers are cached and how to bypass with `--no-cache`
 24. Knowledge graph — weighted edges (wikilink + co-source signals), explore clusters in the web UI Graph tab, click a node to query it; large wikis open on a cluster overview
 25. Ingest an AI session transcript — turn Claude Code, Codex, or chat conversations into structured wiki pages
 26. Agentic maintenance workflows — nine conversational workflows via web UI or CLI: re-ingest stale pages (bulk or by slug), scan and fix broken wikilinks, run lint and view the full report, run scaffold and regenerate wiki files, resolve contradicted pages interactively (diff shown before every write, human approval required), resolve orphaned pages by inserting natural wikilinks into related content, fix broken source citation markers, detect and repair content quality issues (duplicate sections, thin/empty sections, broken markdown structure) with LLM-assisted analysis — agent confirms before touching anything, streams inline progress
 27. Scan and retract sensitive data — dry-run to surface API keys, emails, SSNs, credit cards, and custom patterns; apply redactions with a single confirmation; incremental `--changed-only` mode for recurring runs; audit trail records pattern names only (never the values)
+28. Share the wiki — sign-in with four roles, API keys, review before publication, and HTTPS, for a team or a hosted wiki; leave it off and a solo wiki stays local-first
+
+The appendices cover backup and restore (J), switching LLM providers (C), connecting Claude through MCP (I), cross-wiki queries (L), running the demo in Docker (M), semantic search (N) and the standalone skills (O).
 
 ---
 
