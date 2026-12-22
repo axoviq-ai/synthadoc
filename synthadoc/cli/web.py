@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import webbrowser
+from urllib.parse import urlparse
 from typing import Optional
 
 import httpx
@@ -38,10 +39,12 @@ def web_cmd(
         pass  # connected but transport issue — server is running, proceed
     url = f"{base}/app"
     if not local.verify:
-        typer.echo(f"Synthadoc web UI: {url}")
+        port = urlparse(base).port
         typer.echo("This server uses HTTPS. Its certificate names the address people use to reach it, "
-                   "not 127.0.0.1, so a browser opened here would warn every time: browser not opened. "
-                   "Open the web UI at that address (for example https://wiki.example.com/app).")
+                   "not 127.0.0.1, so a browser opened here would warn about the name: browser not opened.")
+        typer.echo("Open the web UI at the name on the certificate:")
+        typer.echo(f"  self-signed or lab certificate:  https://localhost:{port}/app")
+        typer.echo("  behind a proxy or a real name:   https://wiki.example.com/app")
         return
     typer.echo(f"Opening Synthadoc web UI at {url}")
     if not no_browser:

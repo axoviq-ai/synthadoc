@@ -164,7 +164,11 @@ def get_stream(wiki: str, path: str, timeout: int | None = None, **params):
         with httpx.Client(timeout=t, trust_env=False, verify=target.verify) as client:
             with client.stream("GET", full_url, params=params,
                                headers=target.headers or None) as resp:
-                resp.raise_for_status()
+                try:
+                    resp.raise_for_status()
+                except httpx.HTTPStatusError:
+                    resp.read()   # the message is in the body, and a streamed body is unread
+                    raise
                 event_name = "message"
                 for line in resp.iter_lines():
                     if line.startswith("event:"):

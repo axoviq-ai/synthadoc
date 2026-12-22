@@ -81,6 +81,7 @@ export function ChatWindow({
     // Text a suggestion chip put in the input box, to tell it apart from a typed question.
     const chipText = useRef<string | null>(null);
     const [crossWikiOffline, setCrossWikiOffline] = useState<string[]>([]);
+    const [crossWikiUnlinked, setCrossWikiUnlinked] = useState<string[]>([]);
 
     // useQueryStream is created first and needs to start following a job; the follower needs its
     // appendMessage. The ref ties the two.
@@ -89,10 +90,11 @@ export function ChatWindow({
         sessionId, onHints, initialMessages, onQuerySent,
         {
             onWikisQuerying: (wikis) => { setCrossWikiBarState("searching"); setCrossWikiWikis(wikis); },
-            onWikisResult: (responded, offline) => {
+            onWikisResult: (responded, offline, unlinked) => {
                 setCrossWikiBarState("done");
                 setCrossWikiResponded(responded);
                 setCrossWikiOffline(offline);
+                setCrossWikiUnlinked(unlinked);
             },
             onCrossWikiSkipped: () => { setCrossWikiBarState("idle"); },
         },
@@ -213,6 +215,7 @@ export function ChatWindow({
             setCrossWikiWikis([]);
             setCrossWikiResponded([]);
             setCrossWikiOffline([]);
+            setCrossWikiUnlinked([]);
         }
         send(q, noCache, timeoutSeconds, crossWikiEnabled);
     };
@@ -244,6 +247,7 @@ export function ChatWindow({
                 wikis={crossWikiWikis}
                 responded={crossWikiResponded}
                 offline={crossWikiOffline}
+                unlinked={crossWikiUnlinked}
             />
             <div className="messages" ref={messagesRef} aria-live="polite">
                 {messages.length === 0

@@ -647,6 +647,7 @@ async def _cw_cache_write(key: str, orch, result) -> None:
             "suggested_searches": getattr(result, "suggested_searches", []),
             "cross_wiki_searched": result.cross_wiki_searched,
             "cross_wiki_offline": result.cross_wiki_offline,
+            "cross_wiki_unlinked": result.cross_wiki_unlinked,
             "cross_wiki_skipped": result.cross_wiki_skipped,
             "cross_wiki_skip_reason": result.cross_wiki_skip_reason,
             "routing_warning": result.routing_warning,
@@ -1591,6 +1592,7 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
             "routing_warning": result.routing_warning,
             "cross_wiki_searched": result.cross_wiki_searched,
             "cross_wiki_offline": result.cross_wiki_offline,
+            "cross_wiki_unlinked": result.cross_wiki_unlinked,
             "cross_wiki_skipped": result.cross_wiki_skipped,
             "cross_wiki_skip_reason": result.cross_wiki_skip_reason,
         }, headers=_NO_STORE)
@@ -1637,10 +1639,11 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
             _cache_key = _cw_cache_key(q, _peer_epochs, _cw_model)
             _cached = None if no_cache else await _cw_cache_read(_cache_key, _orch)
             if _cached is not None:
+                _unlinked = _cached.get("cross_wiki_unlinked", [])
                 _responded = [w for w in _cached.get("cross_wiki_searched", [])
-                              if w not in _cached.get("cross_wiki_offline", [])]
+                              if w not in _cached.get("cross_wiki_offline", []) and w not in _unlinked]
                 yield f"event: wikis_querying\ndata: {_json.dumps({'wikis': _cached.get('cross_wiki_searched', [])})}\n\n"
-                yield f"event: wikis_result\ndata: {_json.dumps({'responded': _responded, 'offline': _cached.get('cross_wiki_offline', [])})}\n\n"
+                yield f"event: wikis_result\ndata: {_json.dumps({'responded': _responded, 'offline': _cached.get('cross_wiki_offline', []), 'unlinked': _unlinked})}\n\n"
                 yield f"event: token\ndata: {_json.dumps({'text': _cached['answer']})}\n\n"
                 if _cached.get("citations"):
                     yield f"event: citations\ndata: {_json.dumps({'citations': _cached['citations']})}\n\n"
@@ -1718,7 +1721,7 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
                     yield f"event: error\ndata: {_json.dumps({'message': 'The query could not be completed due to an internal error.'})}\n\n"
                     return
 
-            yield f"event: wikis_result\ndata: {_json.dumps({'responded': [w for w in result.cross_wiki_searched if w not in result.cross_wiki_offline], 'offline': result.cross_wiki_offline})}\n\n"
+            yield f"event: wikis_result\ndata: {_json.dumps({'responded': [w for w in result.cross_wiki_searched if w not in result.cross_wiki_offline and w not in result.cross_wiki_unlinked], 'offline': result.cross_wiki_offline, 'unlinked': result.cross_wiki_unlinked})}\n\n"
             yield f"event: token\ndata: {_json.dumps({'text': result.answer})}\n\n"
             if result.citations:
                 yield f"event: citations\ndata: {_json.dumps({'citations': result.citations})}\n\n"

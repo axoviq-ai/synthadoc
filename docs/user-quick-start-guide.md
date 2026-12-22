@@ -1,10 +1,10 @@
 # Synthadoc User Quick-Start Guide
 
-**Version: v1.5.7 (Community Edition)**
+**Version: v1.6.0 (Community Edition)**
 
 This guide walks you through the **History of Computing** demo wiki — a fully wired
-Synthadoc environment with 13 pre-built pages and six raw source files that cover every
-major engine feature. No setup beyond following the steps below is required.
+Synthadoc environment with 11 pre-built pages and sixteen raw source files (six built to show
+each ingest scenario, ten public-domain texts) that cover every major engine feature. No setup beyond following the steps below is required.
 
 > **Before you start:** complete the [README Installation](../README.md#installation) section —
 > install synthadoc (production or development), set your API key, install the demo wiki, and start the engine.
@@ -19,7 +19,7 @@ major engine feature. No setup beyond following the steps below is required.
 ## Table of Contents
 
 1. [Verify the demo server has started](#step-1--verify-the-demo-server-has-started)
-2. [Install the Synthadoc plugin](#step-2--install-the-synthadoc-plugin)
+2. [Install the Synthadoc plugin](#step-2--plugin-already-installed)
 3. [Open the vault in Obsidian](#step-3--open-the-vault-in-obsidian)
 4. [Review the wiki structure and key files](#step-4--review-the-wiki-structure-and-key-files)
 5. [Query the pre-built wiki (CLI + Obsidian)](#step-5--query-the-pre-built-wiki-cli--obsidian)
@@ -45,6 +45,7 @@ major engine feature. No setup beyond following the steps below is required.
 25. [Ingest an AI session transcript](#session-ingest)
 26. [Agentic Maintenance Workflows](#agentic-workflows)
 27. [Scan and retract sensitive data](#step-27--scan-and-retract-sensitive-data)
+28. [Share the wiki: sign-in, roles and HTTPS](#step-28--share-the-wiki-sign-in-roles-and-https)
 
 **Appendices**
 
@@ -207,8 +208,8 @@ history-of-computing/
     purpose.md            ← scope definition — what belongs in this wiki and what to skip
     overview.md           ← LLM-generated 2-paragraph summary of the entire wiki
     alan-turing.md        ← example pre-built topic page
-    grace-hopper.md       ← ...and so on for each of the 13 pre-built pages
-  raw_sources/            ← source documents to ingest (PDF, PPTX, XLSX, PNG, MD)
+    grace-hopper.md       ← ...and so on for each of the 11 pre-built pages
+  raw_sources/            ← source documents to ingest (MD, CSV, PNG, TXT)
   AGENTS.md               ← LLM instructions for Codex/OpenCode — domain guidelines for ingest and query
   CLAUDE.md               ← same instructions, Claude Code format (read automatically when you open this folder in Claude Code)
   GEMINI.md               ← same instructions, Gemini CLI format
@@ -269,7 +270,7 @@ synthadoc lifecycle restore <slug> --reason "source re-added"
 
 ### CLI queries
 
-The wiki already has 13 pages on computing history — query them before ingesting anything:
+The wiki already has 11 pages on computing history — query them before ingesting anything:
 
 ```bash
 synthadoc query "How did Alan Turing influence modern computers?"
@@ -418,16 +419,16 @@ The `--force` flag skips the duplicate check and re-runs the analysis pass, whic
 
 ## Step 6 — Batch ingest all demo sources
 
-The six source files in `raw_sources/` are designed to demonstrate every ingest scenario:
+The six files at the top of `raw_sources/` are designed to demonstrate every ingest scenario. (A seventh item, the `public-domain/` folder, holds ten longer public-domain texts such as Turing's biography and the Unix history; they give lint and queries more to work on.)
 
 
 | File                               | Skill      | Scenario                                                                                                                                                                 |
 | ---------------------------------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `turing-enigma-decryption.pdf`     | `pdf`      | **A — Clean merge**: enriches `alan-turing` with Bletchley Park and Bombe detail                                                                                        |
-| `computing-pioneers-timeline.xlsx` | `xlsx`     | **A — Clean merge**: structured two-sheet timeline; enriches multiple pages                                                                                             |
-| `cs-milestones-overview.pptx`      | `pptx`     | **A — Clean merge + new pages**: 6-slide deck; creates `eniac`, `transistor-and-moores-law`, `internet-history`; enriches `ada-lovelace`, `alan-turing`, `grace-hopper` |
-| `first-compiler-controversy.pdf`   | `pdf`      | **B — Conflict**: contradicts `grace-hopper` (A-0 vs FORTRAN dispute)                                                                                                   |
-| `quantum-computing-primer.png`     | `image`    | **A — New page**: vision LLM extracts key concepts; creates `quantum-computing`                                                                                         |
+| `turing-enigma-decryption.md`      | `markdown` | **A — Clean merge**: enriches `alan-turing` with Bletchley Park and Bombe detail                                                                                        |
+| `computing-pioneers-timeline.csv`  | `markdown` | **A — Clean merge**: a structured timeline; creates `computing-timeline` and enriches other pages                                                                                             |
+| `cs-milestones-overview.md`        | `markdown` | **A — Clean merge + new pages**: a short overview of milestones; creates `eniac` and enriches existing pages such as `alan-turing` and `grace-hopper` |
+| `first-compiler-controversy.md`    | `markdown` | **B — Conflict**: contradicts `grace-hopper` (A-0 vs FORTRAN dispute)                                                                                                   |
+| `quantum-computing-primer.png`     | `image`    | **A — New page**: vision LLM extracts key concepts; creates `quantum-computing-history`                                                                                         |
 | `konrad-zuse-z3-computer.md`       | `markdown` | **C — Orphan**: specific niche topic; creates `konrad-zuse` with no inbound links                                                                                       |
 
 ### Run batch ingest
@@ -442,7 +443,7 @@ synthadoc ingest --batch raw_sources/
 
 ![Synthadoc Ingest modal — All raw_sources tab queuing source files for batch ingest](png/synthadoc-batch-ingest-raw-sources.png)
 
-Both enqueue one job per file. Watch them:
+Both enqueue one job per file, including the files in `public-domain/`. Watch them:
 
 ```bash
 synthadoc jobs list
@@ -450,7 +451,7 @@ synthadoc jobs list
 
 ![synthadoc jobs list terminal output](png/job-list-terminal.png)
 
-Wait until all six show `completed`. Filter by status if needed:
+Wait until all sixteen show `completed` (a few minutes; each job is one model call or more). Filter by status if needed:
 
 ```bash
 synthadoc jobs list --status pending
@@ -495,19 +496,20 @@ Expected output (after batch ingest, before lint):
 ```
 [wiki: history-of-computing]
 Wiki:         ~/wikis/history-of-computing
-Pages:        18
+Pages:        15
 Jobs pending: 0
-Jobs total:   6
+Jobs total:   16
 
 Page lifecycle:
   active         0
-  draft          5  <- run `synthadoc lint run` to promote
+  draft          4  <- run `synthadoc lint run` to promote
   stale          0
-  contradicted   0
+  contradicted   1  <- review required
   archived       0
+  unlinted      10  <- run `synthadoc lint run`
 ```
 
-The 5 `draft` pages are the new pages created by ingest. The 13 pre-built demo pages are not shown yet — they have no lifecycle record until lint runs for the first time and syncs their state.
+The numbers on your screen will differ a little, because a model decides which pages to create, merge or flag. The `draft` pages are the new pages created by ingest; `contradicted` is the conflict that `first-compiler-controversy.md` raises against `grace-hopper` (Step 9). The pre-built demo pages show as `unlinted`: they have no lifecycle record until lint runs for the first time and syncs their state.
 
 ### 2. Run lint
 
@@ -533,19 +535,20 @@ Expected output:
 ```
 [wiki: history-of-computing]
 Wiki:         ~/wikis/history-of-computing
-Pages:        18
+Pages:        15
 Jobs pending: 0
-Jobs total:   7
+Jobs total:   17
 
 Page lifecycle:
-  active        17
+  active        11
   draft          0
   stale          0
   contradicted   1  <- review required
-  archived       0
+  held           2  <- adversarial check; fix flagged claims, re-run lint
+  archived       1
 ```
 
-All 5 draft pages were promoted to `active`. The 13 pre-built pages were registered in the lifecycle system for the first time — 12 became `active`, and `grace-hopper` became `contradicted` (see Step 9).
+The draft pages were promoted, and the pre-built pages were registered in the lifecycle system for the first time. `grace-hopper` stays `contradicted` (see Step 9). A page the adversarial check finds unreliable claims in is `held` until you fix them and lint again; the report in the next section names each one. Your counts will differ a little.
 
 ### 4. Review the lint report
 
@@ -906,7 +909,7 @@ surface for everything above.
 
 ## Step 9 — Resolve a contradiction
 
-After `first-compiler-controversy.pdf` is processed, `wiki/grace-hopper.md` will have:
+After `first-compiler-controversy.md` is processed, `wiki/grace-hopper.md` will have:
 
 ```yaml
 status: contradicted
@@ -1254,7 +1257,7 @@ first gives the adversarial review more content to work with.
 
 The reviewer flags **up to 3 issues per page by default** (configurable via `adversarial_max_per_page` in `config.toml`) and only flags claims it is highly confident
 about — defensible or nuanced statements are skipped. The full history-of-computing demo
-wiki (13 pre-built pages plus pages created in Step 6) typically produces **10–15 warnings**,
+wiki (11 pre-built pages plus pages created in Step 6) typically produces **10–15 warnings**,
 giving a meaningful but not overwhelming signal.
 
 Sample output for the history-of-computing demo wiki (after Step 6 batch ingest; exact
@@ -1326,7 +1329,7 @@ consensus. Fix it:
 
 1. Open `wiki/alan-turing.md` in Obsidian
 2. Find the sentence in the **Wartime Contributions** section that mentions lives saved
-   (added when you ingested `turing-enigma-decryption.pdf` in Step 6)
+   (added when you ingested `turing-enigma-decryption.md` in Step 6)
 3. Remove the specific casualty figure and replace with qualified language:
    ```
    Historians credit Turing's Bombe with dramatically accelerating Allied codebreaking,
@@ -1728,13 +1731,14 @@ synthadoc audit events
 ```
 
 Shows raw job-level audit events (start/finish, errors). Use `--limit N` and `--offset N` to page:
-`synthadoc audit events -n 100 --offset 100` shows events 101–200.
+`synthadoc audit events -n 100 --offset 100` shows events 101–200. Events are listed oldest first;
+`synthadoc audit events -n 20 --latest` shows the newest 20.
 Paginated in the Obsidian Audit modal (100 events per page) with ← Prev / Next → navigation and a total count in the page label.
 
 Expected after Steps 6–10:
 
 ```
-2026-04-21 10:12  contradiction_found   grace-hopper ← first-compiler-controversy.pdf
+2026-04-21 10:12  contradiction_found   grace-hopper ← first-compiler-controversy.md
 2026-04-21 10:14  auto_resolved         grace-hopper (confidence: 0.91)
 ```
 
@@ -1829,6 +1833,8 @@ synthadoc schedule remove sched-c9f3e201
 > not automatically retry — check `synthadoc schedule history` for failures and re-run
 > manually if needed.
 
+> **With sign-in on ([Step 28](#step-28--share-the-wiki-sign-in-roles-and-https)):** each schedule entry records who created it and is signed, so an entry from a hand-edited or restored schedule is skipped until you approve it with `synthadoc schedule confirm`. Run it once before you turn sign-in on for the first time. The [handbook](auth-handbook.md) has the details.
+
 ---
 
 <a name="routing"></a>
@@ -1839,6 +1845,8 @@ As your wiki grows, BM25 searches the full corpus for every query. **ROUTING.md*
 into named topic branches so queries only search the most relevant slice — reducing noise,
 improving retrieval precision, and significantly cutting search latency on large wikis (see
 [Appendix H](#appendix-h--bm25-routing-performance-benchmarks) for measured results).
+
+Routing is a file, not a switch: it exists once `ROUTING.md` is created, which template installs do for you and other installs do with the command below after the first ingests. Each question then costs one small extra model call to pick the branches, so it pays off on larger wikis and adds little on a small one. With sign-in on, changing it needs the `admin` role.
 
 ![ROUTING.md scoped query flow](png/synthadoc-routing.png)
 
@@ -1915,6 +1923,8 @@ New pages created by ingest are auto-placed into the most appropriate branch.
 
 By default, every ingested source that produces a new page writes it directly to `wiki/`.
 **Candidates staging** lets you review new pages before they influence queries and lint.
+
+Installs from a domain template (`--template`) turn staging on for you (`staging_policy = all`); a plain install or a demo does not. Until pages are staged, the web UI's **Review** tab is empty, which is not an error. For a wiki that several people write to, turn staging on before you share it: `threshold` with `--min-confidence medium` holds only low-confidence pages, and `all` holds every new page. With sign-in on, changing the policy needs the `admin` role, and promoting or discarding needs `operator`.
 
 ### Enable staging
 
@@ -3061,7 +3071,7 @@ Nine workflows are available, listed in the order the web UI will pre-prompt the
 ### Demo — resolve contradicted pages
 
 **Prerequisites:** At least one page in `contradicted` state. Complete Step 9
-setup (ingest `first-compiler-controversy.pdf`) or run a full lint pass — the
+setup (ingest `first-compiler-controversy.md`) or run a full lint pass — the
 adversarial gate will demote any page whose flagged-claim count meets the
 threshold.
 
@@ -3660,18 +3670,71 @@ The command asks for two confirmations — a yes/no prompt and then requires you
 
 ---
 
+## Step 28 — Share the wiki: sign-in, roles and HTTPS
+
+Until now the wiki has been yours alone: the server answers only on this machine and asks nobody to sign in. To let a team use it on an intranet, or to host it for partners and vendors in a private or public cloud, turn on sign-in. **It is off by default, and nothing in this guide needs it.**
+
+Four roles, each able to do what the one before can:
+
+| Role | Can |
+|---|---|
+| **viewer** | ask questions, read pages and reports |
+| **contributor** | also ingest sources, and read staged pages |
+| **operator** | also run lint and the maintenance workflows, promote or discard staged pages, see the schedule and its history |
+| **admin** | also manage users and keys, read the audit log and costs, change staging and routing, add scheduled jobs |
+
+Create the first admin, then turn enforcement on. Order matters: stop the server first, then edit the file, then start it.
+
+```bash
+synthadoc user add --name dan --role admin -w history-of-computing   # the password is asked twice
+synthadoc stop -w history-of-computing
+```
+
+Open the wiki's own `config.toml`: `history-of-computing/.synthadoc/config.toml`, inside the wiki's folder next to `wiki/` (not the `.synthadoc` folder in your home directory, which holds the list of your wikis). Change `enforce` under `[auth]` from `false` to `true`:
+
+```toml
+[auth]
+enforce = true
+```
+
+A wiki installed before 1.6.0 has no `[auth]` section: add the two lines above. A second `[auth]` heading in the same file is an error, so check first. Then start the server:
+
+```bash
+synthadoc serve -w history-of-computing
+```
+
+From then on the web UI shows a sign-in screen and an account menu, and scripts and AI clients send an API key. Add people and keys with:
+
+```bash
+synthadoc user add --name alice --role contributor --temporary   # alice must choose her own password
+synthadoc key create --name ci-ingest --role contributor --expires 90d   # shown once
+synthadoc user list
+synthadoc key list
+```
+
+The CLI on the server's own machine keeps working without a password, through a local admin key. Beyond that machine, use HTTPS: either point `[server] tls_cert` and `tls_key` at a certificate and key (the server refuses to start if they are unusable), or put a proxy or tunnel in front. In Docker, see [Appendix M](#appendix-m--run-the-demo-in-docker) and the [Docker Deployment Guide](docker-deploy.md).
+
+Before you share a wiki, decide who reviews new pages: [Step 18](#step-18--configure-candidates-staging) turns on staging, and the **Review** tab stays empty until you do.
+
+**More:** the [authentication handbook](auth-handbook.md) has the setup in order, every role's first day, TLS options, Docker, cross-wiki and troubleshooting, and the [threat model](auth-threat-model.md) says what it defends against and the limits we accept.
+
 ## What's next?
 
 You have now walked through every major Synthadoc feature on the demo wiki. When you're
 ready to build a wiki for your own domain:
 
 - **[README — Creating Your Own Wiki](../README.md#creating-your-own-wiki)** — step-by-step guide: install, configure, scaffold, ingest, and grow your wiki
+- **[Authentication handbook](auth-handbook.md)** — share a wiki with a team or host it for partners: sign-in, roles, API keys, HTTPS, Docker (and the [threat model](auth-threat-model.md))
 - **[Docker Deployment Guide](docker-deploy.md)** — run Synthadoc on a server, in CI/CD, or as a team shared instance using Docker; covers platform-native runtimes (macOS `container`, Windows `wslc`), Docker Compose, API key security, and maintenance
 
 Key differences from the demo:
 
-- `synthadoc install <name> --target <dir> --domain "<your domain>"` generates LLM
-  scaffold for your domain at install time (index categories, AGENTS.md, CLAUDE.md, GEMINI.md, purpose.md)
+- **Start from a template** (30 across 9 categories): `synthadoc templates list`, then
+  `synthadoc install <name> --target <dir> --template <category/template>`. You get starter pages and
+  domain guidelines, a `ROUTING.md`, folders to drop sources into, review-before-publish turned on, and a
+  `seeds.md` with ready-to-run ingest commands: open it first.
+- **No template fits?** `synthadoc install <name> --target <dir> --domain "<your domain>"` has the LLM
+  generate the scaffold for your domain at install time (index categories, AGENTS.md, CLAUDE.md, GEMINI.md, purpose.md)
 - Drop your own source files into `raw_sources/` and run batch ingest
 - Use web search to fill knowledge gaps as your wiki grows
 - Schedule nightly ingests and weekly scaffold refresh to keep it current automatically
@@ -3817,7 +3880,7 @@ git log --oneline -3
 
 ```
 a3f1b2c wiki: ingest konrad-zuse-z3-computer.md → created konrad-zuse
-d9e4c81 wiki: ingest turing-enigma-decryption.pdf → updated alan-turing
+d9e4c81 wiki: ingest turing-enigma-decryption.md → updated alan-turing
 ```
 
 > **More hooks:** see [`hooks/README.md`](../hooks/README.md) for the full library and
@@ -3961,7 +4024,7 @@ You do not need to configure anything to run the demo. The demo wiki ships with 
 
 Read this appendix when you are ready to run a real wiki or change a default.
 
-A new wiki's `.synthadoc/config.toml` lists the settings with their values, each under a short explanation. **To change one, edit the line that is already there.** Each section may appear only once: adding a second `[query]` or `[server]` heading stops the server from starting. Wikis created by earlier versions keep their file; add the lines you need to the matching section.
+A new wiki's `.synthadoc/config.toml` lists the settings with their values, each under a short explanation, including sign-in (`[auth]`), HTTPS (`[server] tls_cert`, `tls_key`) and staging (`[ingest] staging_policy`); see [Step 28](#step-28--share-the-wiki-sign-in-roles-and-https) and [Step 18](#step-18--configure-candidates-staging). A wiki created before v1.6.0 keeps its old file, so add those lines yourself. **To change one, edit the line that is already there.** Each section may appear only once: adding a second `[query]` or `[server]` heading stops the server from starting. Wikis created by earlier versions keep their file; add the lines you need to the matching section.
 
 ### How configuration works
 
@@ -4908,7 +4971,19 @@ Then re-run your query to include it.
 
 ### Reference
 
-For full architecture detail, API reference, and graceful degradation behaviour see [§40 Cross-Wiki Queries in the design doc](design.md#40-cross-wiki-queries-v140).
+For full architecture detail, API reference, and graceful degradation behaviour see [§41 Cross-Wiki Queries in the design doc](design.md#41-cross-wiki-queries-v140).
+
+### With sign-in on
+
+When a wiki has `[auth] enforce = true`, the coordinator needs permission to read each peer. On the machine that runs them, grant it once and the key is kept for you (never shown):
+
+```bash
+synthadoc cross-wiki link history-of-computing ai-research    # or: link history-of-computing --all
+synthadoc cross-wiki peers history-of-computing               # which wikis it holds a key for
+synthadoc cross-wiki unlink history-of-computing ai-research  # stop it, and revoke the key
+```
+
+A wiki with `[auth] sensitive = true` refuses coordinators not listed in its `cross_wiki_allow`. A peer that is not running is reported as offline in the answer. A peer you have not linked is not read: the bar says `⚠ ai-research not linked, ask an admin to link it`, and the command line prints the `cross-wiki link` command to run. The [authentication handbook](auth-handbook.md#7-cross-wiki) has the full steps.
 
 ---
 
@@ -4916,7 +4991,7 @@ For full architecture detail, API reference, and graceful degradation behaviour 
 
 New in v1.4.2: run the demo wiki in a container instead of `synthadoc serve`. **No Python, pip, or `synthadoc` install is needed on the host**; every command below runs in a container. Use this when you want an isolated runtime, a shared team server, or a CI/CD pipeline. The wiki files stay on your host, so Obsidian works exactly as in the main steps.
 
-> **Full guide:** [Docker Deployment Guide](docker-deploy.md) covers Docker Compose (multi-wiki and cross-wiki queries, Ollama sidecar), CI/CD, Linux file permissions, security, and troubleshooting.
+> **Full guide:** [Docker Deployment Guide](docker-deploy.md) covers Docker Compose (multi-wiki and cross-wiki queries, Ollama sidecar), CI/CD, Linux file permissions, security, and troubleshooting. To run a shared wiki in a container with sign-in, roles and HTTPS, see [the handbook's Docker section](auth-handbook.md#8-docker-and-host-differences).
 
 **Prerequisites:** Docker Desktop or Docker Engine, the Apple `container` tool (macOS 26+, Apple Silicon), or WSL Containers (`wslc`, Windows 11).
 

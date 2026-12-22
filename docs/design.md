@@ -1,6 +1,6 @@
 # Synthadoc — Design Document
 
-**Version:** 1.5.7
+**Version:** 1.6.0
 **Audience:** Product users who want to understand how the system works; developers adding features, skills, and plugins.
 
 **Document owners:** Paul Chen, William Johnason
@@ -464,7 +464,7 @@ Builds token-budgeted context packs for MCP tool consumers. See [Section 20 — 
 
 ### SearchDecomposeAgent
 
-Decomposes a web search intent into 1–4 terse keyword search strings optimised for authoritative source retrieval. Uses a separate prompt from `QueryAgent`'s question decomposition — search decomposition asks "what distinct search strings would find the best sources?" (terse keyword phrases) rather than "what distinct questions does this ask?" (natural-language sub-questions). See [Web search fan-out](#web-search-fan-out) in the IngestAgent section.
+Decomposes a web search intent into 1–4 terse keyword search strings optimised for authoritative source retrieval. Uses a separate prompt from `QueryAgent`'s question decomposition — search decomposition asks "what distinct search strings would find the best sources?" (terse keyword phrases) rather than "what distinct questions does this ask?" (natural-language sub-questions). See [Web search fan-out](#4-agents) in the IngestAgent section.
 
 ### CitationFaithfulnessAgent
 
@@ -927,7 +927,7 @@ The `progress` field is updated in real time during execution (e.g. `{"phase": "
 ```json
 {
   "page_slug": "alan-turing",
-  "source_file": "turing-enigma-decryption.pdf",
+  "source_file": "turing-enigma-decryption.md",
   "line_start": 8,
   "line_end": 10,
   "claim_excerpt": "## Bletchley Park and the Bombé",
@@ -1199,7 +1199,7 @@ The HTTP server runs a background task that polls `jobs.db` every 2 seconds and 
 
 **Package:** `synthadoc-obsidian` (TypeScript)
 **Location:** `obsidian-plugin/` in the repo
-**Version:** 1.5.7 (tracks the main project version)
+**Version:** 1.6.0 (tracks the main project version)
 
 Each vault configures its server URL in plugin settings (default `http://localhost:7070`).
 
@@ -1283,9 +1283,16 @@ synthadoc
 ├── install <name> --target <dir> [--demo] [--domain <str>] [--port <N>]
 ├── uninstall <name>
 ├── scaffold [-w wiki]
-├── demo list
+├── list                                             — list every installed wiki
+├── use [wiki]                                       — set or show the default wiki, so -w is not needed
+├── web [-w wiki]                                    — open the web UI in the browser (the port comes from the wiki's config)
+├── demo
+│   ├── list
+│   └── sync [name]                                  — deprecated; use templates sync
 ├── templates
-│   └── list                                     — browse all demos and domain templates
+│   ├── list                                         — browse all demos and domain templates
+│   ├── sync [name] [--force]                        — refresh seeds, routing and agent files from the bundled template or demo
+│   └── set-origin <ref> [--wiki-name <name>]        — record which template or demo a wiki came from
 ├── plugin
 │   ├── install <wiki>                            — copy plugin files into <wiki>/.obsidian/plugins/synthadoc/
 │   └── upgrade                                   — upgrade plugin in all registered wikis at once
@@ -1332,6 +1339,7 @@ synthadoc
 │   ├── cost [-w wiki] [--days N] [--json]
 │   ├── queries [-w wiki] [--limit N] [--offset N] [--json]
 │   ├── events [-w wiki] [--limit N] [--offset N] [--json]
+│   ├── backfill-citations [-w wiki]                 — fill the provenance view from citations already in the pages
 │   ├── citations [-w wiki]
 │   │   ├── --broken
 │   │   ├── --source <file>
@@ -1355,21 +1363,39 @@ synthadoc
 │       #   content-health:              [--slug SLUG] | list | roll back SLUG   (v1.4.2)
 ├── retract
 │   ├── scan [-w wiki] [--slug SLUG] [--apply] [--changed-only] [--yes]
+│   ├── backfill [-w wiki] [--yes]                   — one-time: mask snapshots, citations and sidecars of pages retracted earlier
 │   └── status [-w wiki] [--json]
 ├── backup [-w wiki] [--output <dir>] [--no-sources] [--no-exports] [--no-cache]
 ├── restore <backup.zip> [--name <wiki>] [--target <dir>] [--port <N>]
 ├── cache clear [-w wiki]
 ├── cross-wiki
 │   ├── query "<question>" [--timeout N]            — fan-out query across all relevant registered wikis
+│   ├── link <coordinator> [<peer> | --all]          — let a coordinator read a peer: makes a read-only key, never shown (v1.6.0)
+│   ├── unlink <coordinator> <peer>                  — revoke that key and delete the stored copy (v1.6.0)
+│   ├── peers <coordinator>                          — list the wikis a coordinator holds a key for (v1.6.0)
 │   └── routing
 │       ├── init                                    — scaffold ~/.synthadoc/CROSS_WIKI_ROUTING.md from registry
 │       ├── show                                    — print current cross-wiki routing rules
 │       └── edit                                    — open routing file in $EDITOR
+├── user                                             — sign-in accounts; need [auth] (v1.6.0)
+│   ├── add --name <n> --role <role> [--temporary] [--password-stdin] [-w wiki]
+│   ├── list [--all] [-w wiki]
+│   ├── role <user-id|name> <role> [-w wiki]
+│   ├── passwd <user-id|name> [--temporary] [--password-stdin] [-w wiki]
+│   ├── disable <user-id|name> [-w wiki]
+│   └── enable <user-id|name> [-w wiki]
+├── key                                              — API keys (v1.6.0)
+│   ├── create --name <n> [--role <role> | --scopes read,write,operate,admin] [--expires 30d] [--quiet] [-w wiki]
+│   ├── list [--all] [-w wiki]
+│   └── revoke <key-id|name> [-w wiki]
+├── wiki
+│   └── rebind [--wiki-id <id>] [-w wiki]            — point the wiki's secrets at its folder after a move, rename or restore (v1.6.0)
 └── schedule
     ├── add --op "<cmd>" --cron "<expr>" [-w wiki]
     ├── list [-w wiki]
     ├── remove <id> [-w wiki]
     ├── apply [-w wiki]
+    ├── confirm [<id>] [-w wiki]                     — re-sign entries after a hand-edit or restore, and before turning on enforce (v1.6.0)
     ├── run --op "<cmd>" [-w wiki]
     └── history [-w wiki] [-n N]
 ```
@@ -1449,9 +1475,10 @@ synthadoc audit queries -n 50 --offset 50 -w my-wiki
 synthadoc audit cost -w my-wiki
 synthadoc audit cost --days 7 -w my-wiki
 
-# Last 100 audit events; supports --limit and --offset for paging
+# First 100 audit events, oldest first; supports --limit and --offset for paging
 synthadoc audit events -w my-wiki
 synthadoc audit events -n 100 --offset 100 -w my-wiki
+synthadoc audit events -n 20 --latest -w my-wiki     # the newest 20 instead
 ```
 
 ### Wiki targeting
@@ -3849,7 +3876,7 @@ The Obsidian plugin includes a **draggable modal** knowledge graph panel (`Graph
 
 **Node cap rationale:** The Obsidian panel uses a hand-written Verlet integrator with O(n²) pairwise charge repulsion — every node repels every other node on each animation tick. At 300 nodes that is ~90,000 operations per frame, which runs smoothly at 60 fps inside Obsidian's Electron renderer. At 500 nodes it is ~250,000 operations per frame and starts to lag noticeably. The web UI has no cap because D3's `forceManyBody` uses a Barnes-Hut tree approximation (O(n log n)), which scales to thousands of nodes without frame-rate issues. When the cap is hit, nodes are ranked by degree and the 300 most-connected are shown; a banner reports the total page count and the number of hidden nodes, and suggests using the type filter to bring the set below 300.
 
-→ User walkthrough: [Quick-Start Guide §24 — Knowledge Graph](docs/user-quick-start-guide.md#knowledge-graph)
+→ User walkthrough: [Quick-Start Guide §24 — Knowledge Graph](user-quick-start-guide.md#step-24--knowledge-graph)
 
 ---
 
@@ -3934,7 +3961,7 @@ This design lets users annotate any section of `purpose.md` without losing their
 - If a section has no marker in the existing file, `preserve_user_zone()` treats the entire section body as user content and preserves it, replacing only what falls below any marker it finds.
 - The scaffold NEVER touches `config.toml`, `dashboard.md`, or any wiki page (`wiki/*.md`).
 
-→ User walkthrough: [Quick-Start Guide §14 — Enrich the wiki with scaffold](docs/user-quick-start-guide.md#scaffold)
+→ User walkthrough: [Quick-Start Guide §14 — Enrich the wiki with scaffold](user-quick-start-guide.md#step-14--enrich-the-wiki-with-scaffold)
 
 ---
 
@@ -4144,7 +4171,7 @@ Shared tools usable by any workflow remain in `_tools.py`.
 This convention keeps per-workflow logic isolated and independently testable
 while shared infrastructure stays centrally maintained.
 
-→ User walkthrough: [Quick-Start Guide §26 — Agentic Maintenance Workflows](docs/user-quick-start-guide.md#agentic-workflows)
+→ User walkthrough: [Quick-Start Guide §26 — Agentic Maintenance Workflows](user-quick-start-guide.md#agentic-workflows)
 
 ---
 
@@ -4797,7 +4824,7 @@ synthadoc workflow run --name content-health -w my-wiki
 
 **Provider parity:** `_parse_intent()` classifies the request (`list` / `roll back` / fix) for both execution paths. The API path turns it into the initial LLM instruction; the coding-tool CLI-provider path (`claude-code`, `opencode`) answers `list` and `roll back` directly in Python (no LLM call) and runs the scan → diff → approve → write loop otherwise.
 
-→ User walkthrough: [Quick-Start Guide §26 — Demo: Content Health Resolver](docs/user-quick-start-guide.md#demo--content-health-resolver)
+→ User walkthrough: [Quick-Start Guide §26 — Demo: Content Health Resolver](user-quick-start-guide.md#demo--content-health-resolver)
 
 ---
 
@@ -4850,6 +4877,7 @@ The cross-wiki feature is accessible from the web chat UI (`synthadoc web`):
 - **Context bar** — when the toggle is ON, a narrow strip above the conversation shows which wikis will be queried (`🌐 Querying across: finance-wiki · legal-wiki · ops-wiki`). After a response it updates to show which wikis responded and which were offline (`🌐 Searched: finance-wiki · legal-wiki  ·  ⚠ ops-wiki offline`).
 - **Citation pills** — cross-wiki citations use the format `[[wiki-name::PageTitle]]`, rendered as a two-part pill: `[wiki-name]  Page Title`.
 - **Offline indicator** — when one or more target wikis were unreachable, the context bar updates to show which wikis were offline: `🌐 Searched: finance-wiki · legal-wiki  ·  ⚠ ops-wiki offline`.
+- **Not-linked indicator (v1.6.0)** — with sign-in on, a peer the coordinator holds no key for (never linked, unlinked since, or its key was refused) was not read. It is left out of the searched list and named apart: `🌐 Searched: finance-wiki  ·  ⚠ legal-wiki not linked, ask an admin to link it`.
 - **Operation detection** — if the query text matches an operation keyword (`run`, `lint`, `ingest`, `resolve`, `orphan`, `promote`, etc.) while cross-wiki is ON, a dim footnote appears before submission: "This looks like an operation — will run on `finance-wiki` only." Operations always execute on the active wiki; they are never cross-wiki fanned out. When the server detects this pattern, `cross_wiki_skipped: true` is set in the response.
 - **Blocked operations (v1.5.2)** - when cross-wiki mode is ON and the question is classified as *any* synthadoc operation (lint, ingest, lifecycle, resolvers), nothing is dispatched: the coordinator returns a distinct "action required" box telling the user to deselect the globe icon, and the hint chips and typed question are kept so it can be re-sent. Classification uses `ActionAgent.classify()` (LLM extraction without dispatch), so regex false positives such as "how do I roll back a Kubernetes deployment?" fall through to normal cross-wiki search; a provider error in `classify()` also falls through instead of returning a 500.
 
@@ -4920,6 +4948,7 @@ Coordinator endpoint. Picks relevant wikis, fans out, merges, synthesises.
   "routing_warning": "",
   "cross_wiki_searched": ["finance-wiki", "legal-wiki", "ops-wiki"],
   "cross_wiki_offline": ["ops-wiki"],
+  "cross_wiki_unlinked": [],
   "cross_wiki_skipped": false,
   "cross_wiki_skip_reason": ""
 }
@@ -4934,7 +4963,7 @@ SSE stream with new event types emitted before the token stream:
 | Event | Payload | Description |
 |---|---|---|
 | `wikis_querying` | `{"wikis": []}` | Fan-out starting (spinner signal; actual wikis in `wikis_result`) |
-| `wikis_result` | `{"responded": ["finance-wiki"], "offline": ["ops-wiki"]}` | Fan-out complete; offline wikis listed |
+| `wikis_result` | `{"responded": ["finance-wiki"], "offline": ["ops-wiki"], "unlinked": ["legal-wiki"]}` | Fan-out complete; offline and not-linked wikis listed apart, and neither is in `responded`. `unlinked` is absent from servers older than 1.6.0 |
 | `token` | `{"text": "…"}` | LLM output token |
 | `citations` | `{"citations": ["finance-wiki::valuation-methods", …]}` | Citation list (omitted when empty) |
 | `gap` | `{"gap": true, "suggested_searches": []}` | Knowledge gap detected (omitted when `knowledge_gap` is false) |
@@ -5041,6 +5070,7 @@ To stop all running wikis: synthadoc stop --all
 | Scenario | Behaviour |
 |---|---|
 | Target wiki offline | Excluded from fan-out; `cross_wiki_offline` populated; offline indicator in Web UI context bar; answer synthesised from available wikis |
+| Target wiki not linked, or its key refused (sign-in on) | Not read; `cross_wiki_unlinked` populated and a `routing_warning` names `synthadoc cross-wiki link`; the Web UI context bar shows it as not linked, never as searched; answer synthesised from the other wikis |
 | All target wikis offline | `knowledge_gap: true`; message: "All target wikis were offline. Try `synthadoc serve --all --background`." |
 | Target wiki returns empty pages | Not a degradation; absent pages are simply not included in the merge; synthesis proceeds |
 | Target wiki HTTP timeout (> 15 s) | Treated as offline |
@@ -5055,6 +5085,8 @@ To stop all running wikis: synthadoc stop --all
 Synthadoc ships an OCI image, `chenp/synthadoc`, for server deployments, shared team wikis, CI/CD pipelines, and isolated personal use. The same image runs on Docker Engine and Docker Desktop, on the Apple `container` tool (macOS 26+, Apple Silicon), and on WSL Containers (`wslc`, Windows 11). It is published for `linux/amd64` and `linux/arm64`.
 
 → Operator guide: [Docker Deployment Guide](docker-deploy.md)
+
+From v1.6.0 the image runs as any user id, keeps sign-in state in a `/state` volume (`SYNTHADOC_HOME`), and its health check reports a wiki whose sign-in storage is unusable. Running a shared wiki in a container, with sign-in, roles and HTTPS, is covered in the [authentication handbook](auth-handbook.md#8-docker-and-host-differences); what it defends against is in the [threat model](auth-threat-model.md).
 
 ---
 
@@ -5148,6 +5180,23 @@ Pull the new image and re-create the container; wiki data lives on the host (for
 ---
 
 ## Appendix A — Release Feature Index
+
+### v1.6.0
+
+**Main feature: a wiki you can share.** Sign-in, four roles and HTTPS turn Synthadoc from a local-first tool into a platform a team can run on an intranet, in a private cloud, or hosted for partners and vendors. Local-first stays the default: `[auth] enforce` is `false` until you turn it on. User guide: [authentication handbook](auth-handbook.md); defences and accepted limits: [threat model](auth-threat-model.md); containers: [Docker deployment guide](docker-deploy.md); walkthrough of the review step: [Quick-Start Guide, Step 18](user-quick-start-guide.md#step-18--configure-candidates-staging).
+
+- **Role-based access** — `viewer`, `contributor`, `operator`, `admin`, each a superset of the one before. Every HTTP route, MCP tool and chat action is classified by the scope it needs, and anything unclassified is refused to every role. See [Authentication (v1.6.0)](#authentication-v160).
+- **People and programs** — password accounts (`synthadoc user add | list | role | passwd | disable | enable`, Argon2id, temporary passwords, a sign-in throttle that never locks) and named API keys (`synthadoc key create | list | revoke`, with expiry and a warning before it). A loopback-only admin listener and local admin key let the CLI manage a server on its own machine; the CLI sends that key only to a server that proves it holds it.
+- **Web UI** — sign-in, account bar with role badge and menu, controls shown by role, About footer, WCAG AA contrast, a sidebar drawer on narrow windows, and a "Cannot reach the server" message in place of "Unexpected error".
+- **Built-in HTTPS** — `[server] tls_cert` and `tls_key`; TLS 1.2 or later with ECDHE and AEAD suites only; start-up checks (`ERR-CFG-007`) and an expiry warning. A TLS proxy or tunnel in front is the alternative.
+- **Cross-wiki** — per-peer read keys (`cross-wiki link | unlink | peers`), a `sensitive` wiki that refuses unlisted coordinators, peers that serve TLS, and a peer that is not linked is named as such (`cross_wiki_unlinked`), not shown as searched.
+- **Candidate review for teams** — promote and discard need `operator`; the audit log records who decided; a reviewer approves only the text they opened; `retract` scans staged pages; an ingest job's result reports the pages it staged. Staging is off unless you turn it on (domain-template installs turn it on).
+- **Scheduler** — entries carry their creator, scopes and an integrity tag; `schedule confirm` re-signs them after a hand-edit, a restore, or before enabling enforcement.
+- **Chat** — follows ingest, lint and scaffold jobs and posts the result; asks for the URL on a bare ingest; chat ingest is limited to URLs when sign-in is on.
+- **Source URLs** — a token or key in a URL is warned about when queued and masked wherever the URL is shown; system certificates and `SSL_CERT_FILE` are trusted; TLS, name-resolution and missing-transcript failures are reported with their cause.
+- **Docker** — the image runs as any user id, `/state` holds `SYNTHADOC_HOME`, the health check reports unusable sign-in storage and stays degraded until the admin key is loaded, `ERR-WIKI-003` explains an unwritable folder (including rootless Docker), and Podman notes. Checked on Linux with Docker (rootful and rootless) and Podman.
+- **Other** — `synthadoc wiki rebind` after a move, rename or restore; `synthadoc audit backfill-citations` and `retract backfill`; the provenance view is filled for demo pages; a new wiki's `config.toml` lists every sign-in, TLS and staging setting.
+- **Known limits** — a hostile local process that grabs the wiki's port before the server starts; Windows key-file permissions are not checked; Review shows Promote and Discard to contributors (pressing them asks for an operator); session lifetime (12 h idle, 7 days) is fixed. Details in the [threat model](auth-threat-model.md).
 
 ### v1.5.7
 
@@ -5403,10 +5452,10 @@ Pull the new image and re-create the container; wiki data lives on the host (for
 
 ### v1.3.2
 
-- **Broken Citation Resolver Workflow** — 7th agentic maintenance workflow (`synthadoc workflow run --name broken-citation-resolver`). Scans all active pages for broken `^[file:L-L]` source citation markers (`broken_ref` / `malformed` / `out_of_range`); proposes targeted fixes per page with fuzzy source-name matching (`difflib.get_close_matches`, cutoff 0.72); validates each fix with a single-page re-scan (up to 3 attempts); loops until all citations are clean or escalates unresolvable cases. Confirm-before-act gate via `GATED_TOOLS = {"apply_citation_fixes"}`. Accessible from web UI (5th pre-prompt, "Fix broken citations" hint chip) and CLI. See [§38 Broken Citation Resolver Workflow](#38-broken-citation-resolver-workflow).
+- **Broken Citation Resolver Workflow** — 7th agentic maintenance workflow (`synthadoc workflow run --name broken-citation-resolver`). Scans all active pages for broken `^[file:L-L]` source citation markers (`broken_ref` / `malformed` / `out_of_range`); proposes targeted fixes per page with fuzzy source-name matching (`difflib.get_close_matches`, cutoff 0.72); validates each fix with a single-page re-scan (up to 3 attempts); loops until all citations are clean or escalates unresolvable cases. Confirm-before-act gate via `GATED_TOOLS = {"apply_citation_fixes"}`. Accessible from web UI (5th pre-prompt, "Fix broken citations" hint chip) and CLI. See [§39 Broken Citation Resolver Workflow](#39-broken-citation-resolver-workflow).
 - **`/lifecycle/status` — `broken_citations` count** — the status endpoint now includes a `broken_citations` integer field (count of `broken_ref` / `malformed` / `out_of_range` markers across all active pages). Used by `initial_hints()` (priority 5), `App.tsx` pre-prompt, and `POST /sessions` session context.
 - **`find_broken_citation_refs`** — new pure function in `lint_agent.py`; wraps `_check_page_citations` per-page check for all (or a subset of) active pages; returns `dict[str, list[dict]]`.
-- **Sensitive Data Retract** — `synthadoc retract scan` scans all wiki pages for configurable sensitive-data patterns (API keys, email addresses, phone numbers, SSNs, credit card numbers, generic secrets) and replaces matched values with `[REDACTED]` in place. The scan is incremental: `--changed-only` restricts the check to pages modified since the last cycle. The server auto-scans each page immediately after ingest completes. `synthadoc retract status` shows the full redaction audit trail — slug, pattern names, and counts, never the sensitive values themselves. Custom patterns can be added via `config.toml`. See [§37 Sensitive Data Retract](#37-sensitive-data-retract).
+- **Sensitive Data Retract** — `synthadoc retract scan` scans all wiki pages for configurable sensitive-data patterns (API keys, email addresses, phone numbers, SSNs, credit card numbers, generic secrets) and replaces matched values with `[REDACTED]` in place. The scan is incremental: `--changed-only` restricts the check to pages modified since the last cycle. The server auto-scans each page immediately after ingest completes. `synthadoc retract status` shows the full redaction audit trail — slug, pattern names, and counts, never the sensitive values themselves. Custom patterns can be added via `config.toml`. See [§38 Sensitive Data Retract](#38-sensitive-data-retract).
 - **CLI provider support for all 7 maintenance workflows** — all seven agentic maintenance workflows now run correctly with Claude Code (`provider = "claude-code"`) and Opencode (`provider = "opencode"`) as the LLM provider — no separate API key required. CLI providers are themselves LLM agents and refuse Synthadoc's JSON wire-format protocol as prompt injection; each workflow therefore implements a Python-driven `run_for_cli_provider` path that calls the same tool functions directly from code. Deterministic workflows (`IngestLintWorkflow`, `BrokenWikilinksWorkflow`, `BrokenCitationResolverWorkflow`, `LintReportWorkflow`, `ScaffoldWorkflow`) are fully Python-driven with no LLM call on the CLI path. Judgment-intensive workflows (`ContradictionResolverWorkflow`, `OrphanResolverWorkflow`) use a single, narrowly scoped `provider.complete()` call per item with a neutral system prompt. See [§39 Provider Compatibility](#provider-compatibility).
 
 ### v1.3.1
@@ -5450,7 +5499,7 @@ Pull the new image and re-create the container; wiki data lives on the host (for
 
 - **Agentic Ingest & Lint Workflow** — conversational agentic loop in the web UI chat that orchestrates re-ingest and lint runs without the user leaving the chat. Two workflows: **stale-pages bulk reingest** ("re-ingest stale pages") finds every stale page, confirms, re-ingests each one, then runs lint; **page-by-slug reingest** ("re-ingest the alan-turing page") re-ingests any single page by slug regardless of lifecycle state (active, draft, or stale). Built on a tool-call loop in the action agent: six tools (`find_stale_pages`, `find_page_source`, `ingest_source`, `poll_job`, `run_lint`, `confirm`); two new SSE event types (`tool_progress`, `confirm_request`); new `POST /ingest` and `POST /action/confirm` HTTP endpoints. Slug-based requests are intercepted by a regex fast-path before LLM extraction for reliable routing. Errors return as structured `tool_result` payloads — the stream never dies on a tool failure; partial completion continues with remaining pages. Graph sidebar maintenance chips in the web UI trigger both workflows with one click.
 - **Content snapshots and rollback** — page body captured at every lifecycle transition (manual CLI/Obsidian/MCP, lint-driven auto-transition); browse per-page version history with `synthadoc lifecycle history`; restore any prior version with `synthadoc lifecycle rollback` (saves current body first so rollback is always undoable). Content Snapshots tab added to the Obsidian Lifecycle modal. See [§23 Page Content Snapshots](#page-content-snapshots).
-- **Background vault monitoring** — Obsidian plugin registers `vault.on("modify")` with a 2-second per-slug debounce; on each quiet period it posts `POST /pages/{slug}/snapshot` to capture manual edits that do not trigger a lifecycle transition. Server-side deduplication ensures no snapshot is written when content is unchanged. See [§8 Background vault monitoring](#background-vault-monitoring-v120).
+- **Background vault monitoring** — Obsidian plugin registers `vault.on("modify")` with a 2-second per-slug debounce; on each quiet period it posts `POST /pages/{slug}/snapshot` to capture manual edits that do not trigger a lifecycle transition. Server-side deduplication ensures no snapshot is written when content is unchanged. See [§8 Background vault monitoring](#background-vault-monitoring-_v120_).
 - **Atomic page writes** — `WikiStorage.write_page` now writes to a `.tmp` sibling then calls `os.replace()`, eliminating the risk of a partial page file on mid-write crash or disk error. Shared `atomic_write_text()` utility in `synthadoc/utils.py` consolidates the pattern used by `write_page`, `Scheduler._save_raw`, and `Orchestrator._auto_block_domain` (BUG-24).
 - **CRLF fix — Markdown and TOML writers** — seven `write_text` call sites that write `.md` and `.toml` files were missing `newline="\\n"`, producing CRLF line endings on Windows and corrupting YAML frontmatter. All sites now force LF (BUG-23).
 - **Graph task GC fix** — the `asyncio.create_task()` result for the background graph build was not stored, allowing the GC to silently cancel the task. The reference is now kept in `_graph_task` and reused to deduplicate concurrent build requests (BUG-18).
@@ -5482,7 +5531,7 @@ Pull the new image and re-create the container; wiki data lives on the host (for
 - **Weighted knowledge graph edges** — graph edges now carry two signals: wikilink occurrences (+1 each) and co-source connections — pages compiled from the same source file (matched by SHA-256 hash) — (+2 per shared source). `edge_type` field added to `graph_edges` table (`wikilink`, `co_source`, or `mixed`). `GET /graph` exposes `edge_type` per edge. Web UI renders edge thickness proportional to weight (1–4 px) and dashed lines for pure co-source edges. Co-source edges appear immediately after ingest — before any wikilinks — surfacing hidden relationships in the graph. Schema migrated to version 3.
 - **Multi-platform agent skill files** — `synthadoc install` and `synthadoc scaffold` write `CLAUDE.md`, `AGENTS.md`, and `GEMINI.md` at wiki root; all three carry LLM-generated domain guidelines and the full CLI quick-reference so Claude Code, Codex CLI, OpenCode, Pi, and Gemini CLI users get first-class guidance without manual setup. Run `synthadoc scaffold` once on any pre-v1.1.0 wiki to generate the new files. See [§33](#33-multi-platform-agent-skill-files).
 - **Session history ingestion skill** — `.jsonl` session files from Claude Code and Codex CLI are ingested as wiki pages; human turns and substantive assistant responses extracted; tool calls, thinking blocks, and sub-agent scaffolding skipped; format auto-detected; `suggested_slug` derived from session date and first user message. Converts ephemeral problem-solving knowledge into searchable wiki entries. See [§5 Skills System — Session Skill](#session-skill--ai-session-history-ingestion).
-- **Obsidian knowledge graph panel** — new `Graph: show knowledge graph` command in the Obsidian plugin opens a draggable modal with a Canvas 2D force-directed graph. Features: Verlet integration, type filter dropdown, cluster legend, hover tooltip (title, slug, type, state, cluster, connections), click-to-open page in current pane, node drag to repin. Closes only via the × button — Escape and outside-click do not close the panel, matching the behaviour of other Synthadoc modals. **Large-wiki cap:** when the node set exceeds 300 (after any type filter is applied), nodes are ranked by degree (total edge count) and the 300 most-connected are displayed; edges to capped-out nodes are removed; a banner explains the cap and suggests using the type filter to narrow the view below 300. See [§8 Obsidian Plugin](#8-obsidian-plugin) and [§32 Knowledge Graph — Obsidian panel](#obsidian-knowledge-graph-panel-v110).
+- **Obsidian knowledge graph panel** — new `Graph: show knowledge graph` command in the Obsidian plugin opens a draggable modal with a Canvas 2D force-directed graph. Features: Verlet integration, type filter dropdown, cluster legend, hover tooltip (title, slug, type, state, cluster, connections), click-to-open page in current pane, node drag to repin. Closes only via the × button — Escape and outside-click do not close the panel, matching the behaviour of other Synthadoc modals. **Large-wiki cap:** when the node set exceeds 300 (after any type filter is applied), nodes are ranked by degree (total edge count) and the 300 most-connected are displayed; edges to capped-out nodes are removed; a banner explains the cap and suggests using the type filter to narrow the view below 300. See [§8 Obsidian Plugin](#8-obsidian-plugin) and [§32 Knowledge Graph — Obsidian panel](#obsidian-knowledge-graph-panel-_v110_).
 - **Per-section scaffold markers in `purpose.md`** — `purpose.md` now uses per-section `<!-- synthadoc:scaffold -->` markers. Users can write content above the marker in any `## Section` block; that content is preserved on every re-scaffold. A single-marker mode for `index.md` continues to work as before. See [§34 Synthadoc Scaffold Marker](#34-synthadoc-scaffold-marker).
 - **System pages excluded from knowledge graph** — `overview`, `index`, `dashboard`, `purpose`, and `log` are filtered out of `_build_graph()` before any edge computation so they cannot act as false hubs in Louvain cluster detection. Both the Obsidian graph panel and the web UI Graph tab reflect this exclusion.
 - **Web UI graph cluster legend** — the web UI Graph tab now shows a cluster legend below the canvas (matching the Obsidian plugin panel), with a color swatch and label for each Louvain cluster present in the filtered node set.

@@ -26,6 +26,10 @@
 > **Changes in v1.6.0.** Each is also marked **🆕 v1.6.0** where it appears:
 >
 > - [`SYNTHADOC_HOME`: keep keys and state across container recreates](#v160-synthadoc-home), and the `/state` mount point that now ships in the image.
+> - [Run as any user id](#d-file-permissions-on-linux-hosts), with a message that names the folder and the fix when the wiki folder is not writable (`ERR-WIKI-003`), including rootless Docker and Podman.
+> - [Health check](#health-check) that reports a wiki whose sign-in storage is unusable, and follows `tls_cert` when the server serves HTTPS.
+> - [HTTPS without a proxy](#f-security) (`[server] tls_cert` and `tls_key`), and [sign-in and roles](#users-and-api-keys-sign-in-on) for a shared wiki; [Step 6](#step-6--share-it-with-a-team-sign-in-and-https-optional) puts them together for a team.
+> - A [shared-host note](#who-else-on-a-shared-linux-host-can-see-the-wiki): what other accounts on a Linux host can read, and how to close it.
 
 ---
 
@@ -231,7 +235,6 @@ default = { provider = "gemini", model = "gemini-2.5-flash-lite" }
 # default = { provider = "anthropic", model = "claude-haiku-5-5" }
 # default = { provider = "anthropic", model = "claude-sonnet-5-5", effort = "low" }
 # default = { provider = "minimax", model = "MiniMax-M3", thinking = "disabled" }
-# default = { provider = "groq", model = "openai/gpt-oss-20b" }
 # default = { provider = "deepseek", model = "deepseek-flash", thinking = "disabled" }
 # default = { provider = "qwen", model = "qwen3.8-flash", thinking = "disabled" }
 # default = { provider = "kimi", model = "kimi-k3", thinking = "disabled" }
@@ -248,7 +251,6 @@ To switch providers: **comment out the active line** and **uncomment the one you
 [agents]
 # default = { provider = "gemini", model = "gemini-2.5-flash-lite" }
 default = { provider = "minimax", model = "MiniMax-M3", thinking = "disabled" }
-# default = { provider = "groq", model = "openai/gpt-oss-20b" }
 # ...
 ```
 
@@ -312,6 +314,72 @@ http://localhost:7070/app
 ```
 
 **Verify Obsidian:** open the `history-of-computing` vault in Obsidian (the same folder you installed in Step 2) and click the **bookmark icon** in the left navigator. The plugin connects to `localhost:7070` — the same address it used before Docker, so no settings change is needed.
+
+---
+
+### Step 6 — Share it with a team: sign-in and HTTPS (optional)
+
+For a wiki several people use. A wiki only you use needs none of this. The roles, the ways to get a certificate and the checks are in the [authentication handbook](auth-handbook.md); this step is only what is different in Docker. The commands are for Linux and macOS; on Windows write the paths and line breaks as in [Step 4](#step-4--start-the-container).
+
+**1. Get a certificate and key, then copy them into a Docker volume.** Make or obtain `cert.pem` and `key.pem` on the host (the handbook has the options, from a [self-signed certificate](auth-handbook.md#a-self-signed) to an [internal CA](auth-handbook.md#c-an-internal-ca-or-mkcert)), for example in `~/wikis/tls`. Then copy them into a volume with one throwaway container. The server runs as uid 1000 and refuses a key that other users can read (`ERR-CFG-007`), and a file mounted straight from a Windows or macOS host always looks readable by everyone, so a volume is the way that works on every platform:
+
+**Linux / macOS:**
+```bash
+docker run --rm --user 0 --entrypoint sh \
+  -v synthadoc-certs:/certs -v ~/wikis/tls:/src:ro chenp/synthadoc:latest \
+  -c "cp /src/cert.pem /src/key.pem /certs/ && chown 1000 /certs/*.pem && chmod 644 /certs/cert.pem && chmod 400 /certs/key.pem"
+```
+
+**Windows:**
+```bat
+docker run --rm --user 0 --entrypoint sh -v synthadoc-certs:/certs -v "%USERPROFILE%\wikis\tls:/src:ro" chenp/synthadoc:latest -c "cp /src/cert.pem /src/key.pem /certs/ && chown 1000 /certs/*.pem && chmod 644 /certs/cert.pem && chmod 400 /certs/key.pem"
+```
+
+(With Docker Compose you can use [secrets](https://docs.docker.com/compose/how-tos/use-secrets/) instead: the server accepts a key mounted at `/run/secrets` as it is, and the `tls_cert` and `tls_key` paths in step 3 become `/run/secrets/<secret name>`.)
+
+**2. Create the first admin.** Re-create the container with a state volume, so users and keys survive restarts, and with the certificates mounted read-only. It is still reachable from this machine only. Your wiki folder is not affected.
+
+```bash
+docker rm -f history-of-computing
+docker run -d --name history-of-computing \
+  -v ~/wikis/history-of-computing:/wiki \
+  -v synthadoc-certs:/certs:ro \
+  -v synthadoc-state:/state -e SYNTHADOC_HOME=/state \
+  -p 127.0.0.1:7070:7070 \
+  --env-file ~/wikis/.env \
+  chenp/synthadoc:latest
+
+docker exec -it history-of-computing synthadoc user add --name dan --role admin
+```
+
+**3. Turn on sign-in and HTTPS.** Stop the container:
+
+```bash
+docker stop history-of-computing
+```
+
+then edit the wiki's config **on the host**, `~/wikis/history-of-computing/.synthadoc/config.toml`. The certificate paths are the paths **inside the container**:
+
+```toml
+[server]
+tls_cert = "/certs/cert.pem"
+tls_key  = "/certs/key.pem"
+
+[auth]
+enforce = true
+```
+
+**4. Start it again on the address your team reaches.** A published port cannot be changed on an existing container, so remove it and run it again with the same command as in step 2, with the port line changed to publish beyond this machine (`0.0.0.0:7070:7070`, or `0.0.0.0:443:7070` for the standard HTTPS port). `SYNTHADOC_ALLOW_PLAIN_HTTP` is not needed: the server speaks HTTPS itself.
+
+**5. Check it.** Open `https://<your name>:7070/app` and sign in, then:
+
+```bash
+docker exec history-of-computing synthadoc audit events -n 5 --latest
+```
+
+You should see your `signin_ok`. The handbook's [Check your setup](auth-handbook.md#check-your-setup) says what else to look at.
+
+**Renewing the certificate.** Replace the files on the host, run the copy command from step 1 again, then `docker restart history-of-computing`: the certificate is read only when the server starts. To change the certificate or key paths, edit `config.toml` the same way and restart.
 
 ---
 
@@ -501,6 +569,20 @@ docker exec history-of-computing synthadoc schedule add --op "lint run" --cron "
 docker exec history-of-computing synthadoc schedule apply
 ```
 
+### Users and API keys (sign-in on)
+
+With `[auth] enforce = true`, create people and keys inside the container. Use `-it` for commands that ask for a password, so what you type is hidden, and plain `docker exec` (no `--user`) so the command runs as the user the server runs as:
+
+```bash
+docker exec -it history-of-computing synthadoc user add --name dan --role admin
+docker exec -it history-of-computing synthadoc user passwd alice --temporary
+docker exec history-of-computing synthadoc key create --name ci-ingest --role contributor --expires 90d
+docker exec history-of-computing synthadoc user list
+docker exec history-of-computing synthadoc key list
+```
+
+Turning enforcement on, where the keys live (`/state`) and the roles are in the [authentication handbook](auth-handbook.md#8-docker-and-host-differences); the same steps on a host are in [Step 28 of the quick start](user-quick-start-guide.md#step-28--share-the-wiki-sign-in-roles-and-https).
+
 ### Monitoring and audit
 
 ```bash
@@ -560,7 +642,7 @@ No change to how MCP is configured — just substitute the host port for whateve
 
 ### Team deployments
 
-On a shared server, the Web UI (`http://<server>:<port>/app`) becomes the primary interface for teammates who don't have Obsidian set up locally. The wiki owner can still use Obsidian locally by mounting the same wiki folder and pointing the plugin at the remote server URL.
+On a shared server, the Web UI (`http://<server>:<port>/app`) becomes the primary interface for teammates who don't have Obsidian set up locally. The wiki owner can still use Obsidian locally by mounting the same wiki folder and pointing the plugin at the remote server URL. Before teammates, partners or vendors use it, turn on sign-in and roles (see [Users and API keys](#users-and-api-keys-sign-in-on) and the [authentication handbook](auth-handbook.md)), and decide who reviews new pages: the web UI's **Review** tab stays empty until a [staging policy](user-quick-start-guide.md#step-18--configure-candidates-staging) is set.
 
 ---
 
@@ -672,19 +754,19 @@ ignores it with a warning).
 
 **Windows:**
 ```bat
-docker pull chenp/synthadoc:1.5.5
-docker run -d --name history-of-computing -v "%USERPROFILE%\wikis\history-of-computing:/wiki" -p 127.0.0.1:7070:7070 --env-file "%USERPROFILE%\wikis\.env" chenp/synthadoc:1.5.5
+docker pull chenp/synthadoc:1.6.0
+docker run -d --name history-of-computing -v "%USERPROFILE%\wikis\history-of-computing:/wiki" -p 127.0.0.1:7070:7070 --env-file "%USERPROFILE%\wikis\.env" chenp/synthadoc:1.6.0
 ```
 
 **Linux / macOS:**
 ```bash
-docker pull chenp/synthadoc:1.5.5
+docker pull chenp/synthadoc:1.6.0
 docker run -d \
   --name history-of-computing \
   -v ~/wikis/history-of-computing:/wiki \
   -p 127.0.0.1:7070:7070 \
   --env-file ~/wikis/.env \
-  chenp/synthadoc:1.5.5
+  chenp/synthadoc:1.6.0
 ```
 
 ### Viewing logs
@@ -1039,7 +1121,7 @@ After the response the bar updates to show what was actually reached:
 🌐  Searched: history-of-computing · ai-research
 ```
 
-If a peer was unreachable, it is flagged inline: `⚠ ai-research offline`. The coordinator still returns an answer from the available wikis.
+If a peer was unreachable, it is flagged inline: `⚠ ai-research offline`. With sign-in on, a peer that has not been linked is flagged as `⚠ ai-research not linked` instead (see [Cross-wiki](auth-handbook.md#7-cross-wiki)). Either way the coordinator still returns an answer from the available wikis.
 
 **Step 3 — Handle an offline wiki**
 
@@ -1356,7 +1438,7 @@ allowed_hosts = ["wiki.example.com"]
 
 Synthadoc refuses requests a browser makes for any other website. A server run directly with `synthadoc serve` on its default address also answers only to `127.0.0.1`, `localhost` and the names listed here.
 
-**HTTPS without a proxy.** A server that requires sign-in (`[auth] enforce = true`) can serve HTTPS itself when you have a certificate your clients already trust. Mount the certificate and its key read-only, then name them in the wiki's `.synthadoc/config.toml`:
+**HTTPS without a proxy.** A server that requires sign-in (`[auth] enforce = true`) can serve HTTPS itself when you have a certificate your clients already trust. Mount the certificate and its key read-only, then name them in the wiki's `.synthadoc/config.toml`. (On Docker Desktop for Windows or macOS a key mounted from the host is refused as readable by everyone: follow [Step 6](#step-6--share-it-with-a-team-sign-in-and-https-optional), which copies the files into a volume.)
 
 ```yaml
     volumes:
@@ -1378,6 +1460,8 @@ Both paths are absolute, the key has no passphrase, and the key must not be read
 **API keys:** always use `--env-file ~/wikis/.env`, never `-e KEY=value` on the command line. Restrict who can read the `.env` file: `chmod 600 ~/wikis/.env` on Linux/macOS; on Windows, keep it under your user profile, which other standard users cannot read.
 
 <a id="v160-synthadoc-home"></a>
+
+<a name="v160-synthadoc-home"></a>
 
 **🆕 v1.6.0 — Per-user state and secrets (`SYNTHADOC_HOME`):** besides the wiki, Synthadoc keeps per-user state under `~/.synthadoc` (inside a container, the container's own throwaway filesystem): the wiki registry, the default wiki, the cross-wiki routing file, global skills, the embedding model cache, and, from v1.6.0, API-key hashes (`auth/<wiki-id>/auth.db`). Set `SYNTHADOC_HOME` to an **absolute path on a mounted volume** so all of it survives a recreated container, for example `-e SYNTHADOC_HOME=/state -v synthadoc-state:/state`. It is optional: without it the container still works, but the registry and, with auth on, the API keys disappear with the container. Treat it as required once authentication is enabled.
 

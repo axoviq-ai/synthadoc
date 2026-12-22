@@ -41,8 +41,13 @@ def test_web_cmd_with_tls_checks_the_server_unverified_and_says_which_name_to_us
          patch("synthadoc.cli.web.httpx.get", mock):
         result = runner.invoke(app, ["web", "-w", "my-wiki", "--no-browser"])
     assert mock.call_args.kwargs["verify"] is False
-    assert "https://127.0.0.1:7777/app" in result.output
-    assert "certificate" in result.output.lower()
+    out = result.output
+    assert "certificate" in out.lower()
+    # the address that would warn is not offered as the web UI address
+    assert "https://127.0.0.1:7777/app" not in out
+    # the user is shown the form to use, with this server's port, for both kinds of setup
+    assert "https://localhost:7777/app" in out
+    assert "https://wiki.example.com/app" in out
 
 
 def test_web_cmd_with_tls_does_not_open_a_browser_that_would_warn():

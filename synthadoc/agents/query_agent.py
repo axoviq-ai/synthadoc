@@ -130,6 +130,8 @@ class QueryResult:
     cacheable: bool = True  # False for action results and live-data answers
     routing_warning: str = ""  # Non-empty when routing-scoped search fell back to full corpus
     cross_wiki_offline: list[str] = field(default_factory=list)
+    # Peers that answered 401 or 403: never linked, or their key was refused. They were not read.
+    cross_wiki_unlinked: list[str] = field(default_factory=list)
     cross_wiki_searched: list[str] = field(default_factory=list)
     cross_wiki_skipped: bool = False
     cross_wiki_skip_reason: str = ""

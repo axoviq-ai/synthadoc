@@ -14,7 +14,7 @@
       '-+###############+-'
 
        S Y N T H A D O C
-    Community Edition  v1.5.7
+    Community Edition  v1.6.0
   ────────────────────────────────
   Domain-agnostic LLM wiki engine
 ```
@@ -33,14 +33,14 @@
 <a href="https://github.com/axoviq-ai/synthadoc/blob/main/docs/user-quick-start-guide.md#agentic-workflows"><img src="https://img.shields.io/badge/Maintenance%20workflows-9-green" alt="Maintenance workflows"/></a>
 <a href="https://hub.docker.com/r/chenp/synthadoc"><img src="https://img.shields.io/docker/pulls/chenp/synthadoc?label=Docker+pulls" alt="Docker pulls"/></a>
 <a href="https://pepy.tech/projects/synthadoc"><img src="https://static.pepy.tech/personalized-badge/synthadoc?period=total&units=INTERNATIONAL_SYSTEM&left_color=BLACK&right_color=GREEN&left_text=PyPI+downloads" alt="PyPI downloads"/></a>
-<a href="https://github.com/axoviq-ai/synthadoc"><img src="https://img.shields.io/badge/Community%20Edition-v1.5.7-brightgreen.svg" alt="Version"/></a>
+<a href="https://github.com/axoviq-ai/synthadoc"><img src="https://img.shields.io/badge/Community%20Edition-v1.6.0-brightgreen.svg" alt="Version"/></a>
 </p>
 
-**Document version: v1.5.7**
+**Document version: v1.6.0**
 
 **An LLM wiki you can trust and operate: compiled at ingest, cited to the source line, governed by an audit trail and spend limits, and kept accurate by agentic maintenance. Built for solo users and enterprises alike.**
 
-> Built for individuals, small teams, and large organizations who need a knowledge base that stays accurate as documents accumulate.
+> Built for individuals, small teams, and large organizations who need a knowledge base that stays accurate as documents accumulate. From v1.6.0 a team can share it behind sign-in, roles and HTTPS: [see how](#share-it-with-your-team).
 
 **Documentation, FAQ and articles:** https://axoviq.com/resources/synthadoc
 
@@ -64,7 +64,40 @@ Compiling documents into a wiki is the starting point. What decides whether you 
 | **Hardened input and a security policy** | Source text is sanitised before any LLM call, file access is confined to the wiki root, and vulnerabilities are reported privately | [Source sanitizer](https://github.com/axoviq-ai/synthadoc/blob/main/docs/design.md#29-pre-llm-source-sanitizer), [SECURITY.md](https://github.com/axoviq-ai/synthadoc/blob/main/SECURITY.md) |
 | **Sign-in, roles and HTTPS** | Opt-in sign-in for a shared wiki: four roles (viewer, contributor, operator, admin), passwords and API keys, a loopback-only admin key, and built-in HTTPS or a proxy | [Authentication handbook](https://github.com/axoviq-ai/synthadoc/blob/main/docs/auth-handbook.md), [threat model](https://github.com/axoviq-ai/synthadoc/blob/main/docs/auth-threat-model.md) |
 
-For the capability-by-capability comparison with typical RAG, NotebookLM and Notion AI, see [Why Synthadoc?](#why-synthadoc).
+For the capability-by-capability comparison with typical RAG, Gemini Notebook (formerly NotebookLM) and Notion AI, see [Why Synthadoc?](#why-synthadoc).
+
+<a name="share-it-with-your-team"></a>
+
+## Share It with Your Team: Sign-in, Roles and HTTPS
+
+**New in v1.6.0.** Synthadoc started as a local-first tool for one person. It is now also a knowledge platform that a team or an organization can share, with the access control, encryption and deployment options that sharing needs. Local-first is still the default: nothing changes until you turn sign-in on with one line, `[auth] enforce = true`.
+
+| Use case | What it looks like |
+| --- | --- |
+| **A team or department on a private network** | One server on the intranet or in a private cloud. Colleagues sign in from the web UI, the CLI or Obsidian, each with the role that fits their job. The wiki, its sources and its audit trail stay inside the organization |
+| **Domain knowledge hosted for partners, vendors and customers** | One wiki on a cloud server, private or public, that outside parties reach over HTTPS. Give each person an account with the lowest role that does their work: a vendor asks questions (viewer), a partner adds sources that your team reviews (contributor) |
+| **Automation and AI clients** | CI jobs, scripts and MCP clients such as Claude use API keys, one per client, that can be revoked at any time |
+
+**What you get**
+
+- **Role-based access.** Four roles, each a superset of the one before: *viewer* (ask and read), *contributor* (also ingest sources), *operator* (also run maintenance and promote or discard staged pages) and *admin* (also users, keys, audit log, costs and policies). Every API route, MCP tool and chat action is checked against the caller's role, and anything not classified is refused.
+- **Sign-in for people, keys for programs.** Password accounts with temporary passwords that must be changed at first use and a sign-in throttle that slows guessing without locking anyone out. Named API keys with an expiry, a warning before they run out, and instant revocation.
+- **Review before publication.** With a staging policy, new pages wait for an operator to promote or discard them, and the audit log records who decided. A reviewer approves only the text they opened.
+- **Encrypted in transit.** Built-in HTTPS from a certificate and key in `config.toml` (TLS 1.2 or later, modern cipher suites only), or your own reverse proxy or tunnel.
+- **Docker ready.** The image runs as any user id, keeps its state in a volume, and its health check reports a wiki whose sign-in storage is unusable. Checked on Linux with Docker (rootful and rootless) and Podman.
+- **Accountability.** The audit log names who did what. Keys and passwords never appear in logs, and secrets in source URLs are masked wherever they are shown.
+- **Cross-wiki with limits.** Per-peer keys for cross-wiki queries, and a *sensitive* wiki refuses reads from coordinators you have not allowed.
+
+```bash
+synthadoc user add --name dan --role admin -w my-wiki        # first admin; the password is asked twice
+synthadoc stop -w my-wiki                                    # then set enforce = true under [auth] in my-wiki/.synthadoc/config.toml
+synthadoc serve -w my-wiki                                   # web UI now asks for sign-in; API calls need a key
+synthadoc key create --name ci-ingest --role contributor --expires 90d -w my-wiki
+```
+
+**Working on your own?** Leave `[auth] enforce` off, which is the default. Synthadoc stays local-first, with no accounts, roles or sign-in, exactly as before.
+
+Start with the [authentication handbook](https://github.com/axoviq-ai/synthadoc/blob/main/docs/auth-handbook.md) (concepts, roles, setup in order, TLS, Docker, operating it, upgrading from 1.5.x), then the [threat model](https://github.com/axoviq-ai/synthadoc/blob/main/docs/auth-threat-model.md) for what it protects against and the limits we accept. For containers, see [Docker deployment](https://github.com/axoviq-ai/synthadoc/blob/main/docs/docker-deploy.md).
 
 ---
 
@@ -98,6 +131,7 @@ For the capability-by-capability comparison with typical RAG, NotebookLM and Not
 
 ## Table of Contents
 
+- [Share It with Your Team](#share-it-with-your-team)
 - [Who Is It For?](#who-is-it-for)
 - [Inspiration and Vision](#inspiration-and-vision)
 - [Problems Addressed](#problems-addressed)
@@ -151,7 +185,8 @@ Most knowledge-management tools retrieve and summarize at query time. Synthadoc 
 | Sub-agent skills/plugins | Featuring a 3-tier lazy-load capability system, the platform allows for the injection of custom skills and hooks via a plug-and-play interface, ensuring core stability is never compromised during extension                                     |
 | LLM wiki vs. RAG         | Pre-compiled structured knowledge beats query-time synthesis for contradiction detection, graph traversal, and offline access                                                                                                                     |
 | CLI / HTTP               | A unified interface via CLI and RESTful endpoints, the system streamlines full-spectrum integration: from data ingestion and querying to automated linting, security auditing, and job orchestration                                              |
-| Local-first              | All data stays on your machine; localhost-only network binding; no cloud dependency except the LLM API itself                                                                                                                                     |
+| Local-first              | By default all data stays on your machine, with localhost-only network binding and no cloud dependency except the LLM API itself. Working alone, leave sign-in off and nothing changes                                                            |
+| Shared domain knowledge  | A wiki becomes a knowledge base a team or an organisation shares: sign-in with four roles, named API keys, review before publication, HTTPS and Docker, so one LLM-compiled wiki can serve many people on your own server, private cloud or public cloud, with your data and your choice of LLM provider |
 | Provider choice          | LLM backends including free-tier Gemini and Groq, paid Anthropic/OpenAI/DeepSeek/MiniMax/Qwen (DashScope), local Ollama and Qwen, and coding-tool CLI providers (Claude Code, Opencode) — no API key required if you already have a subscription. A small model (Claude Haiku 5.5, DeepSeek, or MiniMax with thinking disabled) is sufficient for every use case |
 
 ---
@@ -170,9 +205,9 @@ RAG retrieves document chunks at query time. Synthadoc **compiles** knowledge at
 | **Knowledge lifecycle invisible**         | 5-state machine (`draft → active → contradicted / stale → archived`); auto-transitions via lint; immutable event log          |
 | **Repeat ingest is expensive**            | 3-layer cache (embedding, LLM, provider prompt) — repeat lint on unchanged pages costs near-zero tokens                         |
 | **Knowledge locked in proprietary tools** | Plain Markdown + YAML frontmatter; [OKF v0.3](https://github.com/open-knowledge-format/open-knowledge-format/blob/main/SPEC.md) compatible; fully offline-readable in any editor                                     |
-| **Wiki structure drifts with growth**     | `scaffold` regenerates index, AGENTS.md, and purpose.md from current wiki state without touching linked pages                    |
+| **Wiki structure drifts with growth**     | `scaffold` lets the wiki keep up with its own growth: it regenerates the index categories, AGENTS.md and purpose.md from current content, on demand or on a schedule, without touching linked pages or your own text |
 | **Migration requires full re-ingestion**  | Single-zip backup + restore with port/domain rewriting; no re-ingestion needed                                                   |
-| **Cost and compliance exposure**          | Localhost-only; per-job token+cost log; configurable soft-warn and hard-gate thresholds                                          |
+| **Cost and compliance exposure**          | Your data stays on your own machine or server (localhost-only by default; sign-in, roles and HTTPS when shared); per-job token+cost log; configurable soft-warn and hard-gate thresholds |
 
 > **Citation quality:** Generated pages include inline citations linking every claim to its source lines. Pages without citations trigger a model-compatibility warning — use Gemini 2.5 Flash or higher for reliable citation annotation.
 >
@@ -186,7 +221,7 @@ Every **Yes** below is a built-in feature — no add-ons or upgrades required.
 
 ### Knowledge Quality
 
-| Capability                                                                                                                                                                                                                                                                                                          | Synthadoc | Typical RAG | NotebookLM | Notion AI |
+| Capability                                                                                                                                                                                                                                                                                                          | Synthadoc | Typical RAG | Gemini Notebook | Notion AI |
 | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------- | ----------- | ---------- | --------- |
 | **[Ingest-time synthesis](https://github.com/axoviq-ai/synthadoc/blob/main/docs/design.md#ingestagent)** — sources compiled into the wiki at ingest; not re-summarised at query time                                                                                                                                                                                | **Yes**   | No          | Partial    | No        |
 | **[Contradiction detection & resolution](https://github.com/axoviq-ai/synthadoc/blob/main/docs/user-quick-start-guide.md#step-9--resolve-a-contradiction)** — conflicting claims flagged `status: contradicted`; auto-resolve available; full conflict history                                                                                                      | **Yes**   | No          | No         | No        |
@@ -197,53 +232,54 @@ Every **Yes** below is a built-in feature — no add-ons or upgrades required.
 
 ### Knowledge Structure
 
-| Capability                                                                                                                                                                                                                                                                                                                                                                                                                                                   | Synthadoc | Typical RAG | NotebookLM | Notion AI |
+| Capability                                                                                                                                                                                                                                                                                                                                                                                                                                                   | Synthadoc | Typical RAG | Gemini Notebook | Notion AI |
 | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------- | ----------- | ---------- | --------- |
 | **[Weighted knowledge graph + D3 visualisation](https://github.com/axoviq-ai/synthadoc/blob/main/docs/user-quick-start-guide.md#step-24--knowledge-graph)** — `[[wikilinks]]` auto-built at ingest; co-source edges connect pages compiled from the same document; edge thickness reflects combined weight; dashed edges for co-source-only relationships; Louvain cluster colouring; click node to query; **scales to thousands of pages** — wikis over 300 pages open on a cluster overview (named clusters, click to drill in), 5,000 pages in ~6 s at 60 fps; Obsidian graph panel: same graph inside Obsidian via Canvas, type filter, click node to open page | **Yes**   | No          | Partial    | No        |
 | **[Orphan page detection](https://github.com/axoviq-ai/synthadoc/blob/main/docs/user-quick-start-guide.md#step-10--fix-an-orphan-page)** — unreferenced pages surfaced by lint with ready-to-paste index entries                                                                                                                                                                                                                                                                                             | **Yes**   | No          | No         | No        |
 | **[Query-scoped routing](https://github.com/axoviq-ai/synthadoc/blob/main/docs/user-quick-start-guide.md#step-17--set-up-routingmd--scoped-search)** — ROUTING.md maps wiki branches to page slugs; queries auto-select relevant branches; new pages auto-slotted                                                                                                                                                                                                                                            | **Yes**   | No          | No         | No        |
 | **[Candidates staging](https://github.com/axoviq-ai/synthadoc/blob/main/docs/user-quick-start-guide.md#step-18--configure-candidates-staging)** — ingest pages to a staging area first; review, promote, or discard before they enter the live wiki                                                                                                                                                                                                                                                          | **Yes**   | No          | No         | No        |
-| **[Scaffold automation](https://github.com/axoviq-ai/synthadoc/blob/main/docs/user-quick-start-guide.md#step-14--enrich-the-wiki-with-scaffold)** — regenerates index categories, AGENTS.md/CLAUDE.md/GEMINI.md, and purpose.md from current wiki state; protected pages never overwritten                                                                                                                                                                                                                   | **Yes**   | No          | No         | No        |
+| **[Self-improving scaffold](https://github.com/axoviq-ai/synthadoc/blob/main/docs/user-quick-start-guide.md#step-14--enrich-the-wiki-with-scaffold)** — as sources keep arriving, the wiki re-derives its own structure from what it now contains: index categories, the AGENTS.md/CLAUDE.md/GEMINI.md guides and purpose.md, on demand or on a schedule; your own text and protected pages are never overwritten                                                                                            | **Yes**   | No          | No         | No        |
 | **[Domain templates](https://github.com/axoviq-ai/synthadoc/blob/main/synthadoc/templates/README.md)** — 30 fully-authored templates (finance, technology, healthcare, legal, and more) so you start with the right agent guidelines, routing, and structure from day one                                                                                                                                                                                                                                    | **Yes**   | No          | No         | No        |
 
 ### Search & Query
 
-| Capability                                                                                                                                                                                                                                          | Synthadoc          | Typical RAG | NotebookLM | Notion AI |
+| Capability                                                                                                                                                                                                                                          | Synthadoc          | Typical RAG | Gemini Notebook | Notion AI |
 | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------ | ----------- | ---------- | --------- |
 | **[Query decomposition + gap detection](https://github.com/axoviq-ai/synthadoc/blob/main/docs/user-quick-start-guide.md#knowledge-gap-detection)** — compound questions split into parallel BM25 sub-queries; thin results trigger a knowledge-gap callout with suggested web searches              | **Yes**            | Partial     | No         | No        |
 | **[BM25 TF fallback + compound identifier search](https://github.com/axoviq-ai/synthadoc/blob/main/docs/design.md#queryagent)** — reliable results on small corpora (IDF collapse → TF fallback); underscore identifiers expanded at index and query time so `capex growth` matches `capex_growth` | **Yes**            | No          | No         | No        |
-| **[Web search → wiki pages](https://github.com/axoviq-ai/synthadoc/blob/main/docs/user-quick-start-guide.md#step-12--web-search-ingestion)** — Tavily search fans out into parallel URL ingest jobs; gap callout in web UI suggests searches inline                                                | **Yes**            | No          | No         | No        |
-| **[Semantic search](https://github.com/axoviq-ai/synthadoc/blob/main/docs/design.md#semantic-search)** — on by default for new wikis when installed (`pip install "synthadoc[vectors]"`, built into the Docker image): BM25 fused with local embeddings (`BAAI/bge-small-en-v1.5`); Chinese/Japanese/Korean text stays on keyword search; finds pages asked about in your own words, keeps exact-name precision ([benchmark](https://github.com/axoviq-ai/synthadoc/blob/main/benchmarks/retrieval/README.md))| **Yes** (optional) | Varies      | No         | No        |
+| **[Web search → wiki pages](https://github.com/axoviq-ai/synthadoc/blob/main/docs/user-quick-start-guide.md#step-12--web-search-ingestion)** — Tavily search fans out into parallel URL ingest jobs; gap callout in web UI suggests searches inline                                                | **Yes**            | No          | Yes        | Partial   |
+| **[Semantic search](https://github.com/axoviq-ai/synthadoc/blob/main/docs/design.md#semantic-search)** — on by default for new wikis when installed (`pip install "synthadoc[vectors]"`, built into the Docker image): BM25 fused with local embeddings (`BAAI/bge-small-en-v1.5`); Chinese/Japanese/Korean text stays on keyword search; finds pages asked about in your own words, keeps exact-name precision ([benchmark](https://github.com/axoviq-ai/synthadoc/blob/main/benchmarks/retrieval/README.md))| **Yes**            | Varies      | Yes        | Yes       |
 | **[Streaming output + query cache](https://github.com/axoviq-ai/synthadoc/blob/main/docs/user-quick-start-guide.md#step-23--query-caching)** — token-by-token streaming; cache key = question + wiki version; auto-invalidates on ingest or lifecycle change                                        | **Yes**            | Partial     | Partial    | Partial   |
 | **[Proportional context budget](https://github.com/axoviq-ai/synthadoc/blob/main/docs/design.md#31-proportional-context-budget)** — sources allocated proportionally to model context window (60 % wiki / 20 % history / 15 % system / 5 % index); replaces fixed top-N cap                         | **Yes**            | No          | No         | No        |
 | **[Cross-wiki federation](https://github.com/axoviq-ai/synthadoc/blob/main/docs/user-quick-start-guide.md#appendix-l--cross-wiki-queries)** — `synthadoc query --cross-wiki` fans out a single query across all registered running wikis; LLM auto-routes to relevant wikis; knowledge-gap detection with wiki-aware suggested searches across the federation (v1.5.2); `[[wiki-name::PageTitle]]` citation pills; amber offline banner when a target wiki is unreachable; graceful degradation when wikis are offline | **Yes**            | No          | No         | No        |
 
 ### Interfaces & Integration
 
-| Capability                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   | Synthadoc | Typical RAG | NotebookLM | Notion AI |
+| Capability                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   | Synthadoc | Typical RAG | Gemini Notebook | Notion AI |
 | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------- | ----------- | ---------- | --------- |
 | **[Obsidian integration](https://github.com/axoviq-ai/synthadoc/blob/main/docs/user-quick-start-guide.md#step-3--open-the-vault-in-obsidian)** — native plugin: ingest modal, streaming query, lint report, lifecycle controls, context pack builder, provenance viewer, export modal, **knowledge graph panel** (Canvas force graph, type filter, hover tooltip, click-to-open page); **background vault monitoring** (auto-snapshot on every file save, 2 s debounce, dedup so unchanged saves are free); Reading View set as default on install so citation chips are visible immediately | **Yes**   | No          | No         | No        |
 | **[Web chat UI](https://github.com/axoviq-ai/synthadoc/blob/main/docs/user-quick-start-guide.md#step-22--use-the-web-chat-ui)** — `synthadoc web`: streaming answers, session sidebar, multi-turn history, knowledge-gap callouts, knowledge graph tab, **light/dark/system theme toggle**                                                                                                                                                                                                                                                                                                                                       | **Yes**   | No          | Yes        | Yes       |
-| **[MCP server](https://github.com/axoviq-ai/synthadoc/blob/main/docs/design.md#27-mcp-server)** — 12 tools; Claude Desktop (stdio), Claude Code (SSE), n8n/LangGraph (HTTP/SSE); brain+memory architecture; no double-LLM cost for reads                                                                                                                                                                                                                                                                                                                                                     | **Yes**   | No          | No         | No        |
+| **[MCP server](https://github.com/axoviq-ai/synthadoc/blob/main/docs/design.md#27-mcp-server)** — 12 tools; Claude Desktop (stdio), Claude Code (SSE), n8n/LangGraph (HTTP/SSE); brain+memory architecture; no double-LLM cost for reads                                                                                                                                                                                                                                                                                                                                                     | **Yes**   | No          | No         | Yes       |
 | **[Context packs](https://github.com/axoviq-ai/synthadoc/blob/main/docs/user-quick-start-guide.md#step-19--build-a-context-pack)** — goal → sub-questions → token-budget evidence pack; REST + MCP callable; paste into any LLM chat as grounded context                                                                                                                                                                                                                                                                                                                                   | **Yes**   | No          | No         | No        |
 | **[Export formats](https://github.com/axoviq-ai/synthadoc/blob/main/docs/user-quick-start-guide.md#step-21--export-your-wiki)** — `llms.txt`, `llms-full.txt`, GraphML, JSON (provenance + lifecycle), OKF v0.3 bundle; lifecycle-filtered; zero extra LLM calls                                                                                                                                                                                                                                                                                                                             | **Yes**   | No          | Partial    | No        |
 | **[Multi-platform agent skill files](https://github.com/axoviq-ai/synthadoc/blob/main/docs/design.md#multi-platform-agent-skill-files)** — `AGENTS.md` (Codex/OpenCode), `CLAUDE.md` (Claude Code), `GEMINI.md` (Gemini CLI); all include full CLI quick-reference, domain guidelines, MCP tool table; regenerated by `scaffold`                                                                                                                                                                                                                                                             | **Yes**   | No          | No         | No        |
+| **[Standalone document skills](https://github.com/axoviq-ai/synthadoc/blob/main/docs/user-quick-start-guide.md#appendix-o--standalone-skills-for-claude-code)** — the built-in skills (docx, xlsx, pptx, pdf, url, youtube, web search, markdown, session) install into Claude Code with `npx skills add` and run on their own: no wiki, no server, no Synthadoc engine                                                                                                                                                                                                                      | **Yes**   | No          | No         | No        |
 
 ### Content Sources
 
-| Capability                                                                                                                                                                                                                        | Synthadoc | Typical RAG | NotebookLM | Notion AI |
+| Capability                                                                                                                                                                                                                        | Synthadoc | Typical RAG | Gemini Notebook | Notion AI |
 | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------- | ----------- | ---------- | --------- |
 | **[Multi-format ingest](https://github.com/axoviq-ai/synthadoc/blob/main/docs/design.md#built-in-skills)** — PDF, DOCX, PPTX, XLSX/CSV, Markdown, TXT, images (vision), web URLs, YouTube transcripts, AI session transcripts (.jsonl)                                            | **Yes**   | Varies      | Partial    | Partial   |
-| **[Web search decomposition](https://github.com/axoviq-ai/synthadoc/blob/main/docs/user-quick-start-guide.md#step-12--web-search-ingestion)** — broad topics decomposed into focused Tavily keyword searches; results merged and deduplicated                                     | **Yes**   | No          | No         | Partial   |
+| **[Web search decomposition](https://github.com/axoviq-ai/synthadoc/blob/main/docs/user-quick-start-guide.md#step-12--web-search-ingestion)** — broad topics decomposed into focused Tavily keyword searches; results merged and deduplicated                                     | **Yes**   | No          | Partial    | Partial   |
 | **[YouTube transcript ingest](https://github.com/axoviq-ai/synthadoc/blob/main/docs/user-quick-start-guide.md#step-13--ingest-a-youtube-video)** — timestamped transcript + executive summary; no API key; auto-generated captions supported                                      | **Yes**   | No          | Yes        | No        |
 | **[Multilingual / CJK queries](https://github.com/axoviq-ai/synthadoc/blob/main/docs/design.md#queryagent)** — Chinese, Japanese, Korean — no false knowledge gaps                                                                                                               | **Yes**   | Limited     | No         | No        |
 | **[Multiple LLM providers + coding tools](https://github.com/axoviq-ai/synthadoc/blob/main/docs/user-quick-start-guide.md#appendix-c--switching-llm-providers)** — Gemini, Groq, Qwen, MiniMax, DeepSeek, Anthropic, OpenAI, Ollama, Kimi; Claude Code and Opencode (no API key needed) | **Yes**   | No          | No         | No        |
 
 ### Operations & Trust
 
-| Capability                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      | Synthadoc | Typical RAG              | NotebookLM             | Notion AI                                                                                           |
+| Capability                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      | Synthadoc | Typical RAG              | Gemini Notebook | Notion AI                                                                                           |
 | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------- | ------------------------ | ---------------------- | --------------------------------------------------------------------------------------------------- |
-| **Local-first + offline artifact** — source documents never leave your machine; compiled wiki is plain Markdown, fully readable offline in any editor without the server                                                                                                                                                                                                                                                                                                                                                                                                                       | **Yes**   | Varies                   | No                     | No                                                                                                  |
+| **Local-first + offline artifact** — source documents never leave your machine; compiled wiki is plain Markdown, fully readable offline in any editor without the server                                                                                                                                                                                                                                                                                                                                                                                                                       | **Yes**   | Varies                   | No                     | Partial                                                                                             |
 | **[Portable backup / restore](https://github.com/axoviq-ai/synthadoc/blob/main/docs/design.md#28-backup--restore)** — single zip: wiki pages + audit/lifecycle DB + config; port and domain rewriting on restore; migrate machines without re-ingesting                                                                                                                                                                                                                                                                                                                                                                                         | **Yes**   | No — re-ingest required | No — AI metadata lost | No                                                                                                  |
 | **[Lifecycle content snapshots + rollback](https://github.com/axoviq-ai/synthadoc/blob/main/docs/user-quick-start-guide.md#snapshots-and-content-recovery)** — page body captured at every lifecycle transition (manual CLI/Obsidian, lint-driven auto-transition, or Obsidian vault save); deduplicated so unchanged saves cost nothing; browse per-page version history with `lifecycle history` (newest-first, with reason); restore any prior version with `lifecycle rollback`; rollback saves the current body first so it is always undoable                                                                                             | **Yes**   | No                       | No                     | Partial — Notion has time-based edit history (plan-gated, no lifecycle tie, no auditable rollback) |
 | **[Cost guard + full audit trail](https://github.com/axoviq-ai/synthadoc/blob/main/docs/user-quick-start-guide.md#step-15--audit-features)** — per-job token + cost log; soft-warn and hard-gate thresholds; `audit citations` validates every claim citation; immutable event log                                                                                                                                                                                                                                                                                                                                                              | **Yes**   | No                       | No                     | No                                                                                                  |
@@ -253,6 +289,7 @@ Every **Yes** below is a built-in feature — no add-ons or upgrades required.
 | **[Per-source truncation flag](https://github.com/axoviq-ai/synthadoc/blob/main/docs/design.md#30-per-source-truncation-flag)** — `--max-source-chars` caps any source (PDF, DOCX, web page, plain text) before the LLM call; truncated sources flagged with `truncated: true` in frontmatter and warned in lint output                                                                                                                                                                                                                                                                                                                         | **Yes**   | No                       | No                     | No                                                                                                  |
 | **[Docker deployment](https://github.com/axoviq-ai/synthadoc/blob/main/docs/docker-deploy.md)** — official `chenp/synthadoc` image (amd64 + arm64); one container per wiki with HTTP API, Web UI, and MCP on one port; Compose recipes for multi-wiki cross-wiki queries and an Ollama sidecar; non-root, secrets via `--env-file` only; startup log names the exact `-p` port mapping the container needs; sidebar shows your wiki's real name (`display_name`, or `SYNTHADOC_WIKI_NAME`); `templates sync` keeps `-w <name>` in `seeds.md`; `uninstall` finds wikis created by one-off containers | **Yes**   | Varies — usually DIY       | No                     | No                                                                                                  |
 | **[Security hardening + policy](https://github.com/axoviq-ai/synthadoc/blob/main/SECURITY.md)** — external file paths are off by default and set only in server config (`allow_external_paths`, immune to reverse-proxy spoofing); `/ingest` and `/analyse` confined to the wiki root; URL sources fetched through an SSRF guard (private, loopback and cloud-metadata addresses refused, `allow_private_urls` opt-in); CodeQL scanning, ReDoS and path-injection fixes, least-privilege CI tokens; private vulnerability reporting | **Yes**   | No                         | No                     | No                                                                                                  |
+| **[Team sharing on your own server](https://github.com/axoviq-ai/synthadoc/blob/main/docs/auth-handbook.md)** — sign-in with four roles (viewer, contributor, operator, admin), named API keys with expiry and instant revocation, an audit log of who did what, review before publication, and built-in HTTPS (TLS 1.2 or later) or your own proxy; runs on your machine, private cloud or public cloud, and is off by default so a solo wiki stays local-first                                                                    | **Yes**   | Varies — usually DIY       | Yes — hosted only      | Yes — hosted only                                                                                   |
 | **[Multi-wiki isolation](https://github.com/axoviq-ai/synthadoc/blob/main/docs/design.md#wiki-targeting)** — each wiki on its own port with independent config, audit trail, and job queue; switch with `synthadoc use`                                                                                                                                                                                                                                                                                                                                                                                                                         | **Yes**   | No                       | Partial                | No                                                                                                  |
 | **[Agentic maintenance workflows](https://github.com/axoviq-ai/synthadoc/blob/main/docs/user-quick-start-guide.md#agentic-workflows)** — nine conversational workflows (stale-page re-ingest, broken wikilinks fix, lint report, scaffold regeneration, **contradiction resolver**, **orphan resolver**, **[broken citation resolver](https://github.com/axoviq-ai/synthadoc/blob/main/docs/user-quick-start-guide.md#demo--broken-citation-resolver)**, **[content health resolver](https://github.com/axoviq-ai/synthadoc/blob/main/docs/user-quick-start-guide.md#demo--content-health-resolver)**) via web UI or `synthadoc workflow` CLI; confirm-before-act gate on all writes; graph sidebar chips trigger workflows with one click                                                                                                    | **Yes**   | No                       | No                     | No                                                                                                  |
 | **[Sensitive Data Retract](https://github.com/axoviq-ai/synthadoc/blob/main/docs/user-quick-start-guide.md#step-27--scan-and-retract-sensitive-data)** — scan all wiki pages for API keys, emails, SSNs, credit cards, and custom patterns; apply `[REDACTED]` in place; background scan is incremental (only pages modified since the last cycle are checked); server auto-scans ingested pages immediately after each ingest job completes; `--changed-only` CLI flag for incremental manual runs; `synthadoc retract status` captures the full retraction audit trail (slug, pattern names, counts — never the sensitive values themselves) | **Yes**   | No                       | No                     | No                                                                                                  |
@@ -433,7 +470,6 @@ Synthadoc defaults to **Gemini Flash** — free tier, no credit card, 1 million 
 | Provider         | Free tier                                                 | Vision          | Get key                                                                                                                             |
 | ---------------- | --------------------------------------------------------- | --------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
 | **Gemini Flash** | Yes — 15 RPM / 1M tokens/day, no credit card             | Yes             | [aistudio.google.com](https://aistudio.google.com/app/apikey)                                                                       |
-| Groq             | Yes — rate-limited                                       | No              | [console.groq.com](https://console.groq.com/keys)                                                                                   |
 | Ollama           | Yes — runs locally, no key (**the local LLM needs a GPU**) | Model-dependent | [ollama.com](https://ollama.com)                                                                                                    |
 | Qwen             | Yes — 1M free tokens (90-day trial), then paid DashScope | Model-dependent | [bailian.console.aliyun.com](https://bailian.console.aliyun.com/)                                                                   |
 | MiniMax          | No — pay-per-token                                       | Yes             | [platform.minimax.io](https://platform.minimax.io/)                                                                                 |
@@ -451,7 +487,6 @@ Synthadoc defaults to **Gemini Flash** — free tier, no credit card, 1 million 
 ```bash
 # macOS / Linux — add to ~/.bashrc or ~/.zshrc to persist
 export GEMINI_API_KEY=AIza…          # default — free tier, 1M tokens/day
-export GROQ_API_KEY=gsk_…            # alternative free tier — 100K tokens/day
 export ANTHROPIC_API_KEY=sk-ant-…    # paid — highest quality
 export OPENAI_API_KEY=sk-…           # paid
 export MINIMAX_API_KEY=…             # paid — text rates (image support)
@@ -462,7 +497,6 @@ export TAVILY_API_KEY=tvly-…         # web search (optional)
 
 # Windows cmd — current session only
 set GEMINI_API_KEY=AIza…
-set GROQ_API_KEY=gsk_…
 set ANTHROPIC_API_KEY=sk-ant-…
 set OPENAI_API_KEY=sk-…
 set MINIMAX_API_KEY=…
@@ -501,7 +535,7 @@ synthadoc serve -w history-of-computing
 synthadoc serve -w history-of-computing --background
 ```
 
-The server binds to `http://localhost:7070` (localhost-only). Leave it running while you work — the Obsidian plugin, CLI ingest commands, and query commands all talk to it.
+By default the server binds to `http://localhost:7070` (localhost-only); sharing it is covered in [Share It with Your Team](#share-it-with-your-team). Leave it running while you work — the Obsidian plugin, CLI ingest commands, and query commands all talk to it.
 
 To switch LLM provider, edit `[agents]` in `<wiki-root>/.synthadoc/config.toml` and restart `synthadoc serve`. See [Appendix — Switching LLM providers](https://github.com/axoviq-ai/synthadoc/blob/main/docs/user-quick-start-guide.md#appendix-c--switching-llm-providers) for step-by-step instructions.
 
@@ -533,39 +567,42 @@ See [Docker Deployment Guide — Updating the image](https://github.com/axoviq-a
 
 ## Quick-Start Guide
 
-The **History of Computing** demo includes 13 pre-built pages, raw source files covering clean-merge, contradiction, and orphan scenarios, and a full walkthrough of key Synthadoc feature.
+The **History of Computing** demo includes 11 pre-built pages, raw source files covering clean-merge, contradiction, and orphan scenarios, and a full walkthrough of key Synthadoc feature.
 
 **Full step-by-step walkthrough: [docs/user-quick-start-guide.md](https://github.com/axoviq-ai/synthadoc/blob/main/docs/user-quick-start-guide.md)**
 
 The guide covers:
 
 1. Verify the demo server started (banner, health check)
-2. Install the Synthadoc plugin (auto-installs Dataview) and open the vault
-3. Review wiki structure and key files (index, purpose, AGENTS.md, dashboard)
-4. Query the pre-built wiki — including knowledge gap detection
-5. Batch ingest all demo source files
-6. Run lint — auto-promote clean pages to active
-7. Manage page lifecycle — 5-state machine (draft → active → stale/contradicted/archived), manual transitions, immutable audit trail
-8. Resolve a contradiction
-9. Fix an orphan page
-10. Run the adversarial lint pass — flag overstated claims across all pages
-11. Web search ingestion with automatic decomposition
-12. Ingest a YouTube video
-13. Enrich the wiki with scaffold (regenerate/update index, purpose, AGENTS.md)
-14. Audit features (token cost, history, events)
-15. Schedule recurring operations
-16. Set up query-scoped routing with ROUTING.md
-17. Stage and review candidate pages before promoting them
-18. Build a context pack for grounded LLM prompts
-19. Verify claim provenance — source-line citations, broken citation audit, global provenance table
-20. Export your wiki — llms.txt, llms-full.txt, GraphML wikilink graph, agent-ready JSON with provenance and lifecycle history, OKF v0.3 bundle for zero-code agent consumption
-21. Use the web chat UI — streaming answers, session-aware hint chips, citations in-browser
-22. Query caching — understand how answers are cached and how to bypass with `--no-cache`
-23. Backup and restore — create a portable wiki zip, restore on a different machine
+2. Check the Synthadoc plugin — installed with the demo, it auto-installs Dataview
+3. Open the vault in Obsidian
+4. Review wiki structure and key files (index, purpose, AGENTS.md, dashboard)
+5. Query the pre-built wiki — including knowledge gap detection
+6. Batch ingest all demo source files
+7. Run lint — auto-promote clean pages to active
+8. Manage page lifecycle — 5-state machine (draft → active → stale/contradicted/archived), manual transitions, immutable audit trail
+9. Resolve a contradiction
+10. Fix an orphan page
+11. Run the adversarial lint pass — flag overstated claims across all pages
+12. Web search ingestion with automatic decomposition
+13. Ingest a YouTube video
+14. Enrich the wiki with scaffold (regenerate/update index, purpose, AGENTS.md)
+15. Audit features (token cost, history, events)
+16. Schedule recurring operations
+17. Set up query-scoped routing with ROUTING.md
+18. Stage and review candidate pages before promoting them
+19. Build a context pack for grounded LLM prompts
+20. Verify claim provenance — source-line citations, broken citation audit, global provenance table
+21. Export your wiki — llms.txt, llms-full.txt, GraphML wikilink graph, agent-ready JSON with provenance and lifecycle history, OKF v0.3 bundle for zero-code agent consumption
+22. Use the web chat UI — streaming answers, session-aware hint chips, citations in-browser
+23. Query caching — understand how answers are cached and how to bypass with `--no-cache`
 24. Knowledge graph — weighted edges (wikilink + co-source signals), explore clusters in the web UI Graph tab, click a node to query it; large wikis open on a cluster overview
 25. Ingest an AI session transcript — turn Claude Code, Codex, or chat conversations into structured wiki pages
 26. Agentic maintenance workflows — nine conversational workflows via web UI or CLI: re-ingest stale pages (bulk or by slug), scan and fix broken wikilinks, run lint and view the full report, run scaffold and regenerate wiki files, resolve contradicted pages interactively (diff shown before every write, human approval required), resolve orphaned pages by inserting natural wikilinks into related content, fix broken source citation markers, detect and repair content quality issues (duplicate sections, thin/empty sections, broken markdown structure) with LLM-assisted analysis — agent confirms before touching anything, streams inline progress
 27. Scan and retract sensitive data — dry-run to surface API keys, emails, SSNs, credit cards, and custom patterns; apply redactions with a single confirmation; incremental `--changed-only` mode for recurring runs; audit trail records pattern names only (never the values)
+28. Share the wiki — sign-in with four roles, API keys, review before publication, and HTTPS, for a team or a hosted wiki; leave it off and a solo wiki stays local-first
+
+The appendices cover backup and restore (J), switching LLM providers (C), connecting Claude through MCP (I), cross-wiki queries (L), running the demo in Docker (M), semantic search (N) and the standalone skills (O).
 
 ---
 
@@ -598,7 +635,7 @@ synthadoc install my-wiki --target ~/wikis --domain "Your domain description"
 
 ### 2. Configure your LLM provider and start the server
 
-Open `~/.wikis/my-market-wiki/.synthadoc/config.toml` and set your LLM provider, then start:
+Open `~/wikis/my-market-wiki/.synthadoc/config.toml` and set your LLM provider, then start:
 
 ```bash
 synthadoc serve
@@ -632,7 +669,7 @@ synthadoc jobs list                            # watch progress
 
 ### 4. Review and promote candidates
 
-Template installs stage every new page in `candidates/` for review before it enters the wiki. Promote what belongs, discard what doesn't:
+Template installs (`--template`) stage every new page in `candidates/` for review before it enters the wiki. Other installs, including the demos, write new pages straight into the wiki, so the web UI's **Review** tab stays empty until you turn review on, for example `synthadoc staging policy threshold --min-confidence medium` (only low-confidence pages wait) or `synthadoc staging policy all`. For a wiki several people write to, turn it on before you share it. Promote what belongs, discard what doesn't:
 
 ```bash
 synthadoc candidates list
@@ -673,7 +710,7 @@ claude mcp add --transport sse synthadoc-my-market-wiki http://localhost:7070/mc
 ```
 
 → Routing performance benchmarks: [Quick-Start Guide — Appendix H](https://github.com/axoviq-ai/synthadoc/blob/main/docs/user-quick-start-guide.md#appendix-h--bm25-routing-performance-benchmarks)
-→ Context packs and MCP integration: [docs/design.md — Context packs](https://github.com/axoviq-ai/synthadoc/blob/main/docs/design.md#context-packs)
+→ Context packs and MCP integration: [docs/design.md — Context packs](https://github.com/axoviq-ai/synthadoc/blob/main/docs/design.md#20-context-packs)
 → Knowledge gap workflow: [docs/design.md — Knowledge gap workflow](https://github.com/axoviq-ai/synthadoc/blob/main/docs/design.md#knowledge-gap-workflow)
 → Semantic search: [docs/design.md — Semantic search](https://github.com/axoviq-ai/synthadoc/blob/main/docs/design.md#semantic-search)
 → How retrieval quality and speed are measured, and how to rerun it: [benchmarks/README.md](https://github.com/axoviq-ai/synthadoc/blob/main/benchmarks/README.md)
@@ -888,11 +925,16 @@ synthadoc status --all
 synthadoc cross-wiki routing init    # generate from registry, then edit
 synthadoc cross-wiki routing show    # print current contents
 synthadoc cross-wiki routing edit    # open in $EDITOR
+
+# With sign-in on: let a coordinator read a peer (a read-only key, never shown)
+synthadoc cross-wiki link my-wiki ai-research   # or: link my-wiki --all
+synthadoc cross-wiki peers my-wiki              # wikis my-wiki holds a key for
+synthadoc cross-wiki unlink my-wiki ai-research # revoke the key and delete the stored copy
 ```
 
 Citations in cross-wiki answers use the format `[[wiki-name::PageTitle]]`. In the web UI these render as two-part pills; clicking opens the page in that wiki's server. When a target wiki is offline, an amber warning appears and the answer is synthesised from the available wikis only.
 
-For full architecture detail see [Cross-Wiki Queries in the design doc](https://github.com/axoviq-ai/synthadoc/blob/main/docs/design.md#40-cross-wiki-queries-v140).
+For full architecture detail see [Cross-Wiki Queries in the design doc](https://github.com/axoviq-ai/synthadoc/blob/main/docs/design.md#41-cross-wiki-queries-v140).
 
 ### Web Chat UI
 
@@ -1021,6 +1063,9 @@ synthadoc retract scan --apply --yes -w my-wiki
 # Show recent scan history from the audit log
 synthadoc retract status -w my-wiki
 synthadoc retract status --json -w my-wiki
+
+# One-time pass: also mask snapshots, citations and sidecars of pages retracted before this command existed
+synthadoc retract backfill -w my-wiki
 ```
 
 → Full walkthrough: [Quick-Start Guide — Step 27](https://github.com/axoviq-ai/synthadoc/blob/main/docs/user-quick-start-guide.md#step-27--scan-and-retract-sensitive-data)
@@ -1135,9 +1180,13 @@ synthadoc audit cost -w my-wiki               # last 30 days
 synthadoc audit cost --days 7 -w my-wiki      # last 7 days
 
 # Audit events: contradictions found, auto-resolutions, cost gate triggers
-synthadoc audit events -w my-wiki                      # last 100 events (shows total)
+synthadoc audit events -w my-wiki                      # first 100 events, oldest first (shows total)
 synthadoc audit events -n 100 --offset 100 -w my-wiki  # page 2 (events 101-200)
+synthadoc audit events -n 20 --latest -w my-wiki       # the newest 20 events
 synthadoc audit events --json -w my-wiki               # raw JSON for scripting
+
+# Fill the provenance view from citations already in the pages (demos, imported wikis)
+synthadoc audit backfill-citations -w my-wiki
 
 # Claim citations: source-line provenance for every annotated claim
 synthadoc audit citations -w my-wiki                    # all citations (last 50)
@@ -1182,6 +1231,9 @@ synthadoc schedule list -w my-wiki
 
 # Remove a scheduled job
 synthadoc schedule remove <id> -w my-wiki
+
+# Approve the schedule file again after a hand-edit or a restore, and before turning on sign-in for the first time
+synthadoc schedule confirm -w my-wiki
 
 # Run a scheduled operation immediately and record the result in the audit trail
 synthadoc schedule run --op "lint run" -w my-wiki
@@ -1258,6 +1310,31 @@ synthadoc candidates discard my-page-slug -w my-wiki
 # Discard all candidates
 synthadoc candidates discard --all -w my-wiki
 ```
+
+### Sharing a wiki: users, keys and sign-in
+
+For a team or a hosted wiki. Sign-in is off until `[auth] enforce = true`; the [authentication handbook](https://github.com/axoviq-ai/synthadoc/blob/main/docs/auth-handbook.md) has the full setup in order, and [Step 28 of the quick start](https://github.com/axoviq-ai/synthadoc/blob/main/docs/user-quick-start-guide.md#step-28--share-the-wiki-sign-in-roles-and-https) is the short walkthrough.
+
+```bash
+# Users (roles: viewer, contributor, operator, admin); the password is asked for twice, hidden
+synthadoc user add --name dan --role admin -w my-wiki
+synthadoc user add --name alice --role contributor --temporary -w my-wiki   # alice must choose her own
+synthadoc user list [--all] -w my-wiki
+synthadoc user role alice operator -w my-wiki
+synthadoc user passwd alice --temporary -w my-wiki     # also how a lost password is recovered
+synthadoc user disable alice -w my-wiki                # history is kept
+synthadoc user enable alice -w my-wiki
+
+# API keys for scripts, CI and MCP clients (the key is shown once)
+synthadoc key create --name ci-ingest --role contributor --expires 90d -w my-wiki
+synthadoc key list [--all] -w my-wiki
+synthadoc key revoke ci-ingest -w my-wiki
+
+# After moving, renaming or restoring a wiki folder: point its secrets at the new place
+synthadoc wiki rebind -w my-wiki
+```
+
+In Docker, run these as `docker exec -it <container> synthadoc ...`: [Docker guide](https://github.com/axoviq-ai/synthadoc/blob/main/docs/docker-deploy.md#users-and-api-keys-sign-in-on).
 
 ### Context packs
 
@@ -1348,7 +1425,7 @@ synthadoc uninstall my-wiki
 
 Uninstalling also removes what the wiki keeps under `~/.synthadoc`: its users, API keys and other secrets, its cross-wiki links, and its name as the saved default.
 
-For Obsidian plugin commands see [Appendix A — Obsidian Plugin Command Reference](https://github.com/axoviq-ai/synthadoc/blob/main/docs/user-quick-start-guide.md#appendix-a--obsidian-plugin-commands) in the Quick-Start Guide.
+For Obsidian plugin commands see [Appendix A — Obsidian Plugin Command Reference](https://github.com/axoviq-ai/synthadoc/blob/main/docs/user-quick-start-guide.md#appendix-a--obsidian-plugin-command-reference) in the Quick-Start Guide.
 
 ---
 
@@ -1474,7 +1551,7 @@ synthadoc ingest --force problem.pdf -w my-wiki
 
 Synthadoc writes three log artefacts per wiki: `log.md` (human-readable Markdown, open in Obsidian), `synthadoc.log` (JSON lines, rotate-by-size, grep with `jq`), and `audit.db` (append-only SQLite — source hashes, cost records, job history).
 
-For the full field reference, log levels, rotation config, traces, and audit query examples see [docs/design.md — Logs and Audit Trail](https://github.com/axoviq-ai/synthadoc/blob/main/docs/design.md#logs-and-audit-trail).
+For the full field reference, log levels, rotation config, traces, and audit query examples see [docs/design.md — Logs and Audit Trail](https://github.com/axoviq-ai/synthadoc/blob/main/docs/design.md#15-observability-and-logging).
 
 ---
 

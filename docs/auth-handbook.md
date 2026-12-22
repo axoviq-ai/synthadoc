@@ -4,6 +4,11 @@ This is the one place to go to turn on sign-in for a Synthadoc wiki and run it a
 ordered by what you do, not by feature. Where a step differs between a server on your own machine
 ("host") and one in a container ("Docker"), both are shown.
 
+**Related guides:** [Quick start, Step 28](user-quick-start-guide.md#step-28--share-the-wiki-sign-in-roles-and-https) (the short
+walkthrough), [Step 18](user-quick-start-guide.md#step-18--configure-candidates-staging) (staging, which fills the Review
+tab), the [Docker deployment guide](docker-deploy.md#users-and-api-keys-sign-in-on) (running these commands in a
+container), the [threat model](auth-threat-model.md) and the [design document](design.md#authentication-v160).
+
 **Contents**
 
 1. [Concepts](#1-concepts)
@@ -85,9 +90,9 @@ everywhere.
 <!-- generated:roles -->
 | Role | Scopes held | What it adds |
 |---|---|---|
-| **viewer** | `read` | ask questions, read pages, the graph and lint reports, and see their own chat sessions and jobs |
-| **contributor** | `read`, `write` | Everything the role before it can do, plus: ingest sources, and read the staged pages waiting for review |
-| **operator** | `read`, `write`, `operate` | Everything the role before it can do, plus: run lint, scaffold and the maintenance workflows, change page lifecycle, promote or discard staged pages, retract, export, and retry or delete any job |
+| **viewer** | `read` | ask questions, read pages, the graph and lint reports, and see their own chat sessions |
+| **contributor** | `read`, `write` | Everything the role before it can do, plus: ingest sources and follow their own ingest jobs, and read the staged pages waiting for review |
+| **operator** | `read`, `write`, `operate` | Everything the role before it can do, plus: run lint, scaffold and the maintenance workflows, change page lifecycle, promote or discard staged pages, retract, export, and see, retry or delete any job |
 | **admin** | `read`, `write`, `operate`, `admin` | Everything the role before it can do, plus: read the audit log and costs, change the staging policy and routing, schedule jobs from chat, see every wiki's state, and stop the server |
 <!-- /generated:roles -->
 
@@ -164,10 +169,34 @@ prompt hide what you type; section 8 has the rest).
 
 ```bash
 synthadoc install history-of-computing --target ~/wikis --demo
+# for your own domain: synthadoc install <name> --target ~/wikis --template <category/template>
 ```
 
-Set the provider key the usual way (see the quick start). Do this first: it is easier to see
-whether the model works while nothing requires sign-in.
+The wiki asks a model to read and write, so it needs a provider and that provider's key. Set both
+now: it is easier to see whether the model works while nothing requires sign-in.
+
+*Choose the provider* in the wiki's own `history-of-computing/.synthadoc/config.toml`. Under
+`[agents]` keep exactly one `default` line active; a new wiki uses Gemini and lists the others as
+commented examples:
+
+```toml
+[agents]
+default = { provider = "anthropic", model = "claude-haiku-5-5" }
+```
+
+*Give the server that provider's key* in the environment of the process that runs it, never in
+`config.toml`:
+
+```bash
+export ANTHROPIC_API_KEY=sk-ant-…     # macOS / Linux; add it to ~/.bashrc or ~/.zshrc to keep it
+set ANTHROPIC_API_KEY=sk-ant-…        # Windows cmd, current session only
+```
+
+The variable is `GEMINI_API_KEY`, `OPENAI_API_KEY`, `DEEPSEEK_API_KEY` and so on, one per provider;
+Ollama and the coding-tool providers (`claude-code`, `opencode`) need no key. In Docker, pass the
+keys with `--env-file` ([section 8](#8-docker-and-host-differences)). Restart the server after
+either change. The full provider list, model names and free tiers are in the
+[quick start, Appendix C](user-quick-start-guide.md#appendix-c--switching-llm-providers).
 
 **2. Build a baseline.** Ingest what you want, then lint, so there is something worth protecting
 and a known-good state to compare with.
@@ -178,9 +207,22 @@ synthadoc ingest <source> -w history-of-computing
 synthadoc lint run -w history-of-computing
 ```
 
-**3. Decide staging and routing.** Who reviews new pages (`synthadoc staging policy`), and which
-questions go where (`synthadoc routing`). Both need `admin` once enforcement is on, so settle
-them now.
+**3. Decide staging and routing.** Who reviews new pages, and which questions go where. Both need
+`admin` once enforcement is on, so settle them now.
+
+```bash
+synthadoc staging policy threshold --min-confidence medium -w history-of-computing   # low-confidence pages wait for an operator
+synthadoc routing init -w history-of-computing                                       # groups pages into topic branches
+```
+
+*Staging* decides which new pages wait in `wiki/candidates/` for an operator to promote or discard.
+`all` holds every new page, `threshold` holds those below a confidence, `off` publishes at once (a
+template install starts at `all`, a plain install or demo at `off`, and the **Review** tab stays
+empty until pages are held). The options and the review steps are in the
+[quick start, Step 18](user-quick-start-guide.md#step-18--configure-candidates-staging). *Routing* narrows each question to the
+most relevant branch of the wiki, at the cost of one small extra model call per question; it is a
+`ROUTING.md` file, and it exists once you create it. How to build and tune it is in the
+[quick start, Step 17](user-quick-start-guide.md#step-17--set-up-routingmd--scoped-search).
 
 **4. If you use cross-wiki,** decide it now ([section 7](#7-cross-wiki)): which wikis may read which, and
 whether any wiki is `sensitive`.
@@ -226,7 +268,7 @@ off (it reads the setting at start), but the CLI reads the file at once, expects
 have yet, and refuses: `synthadoc stop` answers *this wiki requires a key and the CLI has no key to
 send*. Stop that server with Ctrl+C in its terminal (or stop the container), then start it again.
 
-The first start with enforcement on creates the local admin key and says so:
+The first start with enforcement on creates the local admin key. A server run in the foreground says so (with `--background` the message is not shown; the key is created all the same):
 
 ```
 Authentication is ON for this wiki …
@@ -358,108 +400,118 @@ be retaken after a UI change.
 ## 6. TLS for `serve`
 
 Sign-in sends a password and a session cookie, so beyond your own machine it must travel over
-HTTPS. Pick one way to get HTTPS, then check it ([Check your setup](#check-your-setup)).
+HTTPS. There are five ways to get it, listed from the easiest to the hardest. **Do one of them, not
+several.** Start at the top: move down the list only when an option does not fit.
 
-**What the server needs to see.** Synthadoc never terminates anyone else's TLS; it trusts a
-proxy only when **all** of these hold, and ignores the proxy's headers otherwise:
+| | Choose this | When |
+|---|---|---|
+| 1 | **[a. Self-signed](#a-self-signed)** | You want HTTPS working now, on one machine or for a small team whose machines you can set up |
+| 2 | **[b. Built-in HTTPS](#b-built-in-https)** | You already have a certificate and key your clients trust (including in Docker) |
+| 3 | **[c. An internal CA or `mkcert`](#c-an-internal-ca-or-mkcert)** | A private intranet where you can make a certificate your machines trust |
+| 4 | **[d. Cloudflare Tunnel](#d-cloudflare-tunnel)** | Public or cloud, you own a domain, and you want no open port |
+| 5 | **[e. Caddy or nginx](#e-caddy-and-nginx)** | A server with a public name and ports 80 and 443 open, or one that already runs a proxy |
 
-- the proxy runs **on the same machine** and connects over loopback (`127.0.0.1` or `::1`);
-- the request's `Host` is a name you listed in `[server] allowed_hosts`;
-- the proxy sends `X-Forwarded-Proto: https` (so sign-in is accepted and the cookie is `Secure`)
-  and `X-Forwarded-For` (the **last** entry is taken as the client's address, which the sign-in
-  limit counts; it must be the real visitor, so the proxy must append, not pass along a header the
-  client wrote).
+Options a and b make Synthadoc serve HTTPS itself: you give it a certificate and key, and there is
+no proxy. Options d and e put a **proxy** in front of it, which holds the certificate and passes
+requests to Synthadoc on the same machine. Option c is about getting a certificate; you then use it
+with b or e.
+
+Whichever you choose, finish with [Check your setup](#check-your-setup) at the end of this section:
+it confirms that sign-in works over HTTPS and shows what the server recorded. With Synthadoc's own
+HTTPS (a, b) the server also refuses to start unless the certificate and key are usable, so a running
+server is a good sign. With b the browser shows a padlock; with a it warns, as it always does for a
+self-signed certificate.
+
+### a. Self-signed
+
+The shortest route: nothing to buy and no other software. A self-signed certificate is not signed
+by a CA anyone knows, so every browser warns until you give each machine the certificate to trust
+(import `cert.pem` into the browser or the machine's trust store). That is fine for a lab, or for a
+small internal team whose machines you can set up. For many users, or people you cannot reach, use a
+later option. Do these steps in order, with the server stopped.
+
+**1. Make a certificate and a key** (needs `openssl`; Git for Windows includes one), in a folder
+only you can read. When it succeeds, the one `openssl` command writes **both files**: `key.pem`,
+the private key (`-keyout`), and `cert.pem`, the certificate (`-out`):
+
+```bash
+mkdir -p ~/wikis/tls && cd ~/wikis/tls
+MSYS_NO_PATHCONV=1 openssl req -x509 -newkey rsa:2048 -nodes -days 365 -keyout key.pem -out cert.pem \
+  -subj "/CN=localhost" -addext "subjectAltName=DNS:localhost,IP:127.0.0.1"
+chmod 600 key.pem
+ls                          # must show both cert.pem and key.pem
+```
+
+The `MSYS_NO_PATHCONV=1` at the start is for Git Bash on Windows, which otherwise rewrites
+`/CN=localhost` into a Windows path (`C:/Program Files/Git/CN=localhost`); `openssl` then fails
+after writing only `key.pem`. It does no harm on Linux or macOS. If `ls` shows only `key.pem`,
+delete it and run the command again.
+
+To reach the wiki by another name or address, add it to `subjectAltName`, for example
+`DNS:localhost,IP:127.0.0.1,DNS:wiki.lab,IP:192.168.1.20`.
+
+**2. Point the wiki at them,** in `history-of-computing/.synthadoc/config.toml`. Both paths are
+absolute, and `enforce` must be on:
 
 ```toml
 [server]
-allowed_hosts = ["wiki.example.com"]     # every name the proxy serves the wiki under
+tls_cert = "/home/<you>/wikis/tls/cert.pem"
+tls_key  = "/home/<you>/wikis/tls/key.pem"
+# host = "0.0.0.0"          # only if other machines must connect to it
+
+[auth]
+enforce = true
 ```
 
-Keep `host = "127.0.0.1"` (the default) so the plain port is not reachable except through the
-proxy. A request for any other `Host` is refused (`403 Request refused: unknown host name`).
+**On Windows,** a backslash starts an escape in a double-quoted TOML string, so `"C:\Users\<you>\wikis\tls\cert.pem"`
+with single backslashes is an error. Write the path in any one of these forms:
 
-| Where the wiki runs | Choose |
-|---|---|
-| Public or cloud, you own a domain, no open port wanted | **a. Cloudflare Tunnel** |
-| A server with a public name and ports 80/443 open | **b. Caddy** or nginx |
-| Private intranet | **c. an internal CA or `mkcert`**, Let's Encrypt with the DNS challenge, or `tailscale serve` |
-| A host with a trusted certificate and no proxy (including Docker) | **d. Built-in HTTPS** |
-| A lab | **e. Self-signed** |
+```toml
+tls_cert = "C:\\Users\\<you>\\wikis\\tls\\cert.pem"     # doubled backslashes
+tls_cert = 'C:\Users\<you>\wikis\tls\cert.pem'            # single quotes: no escaping
+tls_cert = "C:/Users/<you>/wikis/tls/cert.pem"              # forward slashes
+```
 
-### a. Cloudflare Tunnel
-
-Free, a real certificate, and no inbound port: `cloudflared` on the server's machine makes an
-outbound connection and Cloudflare serves the public name.
+**3. Start the server and check it:**
 
 ```bash
-cloudflared tunnel --url http://127.0.0.1:7070          # quick test: prints a temporary public name
+synthadoc serve -w history-of-computing
+curl --cacert ~/wikis/tls/cert.pem https://localhost:7070/health
 ```
 
-For a permanent tunnel, create one in the Cloudflare dashboard, point the public hostname at
-`http://127.0.0.1:7070`, and list that hostname in `allowed_hosts`. Run `cloudflared` on the same
-host as the server (not in a separate container), so it connects over loopback.
+The `curl` answer means HTTPS works. In a browser, open `https://localhost:7070/app` and accept the
+warning (or import `cert.pem` to remove it). The server's own machine (the CLI, `status`, `stop`)
+keeps working. Then sign in and follow [Check your setup](#check-your-setup).
 
-Know that **Cloudflare terminates TLS and can read the traffic**, including passwords and page
-content. If that is not acceptable, use (b) or (d). Cloudflare adds the visitor's address to
-`X-Forwarded-For` and sets `X-Forwarded-Proto`; check that the sign-in audit shows visitors'
-addresses, not `127.0.0.1`.
+**Know the limit.** The Synthadoc CLI on *another* machine trusts only publicly trusted
+certificates: it does not read the machine's trust store or `SSL_CERT_FILE`, so it cannot connect to
+a self-signed certificate (or one from a private CA, option c). If remote CLI use matters, choose b,
+d or e with a publicly trusted certificate. The Obsidian plugin's trust depends on Obsidian, so test
+it. The server's rules about the key file, TLS versions and renewal are the ones listed under
+[b](#b-built-in-https).
 
-### b. Caddy and nginx
-
-**Caddy** obtains and renews a Let's Encrypt certificate by itself and sets the forwarding headers:
-
-```
-wiki.example.com {
-    reverse_proxy 127.0.0.1:7070
-    header Strict-Transport-Security "max-age=31536000"
-}
-```
-
-**nginx** (with a certificate from certbot or your own):
-
-```nginx
-server {
-    listen 443 ssl;
-    server_name wiki.example.com;
-    ssl_certificate     /etc/letsencrypt/live/wiki.example.com/fullchain.pem;
-    ssl_certificate_key /etc/letsencrypt/live/wiki.example.com/privkey.pem;
-    add_header Strict-Transport-Security "max-age=31536000" always;
-
-    location / {
-        proxy_pass http://127.0.0.1:7070;
-        proxy_set_header Host $host;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;   # appends the real client
-        proxy_set_header X-Forwarded-Proto $scheme;
-        proxy_buffering off;                                           # answers stream as they are written
-    }
-}
-```
-
-Both are shown as the usual configuration; they were not run for this handbook, so use
-[Check your setup](#check-your-setup) on yours. HSTS tells browsers to refuse plain HTTP for the
-name from then on; add it once HTTPS works.
-
-### c. A private intranet
-
-Browsers trust a certificate only when a CA they know signed it, and no one can remove a browser's
-self-signed warning from the server's side. On an intranet:
-
-- **An internal CA.** Your organization's CA signs a certificate for the wiki's name; its root is
-  already (or is installed) on every machine. For a small team, [`mkcert`](https://github.com/FiloSottile/mkcert)
-  makes a local CA and installs its root on the machines you run it on.
-- **Let's Encrypt with the DNS challenge.** Works for a name that is not reachable from the
-  internet: you prove you own the domain through a DNS record. Use any ACME client that supports
-  your DNS provider.
-- **`tailscale serve`.** For a tailnet, it serves the wiki at `https://<machine>.<tailnet>.ts.net`
-  with a real certificate. Whether it sends the headers above depends on the version; run
-  [Check your setup](#check-your-setup).
-
-Then use the certificate with Caddy or nginx (b), or with built-in HTTPS (d).
-
-### d. Built-in HTTPS
+### b. Built-in HTTPS
 
 For a server that has a certificate its clients already trust and no proxy in front of it
-(typically one name, one machine, or a container). Add two settings under `[server]` and restart:
+(typically one name, one machine, or a container). Do these steps in order.
+
+**1. Get a certificate and its private key** (from your CA, from Let's Encrypt, or by following
+[c](#c-an-internal-ca-or-mkcert)), as two files: the
+certificate, often `fullchain.pem`, which goes in `tls_cert`, and the private key, often
+`privkey.pem`, which goes in `tls_key`. Then check three things:
+
+- **Absolute paths** in both settings (on Windows see the note in [a](#a-self-signed), step 2, about backslashes).
+- **No passphrase on the key.** The server cannot ask for one, and refuses an encrypted key.
+- **The key is private to the account that runs the server.** Own it as that user and restrict it:
+  `chmod 600 /etc/ssl/wiki/privkey.pem` (or `640` if a group that account belongs to needs to read
+  it). The server refuses to start if any other user of the machine can read or write the key. The
+  certificate is public and can stay readable by everyone (`644`).
+
+Certbot keeps `privkey.pem` readable by root only. If the server runs as another user, copy the two
+files somewhere that user owns and set the permissions above, and copy them again after each
+renewal.
+
+**2. Point the wiki at them,** in `history-of-computing/.synthadoc/config.toml`:
 
 ```toml
 [server]
@@ -470,6 +522,13 @@ host     = "0.0.0.0"                          # now safe to listen beyond loopba
 [auth]
 enforce = true                                # required
 ```
+
+**3. Restart the server and check it.** `synthadoc serve -w history-of-computing` refuses to start
+(`ERR-CFG-007`, with the fix) if anything is wrong, so a running server is a good sign. Then open
+`https://<your name>:7070/app`: the browser should show a padlock. Then sign in and follow
+[Check your setup](#check-your-setup).
+
+What to know:
 
 - **Both paths are absolute**, set together, and the key has no passphrase.
 - **TLS 1.2 or later**, and for 1.2 only ECDHE suites with AES-GCM or ChaCha20-Poly1305. The port
@@ -494,45 +553,187 @@ enforce = true                                # required
 - **Edit TLS settings with the server stopped.** Commands that look at several wikis (`status
   --all`, `serve --all`) take the scheme from the config file, so editing it while the server runs
   makes them look for the old one.
-- **`synthadoc web`** prints the address instead of opening a browser, because the certificate does
-  not name `127.0.0.1`. Open the public name.
+- **`synthadoc web`** does not open a browser, because the certificate does not name `127.0.0.1` and
+  the browser would warn about the name. It prints the form to use: open the name on the
+  certificate yourself, for example `https://localhost:7080/app` for a self-signed lab certificate,
+  or `https://wiki.example.com/app` for a real name.
 
-**Docker.** Mount the certificate and key read-only and publish the port on the address your
-clients use; `allow_plain_http` is not needed. The image's health check follows `tls_cert`. See
-[HTTPS without a proxy](docker-deploy.md#f-security).
+**Docker.** Put the certificate and key where the container can read them (a volume the key is
+copied into, or Compose secrets: on Docker Desktop for Windows or macOS a key mounted straight from
+the host looks readable by everyone and is refused) and publish the port on the address your
+clients use; `allow_plain_http` is not needed. The image's health check follows `tls_cert`. The
+steps, with the commands, are in the Docker guide:
+[Step 6, share it with a team](docker-deploy.md#step-6--share-it-with-a-team-sign-in-and-https-optional).
 
 Why not a proxy inside a container? A proxy in another container connects from the container
 network, not from loopback, so Synthadoc ignores its `X-Forwarded-Proto` and refuses sign-in unless
 you set `allow_plain_http` (and then the cookie is not marked `Secure`). Built-in HTTPS, or a proxy
 on the host, avoids that.
 
-### e. Self-signed (labs only)
+### c. An internal CA or `mkcert`
 
-```bash
-openssl req -x509 -newkey rsa:2048 -nodes -days 365 -keyout key.pem -out cert.pem \
-  -subj "/CN=localhost" -addext "subjectAltName=DNS:localhost,IP:127.0.0.1"
-chmod 600 key.pem
+Browsers trust a certificate only when a CA they know signed it, and no one can remove a browser's
+self-signed warning from the server's side. Do these steps in order.
+
+**1. Get a certificate for the wiki's name that your machines trust.** Pick one:
+
+- **An internal CA.** Your organization's CA signs a certificate for the wiki's name; its root is
+  already (or is installed) on every machine. For a small team, [`mkcert`](https://github.com/FiloSottile/mkcert)
+  makes a local CA and installs its root on the machines you run it on.
+- **Let's Encrypt with the DNS challenge.** Works for a name that is not reachable from the
+  internet: you prove you own the domain through a DNS record. Use any ACME client that supports
+  your DNS provider.
+- **`tailscale serve`.** For a tailnet, it serves the wiki at `https://<machine>.<tailnet>.ts.net`
+  with a real certificate, so for this one skip step 2. Whether it sends the forwarding headers
+  depends on the version; run [Check your setup](#check-your-setup).
+
+**2. Put that certificate to use.** Choose one, and note where the certificate and key go:
+
+- **With a proxy: follow (e).** The certificate and key go in the *proxy's* configuration, not in
+  Synthadoc's `config.toml`. In nginx set `ssl_certificate` and `ssl_certificate_key` to your
+  files. In Caddy add `tls /path/to/cert.pem /path/to/key.pem` inside the site block (this replaces
+  the automatic Let's Encrypt certificate). In `config.toml` you set only `allowed_hosts` (step 1
+  of (e)) and leave `tls_cert` and `tls_key` empty.
+- **Without a proxy: follow (b).** The certificate and key go in Synthadoc's `config.toml`, as
+  `tls_cert` and `tls_key` (step 2 of (b)).
+
+**3. Check it** with [Check your setup](#check-your-setup).
+
+### How a proxy is trusted (options d and e)
+
+**What the server needs to see.** Synthadoc never terminates anyone else's TLS; it trusts a
+proxy only when **all** of these hold, and ignores the proxy's headers otherwise:
+
+- the proxy runs **on the same machine** and connects over loopback (`127.0.0.1` or `::1`);
+- the request's `Host` is a name you listed in `[server] allowed_hosts`;
+- the proxy sends `X-Forwarded-Proto: https` (so sign-in is accepted and the cookie is `Secure`)
+  and `X-Forwarded-For` (the **last** entry is taken as the client's address, which the sign-in
+  limit counts; it must be the real visitor, so the proxy must append, not pass along a header the
+  client wrote).
+
+```toml
+[server]
+allowed_hosts = ["wiki.example.com"]     # every name the proxy serves the wiki under
 ```
 
-Use them as in (d). Every browser warns, and every client other than the server's own machine has
-to be given `cert.pem` to trust: `curl --cacert cert.pem https://localhost:7070/health` works; the
-Obsidian plugin and a remote CLI do not trust it. Do not use this for a team.
+Keep `host = "127.0.0.1"` (the default) so the plain port is not reachable except through the
+proxy. A request for any other `Host` is refused (`403 Request refused: unknown host name`).
+
+### d. Cloudflare Tunnel
+
+Free, a real certificate, and no inbound port: `cloudflared` on the server's machine makes an
+outbound connection and Cloudflare serves the public name. A permanent tunnel needs a domain on
+Cloudflare; a quick test does not. Do these steps in order.
+
+**1. Tell the wiki its public name,** in `history-of-computing/.synthadoc/config.toml`, then restart
+the server. Keep `host = "127.0.0.1"` so the plain port is reachable only through the tunnel:
+
+```toml
+[server]
+allowed_hosts = ["wiki.example.com"]     # the public name you will use
+
+[auth]
+enforce = true
+```
+
+**2. Run the tunnel on the same machine as the server** (not in a separate container, so it connects
+over loopback).
+
+- *Quick test:* `cloudflared tunnel --url http://127.0.0.1:7070` prints a temporary public name.
+  Add that name to `allowed_hosts` and restart the server, or the wiki refuses it as an unknown host.
+- *Permanent:* create a tunnel in the Cloudflare dashboard and point the public hostname at
+  `http://127.0.0.1:7070`.
+
+**3. Check it** with [Check your setup](#check-your-setup): the sign-in audit should show visitors'
+addresses, not `127.0.0.1`. Cloudflare adds the visitor's address to `X-Forwarded-For` and sets
+`X-Forwarded-Proto`.
+
+Know that **Cloudflare terminates TLS and can read the traffic**, including passwords and page
+content. If that is not acceptable, use (b) or (e).
+
+### e. Caddy and nginx
+
+For a server with a public name and ports 80 and 443 open. Use either Caddy or nginx, not both. Do
+these steps in order.
+
+**1. Tell the wiki its public name,** in `history-of-computing/.synthadoc/config.toml`, then restart
+the server. Keep `host = "127.0.0.1"` so the plain port is reachable only through the proxy:
+
+```toml
+[server]
+allowed_hosts = ["wiki.example.com"]     # every name the proxy serves the wiki under
+
+[auth]
+enforce = true
+```
+
+**2. Set up the proxy, on the same machine as the server.** Pick one. The certificate lives in the
+proxy's configuration; Synthadoc's `tls_cert` and `tls_key` stay empty.
+
+*Caddy* obtains and renews a Let's Encrypt certificate by itself and sets the forwarding headers.
+Put this in the `Caddyfile` and reload Caddy:
+
+```
+wiki.example.com {
+    reverse_proxy 127.0.0.1:7070
+    header Strict-Transport-Security "max-age=31536000"
+}
+```
+
+*nginx* (with a certificate from certbot or your own). Put this in a server file and reload nginx:
+
+```nginx
+server {
+    listen 443 ssl;
+    server_name wiki.example.com;
+    ssl_certificate     /etc/letsencrypt/live/wiki.example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/wiki.example.com/privkey.pem;
+    add_header Strict-Transport-Security "max-age=31536000" always;
+
+    location / {
+        proxy_pass http://127.0.0.1:7070;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;   # appends the real client
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_buffering off;                                           # answers stream as they are written
+    }
+}
+```
+
+**3. Check it** with [Check your setup](#check-your-setup). Both configurations are the usual ones;
+they were not run for this handbook, so the check matters. HSTS tells browsers to refuse plain HTTP
+for the name from then on; add it once HTTPS works.
 
 ### Check your setup
 
-Sign in through the public name, then ask the server who it thought you were:
+The last step for every option above. Open the web UI at the address you use, sign in, then ask the
+server what it recorded:
 
 ```bash
-synthadoc audit events -w history-of-computing -n 5
+synthadoc audit events -w history-of-computing -n 5 --latest
 ```
 
-- `signin_ok` is recorded with your **real address**, not `127.0.0.1`. If you see the proxy's
-  address, the proxy is not sending `X-Forwarded-For` as above, and the sign-in limit will treat
-  every visitor as one.
+(`--latest` shows the newest events; without it the list starts with the oldest, so a wiki with
+more than five events would never show your sign-in.)
+
+**For every option:**
+
+- A `signin_ok` event for your user is the newest, or close to it. A `signin_failed` event means the
+  password was wrong; no sign-in event at all means the request never reached the sign-in (see the
+  `403` below).
 - The browser's cookie for the site has the **Secure** flag (developer tools, Application,
-  Cookies). If it does not, the proxy is not sending `X-Forwarded-Proto: https`.
+  Cookies). With a proxy, if it does not, the proxy is not sending `X-Forwarded-Proto: https`.
+
+**With Synthadoc's own HTTPS (a, b):** the event's `address` is the client's: `127.0.0.1` when the
+browser is on the same machine, and the other machine's address when it is not.
+
+**With a proxy (d, e, or c with a proxy):**
+
+- The `address` is your **real address**, not `127.0.0.1`. If you see the proxy's address there, the
+  proxy is not sending `X-Forwarded-For` as required above, and the sign-in limit will treat every
+  visitor as one.
 - `403 Sign-in needs HTTPS or a connection from this machine` means the proxy's request was not
-  recognised: check the three conditions at the top of this section.
+  recognised: check the three conditions under [How a proxy is trusted](#how-a-proxy-is-trusted-options-d-and-e).
 
 ---
 
@@ -558,7 +759,8 @@ synthadoc cross-wiki unlink research   history-of-computing   # revoke it
   retrieve), and nothing that writes or administers. It is made and stored by `link` and never
   shown; `unlink` revokes it.
 - **Unlinked or off.** A peer that is not linked is skipped, with a warning naming the command to
-  run. A peer that is down is reported offline.
+  run; the web UI lists it as not linked, never as searched. A peer that is down is reported
+  offline.
 
 ---
 
@@ -575,7 +777,8 @@ synthadoc cross-wiki unlink research   history-of-computing   # revoke it
 | The local admin key file | Owned by you | Owned by the user the container runs as: uid 1000 by default, or the `--user` you gave `docker run` |
 | Running as another user | n/a | `docker exec` with no `--user` runs as the user the container was started with, which is right. Naming a different one, such as root, fails the owner check on the secret folder, by design; the error names both users. Under rootless Docker the container runs as root inside (`--user 0:0`), so `docker exec --user 0` is correct there. When you do name one, give both ids: `--user $(id -u):$(id -g)` |
 
-Example (details in the [Docker guide](docker-deploy.md)):
+Example (details in the [Docker guide](docker-deploy.md); for HTTPS, follow its
+[Step 6](docker-deploy.md#step-6--share-it-with-a-team-sign-in-and-https-optional)):
 
 ```bash
 docker run -d --name history-of-computing \
@@ -646,7 +849,7 @@ in all, and at once when the user is disabled or the password changes.
 Sign-ins, failures, user and key changes and job decisions are written to `audit.db`:
 
 ```bash
-synthadoc audit events -w history-of-computing -n 20        # needs the admin role or the local admin key
+synthadoc audit events -w history-of-computing -n 20 --latest   # needs the admin role or the local admin key
 ```
 
 ```
@@ -722,7 +925,7 @@ use the wiki again, so roll back only on a server nobody else can reach.
 | `ERR-CFG-006` | An unknown or mistyped setting under `[auth]` | Correct it; `enforce` must be a TOML boolean (`true`, not `"true"`) |
 | Everyone is refused after a restart in Docker | The secret home was not on a volume | Mount a volume on `/state` **and** set `SYNTHADOC_HOME=/state`, then create the admin again |
 | Locked out: no admin can sign in | Every admin is disabled, or the password is lost | On the host: `synthadoc user passwd <admin> --temporary`, or add a new admin ([section 9](#9-operating-it)) |
-| A job is not in the list | A viewer or contributor sees only their own jobs | Ask an operator, or check the role |
+| A job is not in the list | A contributor sees only the jobs they submitted, and a viewer submits none | Ask an operator, or check the role |
 | After moving the wiki folder, nobody can sign in | The folder no longer matches its secrets | `synthadoc wiki rebind -w <wiki>` |
 
 ---
