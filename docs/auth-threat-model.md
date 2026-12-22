@@ -34,7 +34,7 @@ in 1.5.x and none of this applies. Everything below assumes `enforce = true`.
 | A user who makes the server fetch a URL | Reach `127.0.0.1`, cloud metadata or the admin listener through an ingest URL | Every server-side fetch resolves the name and refuses private, loopback and link-local addresses, after redirects too, unless the operator allows private URLs |
 | Untrusted text in the wiki | Run script in a signed-in browser | The page renders Markdown through a safe renderer with no raw HTML, under a strict Content-Security-Policy, `frame-ancestors 'none'`, `nosniff` and `no-referrer` |
 | An LLM steered by ingested text | Make a viewer's chat do an operator's work | The scope check is on the caller, not the text; changes that overwrite or delete wait for an explicit confirmation |
-| A synced or committed wiki folder | Leak hashes or keys | Auth state is not stored in the wiki folder. The folder holds `wiki_id`, the schedules file, `.synthadoc/audit.db` (sign-in events with user names and client addresses, and user changes; no passwords, hashes or keys) and the logs, whose entries carry an integrity tag, so a copied or edited schedule does not run until an admin confirms it |
+| A synced or committed wiki folder | Leak hashes or keys | Auth state is not stored in the wiki folder. The folder holds `wiki_id`, the schedules file (its entries carry an integrity tag, so a copied or edited schedule does not run until an admin confirms it), `.synthadoc/audit.db` (sign-in events with user names and client addresses, and user changes; no passwords, hashes or keys) and the logs |
 
 ## What it relies on
 
