@@ -330,6 +330,8 @@ docker run --rm --user 0 --entrypoint sh \
   -c "cp /src/cert.pem /src/key.pem /certs/ && chown 1000 /certs/*.pem && chmod 644 /certs/cert.pem && chmod 400 /certs/key.pem"
 ```
 
+The `1000` is the user id the container runs as. If you run it with `--user <uid>:<gid>` (see [File Permissions on Linux Hosts](#d-file-permissions-on-linux-hosts)), use that uid in `chown`, and add the same `--user` to the `docker run` in step 2.
+
 **Windows:**
 ```bat
 docker run --rm --user 0 --entrypoint sh -v synthadoc-certs:/certs -v "%USERPROFILE%\wikis\tls:/src:ro" chenp/synthadoc:latest -c "cp /src/cert.pem /src/key.pem /certs/ && chown 1000 /certs/*.pem && chmod 644 /certs/cert.pem && chmod 400 /certs/key.pem"
@@ -358,7 +360,7 @@ docker exec -it history-of-computing synthadoc user add --name dan --role admin
 docker stop history-of-computing
 ```
 
-then edit the wiki's config **on the host**, `~/wikis/history-of-computing/.synthadoc/config.toml`. The certificate paths are the paths **inside the container**:
+then edit the wiki's config **on the host**, `~/wikis/history-of-computing/.synthadoc/config.toml`. A new wiki's file already has the two lines `tls_cert = ""` and `tls_key = ""` under `[server]`: **fill those in** (a second `tls_cert` line stops the server with `ERR-CFG-003`, a duplicate key). The certificate paths are the paths **inside the container**:
 
 ```toml
 [server]
@@ -740,8 +742,9 @@ listener only at start, so until then `synthadoc status` and `synthadoc stop` fa
 requires a key", and `/health` keeps answering `degraded` ("the local admin key is not loaded;
 restart the server"). After the restart the status is `healthy`.
 
-**Podman** may not show a health status. Podman drops the image's HEALTHCHECK in some cases (an
-image loaded from `docker save`, or built in OCI format). Give it the same check yourself:
+**Podman** shows no health status for this image: Podman drops the image's HEALTHCHECK when it
+pulls or loads an image in OCI format, and that includes `chenp/synthadoc` from Docker Hub. Always
+give it the check yourself:
 `--health-cmd "python /usr/local/bin/synthadoc-healthcheck.py" --health-interval 30s`, then
 `podman healthcheck run <name>`. Podman runs the timed checks through systemd; on a host without it
 (a minimal VM, some containers) only `podman healthcheck run` works. To keep the image's own
