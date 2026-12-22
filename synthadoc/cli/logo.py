@@ -58,10 +58,11 @@ def _c(code: str, text: str, use_color: bool) -> str:
     return f"{code}{text}{_RESET}" if use_color else text
 
 
-def _web_hint(port: int, wiki: str, in_container: bool, use_color: bool) -> list[str]:
+def _web_hint(port: int, wiki: str, in_container: bool, use_color: bool, https: bool = False) -> list[str]:
     if in_container:
+        scheme = "https" if https else "http"
         return [_c(_YELLOW, "  Open the Query Agent Web-UI:", use_color),
-                _c(_YELLOW, f"    http://localhost:{port}/app", use_color)]
+                _c(_YELLOW, f"    {scheme}://localhost:{port}/app", use_color)]
     return [_c(_YELLOW, "  Launch Query Agent Web-UI:", use_color),
             _c(_YELLOW, f"    synthadoc web -w {Path(wiki).name}", use_color)]
 
@@ -80,6 +81,7 @@ def print_banner(
     pid: int | None = None,
     display_name: str = "",
     in_container: bool = False,
+    https: bool = False,
 ) -> None:
     """Print the startup banner to stdout.
 
@@ -104,7 +106,7 @@ def print_banner(
         _c(_WHITE,          f"  LLM:   {llm_label}", use_color),
         _c(_WHITE,          f"  PID:   {pid if pid is not None else os.getpid()}", use_color),
         "",
-        *_web_hint(port, wiki, in_container, use_color),
+        *_web_hint(port, wiki, in_container, use_color, https),
     ]
 
     # Pad shorter list so we can zip

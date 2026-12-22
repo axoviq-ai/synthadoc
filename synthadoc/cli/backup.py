@@ -22,6 +22,8 @@ from synthadoc.cli._port import assign_wiki_port, _DEFAULT_PORT
 from synthadoc.cli._wiki import resolve_wiki, _raise_wiki_not_registered
 from synthadoc.core.backup_engine import (
     create_backup,
+    mkdir_private,
+    short_wiki_name,
     read_manifest,
     validate_manifest,
     verify_checksum,
@@ -55,7 +57,7 @@ def backup_cmd(
         _raise_wiki_not_registered(wiki_name, "Run 'synthadoc list' to see registered wikis.")
 
     output_dir = Path(output).resolve()
-    output_dir.mkdir(parents=True, exist_ok=True)
+    mkdir_private(output_dir)
 
     typer.echo(f"Backing up '{wiki_name}'...")
 
@@ -87,6 +89,7 @@ def restore_cmd(
     name: Optional[str] = typer.Option(None, "--name", help="Override wiki name on restore"),
     target: Optional[str] = typer.Option(None, "--target", "-t", help="Parent directory for the restored wiki (default: same folder as the zip)"),
     port: Optional[int] = typer.Option(None, "--port", help="Override server port"),
+    force: bool = typer.Option(False, "--force", help="Extract over a folder that already holds a wiki (files not in the backup stay)"),
 ) -> None:
     """Restore a wiki domain from a backup zip.
 
@@ -117,7 +120,8 @@ def restore_cmd(
             "Use a fresh backup copy.",
         )
 
-    original_name: str = manifest["wiki_name"]
+    # Backups made in a container hold the path "/wiki" here; use its last part.
+    original_name: str = short_wiki_name(manifest["wiki_name"])
     wiki_name: str = name or original_name
 
     # Name conflict check
@@ -166,6 +170,17 @@ def restore_cmd(
             E.WIKI_INVALID,
             f"Cannot create target directory '{target_dir}': {exc.strerror}",
             "Check the path is valid and you have write permission.",
+        )
+
+    # Extracting over a wiki would mix old and new files, and overwrite audit.db under a running
+    # server. Stop unless the person asks for it.
+    existing = target_dir / wiki_name
+    if not force and (existing / ".synthadoc" / "config.toml").exists():
+        E.cli_error(
+            E.WIKI_ALREADY_EXISTS,
+            f"{existing} already holds a wiki. Restoring into it would mix old and new files.",
+            "Restore into a new folder (--target or --name). To extract over it anyway, stop "
+            "its server and add --force: files that are not in the backup stay.",
         )
 
     # Port resolution

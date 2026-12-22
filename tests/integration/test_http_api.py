@@ -2052,7 +2052,12 @@ def test_server_startup_runs_retract_backfill_once(tmp_wiki):
 
     with TestClient(create_app(wiki_root=tmp_wiki)) as client:
         client.get("/health")
-        time.sleep(0.5)  # let the detached backfill task run to completion
+        # The backfill is a detached task that shutdown cancels, so wait until it has recorded
+        # its marker instead of sleeping a fixed time (a slow CI runner needs more than 0.5 s).
+        deadline = time.monotonic() + 15
+        while (time.monotonic() < deadline
+               and not asyncio.run(audit_db.has_retract_backfill_run())):
+            time.sleep(0.1)
 
     async def _check():
         marker = await audit_db.has_retract_backfill_run()

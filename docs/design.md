@@ -1366,7 +1366,7 @@ synthadoc
 │   ├── backfill [-w wiki] [--yes]                   — one-time: mask snapshots, citations and sidecars of pages retracted earlier
 │   └── status [-w wiki] [--json]
 ├── backup [-w wiki] [--output <dir>] [--no-sources] [--no-exports] [--no-cache]
-├── restore <backup.zip> [--name <wiki>] [--target <dir>] [--port <N>]
+├── restore <backup.zip> [--name <wiki>] [--target <dir>] [--port <N>] [--force]
 ├── cache clear [-w wiki]
 ├── cross-wiki
 │   ├── query "<question>" [--timeout N]            — fan-out query across all relevant registered wikis
@@ -3652,10 +3652,10 @@ Every backup contains a `manifest.json` at the zip root:
 ```
 synthadoc backup -w <wiki> [--output <dir>] [--no-sources] [--no-exports] [--no-cache]
 
-synthadoc restore <backup.zip> [--name <new-name>] [--target <dir>] [--port <port>]
+synthadoc restore <backup.zip> [--name <new-name>] [--target <dir>] [--port <port>] [--force]
 ```
 
-`backup` creates a timestamped `ZIP_DEFLATED` archive in `--output` (default: current directory). `restore` extracts the archive to `--target/<wiki-name>/` (default: same directory as the zip), rewrites host-specific config values (port, domain name), updates the global registry, re-applies scheduled jobs, and auto-reinstalls the Obsidian plugin if `obsidian_plugin` is `true` in the manifest. Both commands print a summary on completion.
+`backup` creates a timestamped `ZIP_DEFLATED` archive in `--output` (default: current directory). `restore` extracts the archive to `--target/<wiki-name>/` (default: same directory as the zip; it refuses a folder that already holds a wiki unless `--force` is given, which extracts over it and leaves files that are not in the backup), rewrites host-specific config values (port, domain name), updates the global registry, re-applies scheduled jobs, and auto-reinstalls the Obsidian plugin if `obsidian_plugin` is `true` in the manifest. Both commands print a summary on completion.
 
 ---
 

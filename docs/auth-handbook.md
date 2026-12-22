@@ -239,7 +239,7 @@ Created user 'dan' (d74d086546e1) with role: admin
 ```
 
 For a script, pipe it in with `--password-stdin` (`printf '%s\n' "$PW" | synthadoc user add …`).
-A password is 12 to 128 characters and not a common one; a passphrase of several words is easiest
+A password is 12 to 128 characters, not a common one, and does not contain the user name; a passphrase of several words is easiest
 (`[auth] password_rules = "complexity"` also asks for upper, lower, digit and symbol).
 
 **6. Turn enforcement on.** Order matters: **stop the server first, then edit the file, then
@@ -451,7 +451,9 @@ To reach the wiki by another name or address, add it to `subjectAltName`, for ex
 `DNS:localhost,IP:127.0.0.1,DNS:wiki.lab,IP:192.168.1.20`.
 
 **2. Point the wiki at them,** in `history-of-computing/.synthadoc/config.toml`. Both paths are
-absolute, and `enforce` must be on:
+absolute, and `enforce` must be on. A new wiki's file already has `tls_cert = ""` and `tls_key = ""`
+under `[server]`: **fill those two lines in**, because a second line with the same key stops the
+server with `ERR-CFG-003`:
 
 ```toml
 [server]
@@ -511,7 +513,7 @@ Certbot keeps `privkey.pem` readable by root only. If the server runs as another
 files somewhere that user owns and set the permissions above, and copy them again after each
 renewal.
 
-**2. Point the wiki at them,** in `history-of-computing/.synthadoc/config.toml`:
+**2. Point the wiki at them,** in `history-of-computing/.synthadoc/config.toml` (fill in the existing `tls_cert` and `tls_key` lines under `[server]`; do not add a second pair):
 
 ```toml
 [server]
@@ -725,7 +727,9 @@ more than five events would never show your sign-in.)
   Cookies). With a proxy, if it does not, the proxy is not sending `X-Forwarded-Proto: https`.
 
 **With Synthadoc's own HTTPS (a, b):** the event's `address` is the client's: `127.0.0.1` when the
-browser is on the same machine, and the other machine's address when it is not.
+browser is on the same machine, and the other machine's address when it is not. In Docker the
+address is the one the container sees: the bridge gateway (often `172.17.0.1`) for a browser on the
+Docker host.
 
 **With a proxy (d, e, or c with a proxy):**
 

@@ -16,7 +16,7 @@ in 1.5.x and none of this applies. Everything below assumes `enforce = true`.
 | Who may do what (users, roles, API keys, sessions) | `auth.db` under the secret home, **outside** the wiki folder |
 | The local admin key and peer keys | the secret home, owner-only |
 | Credentials in transit (passwords, keys, session cookies) | the network between a client and the server |
-| The LLM provider key | the environment or a `*_FILE` secret, never the wiki folder |
+| The LLM provider key | the environment (`<PROVIDER>_API_KEY`), never the wiki folder |
 
 ## Who it defends against
 
@@ -30,11 +30,11 @@ in 1.5.x and none of this applies. Everything below assumes `enforce = true`.
 | A stolen API key | Act with the key's role | Keys are stored as hashes, shown once, and can be revoked at once; they can expire, and the server warns 14 days before |
 | A web page in the user's browser | Use the user's session from another site | Session requests that change anything need a CSRF token **and** the server's own `Origin`; the cookie is `SameSite=Strict`; CORS lists only origins the operator names |
 | A reverse proxy in front | Make remote callers look local | Loopback is **not** trusted by itself. Forwarded headers are believed only from a same-machine proxy whose `Host` the operator listed in `allowed_hosts` |
-| Another user of the same server machine | Reach the loopback listeners and the secret files | The admin listener accepts only the local admin key, proved with an HMAC that is never sent over the wire. The secret home is owner-only. See *Not covered* |
+| Another user of the same server machine | Reach the loopback listeners, read the secret files, and read or copy the wiki folder (`audit.db` and logs are readable by default) | The admin listener accepts only the local admin key, proved with an HMAC that is never sent over the wire. The secret home is owner-only. The main port on `127.0.0.1` is open to every account on the machine, so turn sign-in on when anyone else has one; `chmod 700` the wiki folder to keep them out of its files. See *Not covered* |
 | A user who makes the server fetch a URL | Reach `127.0.0.1`, cloud metadata or the admin listener through an ingest URL | Every server-side fetch resolves the name and refuses private, loopback and link-local addresses, after redirects too, unless the operator allows private URLs |
 | Untrusted text in the wiki | Run script in a signed-in browser | The page renders Markdown through a safe renderer with no raw HTML, under a strict Content-Security-Policy, `frame-ancestors 'none'`, `nosniff` and `no-referrer` |
 | An LLM steered by ingested text | Make a viewer's chat do an operator's work | The scope check is on the caller, not the text; changes that overwrite or delete wait for an explicit confirmation |
-| A synced or committed wiki folder | Leak hashes or keys | Auth state is not stored in the wiki folder. The folder holds `wiki_id` and the schedules file, whose entries carry an integrity tag, so a copied or edited schedule does not run until an admin confirms it |
+| A synced or committed wiki folder | Leak hashes or keys | Auth state is not stored in the wiki folder. The folder holds `wiki_id`, the schedules file (its entries carry an integrity tag, so a copied or edited schedule does not run until an admin confirms it), `.synthadoc/audit.db` (sign-in events with user names and client addresses, and user changes; no passwords, hashes or keys) and the logs |
 
 ## What it relies on
 

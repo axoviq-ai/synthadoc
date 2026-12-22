@@ -60,6 +60,9 @@ def test_outside_a_container_the_hint_does_not_talk_about_docker(monkeypatch, tm
 def test_install_into_a_folder_it_cannot_write_says_why_and_leaves_nothing(monkeypatch, tmp_path):
     _as_other_user(monkeypatch, tmp_path, container=True)
     monkeypatch.setenv("SYNTHADOC_HOME", str(tmp_path / "home"))
+    # The registry path is fixed when the module is imported, so the setting above is too late:
+    # without this the test reads the real registry and fails on a machine that has the wiki.
+    monkeypatch.setattr("synthadoc.cli.install._REGISTRY", tmp_path / "home" / "wikis.json")
     result = runner.invoke(app, ["install", "history-of-computing", "--target", str(tmp_path),
                                  "--demo"])
     assert result.exit_code == 1

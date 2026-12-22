@@ -976,7 +976,7 @@ def serve_cmd(
         _banner_kwargs = dict(port=effective_port, wiki=str(root), mode=mode,
                               provider=_agent_cfg.provider, model=_agent_cfg.model,
                               llm_note=_llm_note, display_name=resolve_display_name(cfg, root),
-                              in_container=_in_container())
+                              in_container=_in_container(), https=bool(cfg.server.tls_cert))
 
     if background:
         log_path = root / ".synthadoc" / "logs" / "synthadoc.log"

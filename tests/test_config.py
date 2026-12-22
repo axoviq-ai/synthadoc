@@ -655,6 +655,24 @@ def test_load_config_raises_config_error_on_duplicate_key(tmp_path):
     assert "Only one 'default' line" in exc_info.value.hint
 
 
+def test_duplicate_key_outside_agents_names_the_key_section_and_line(tmp_path):
+    """Pasting the guide's tls lines into [server] duplicates keys a new wiki already has; the
+    message must name that key, not blame [agents]."""
+    from synthadoc.errors import ConfigError, CFG_DUPLICATE_KEY
+    cfg_file = tmp_path / "config.toml"
+    cfg_file.write_text(
+        '[server]\ntls_cert = "/certs/cert.pem"\ntls_key = "/certs/key.pem"\n'
+        'port = 7070\ntls_cert = ""\ntls_key = ""\n',
+        encoding="utf-8",
+    )
+    with pytest.raises(ConfigError) as exc_info:
+        load_config(project_config=cfg_file)
+    assert exc_info.value.code == CFG_DUPLICATE_KEY
+    hint = exc_info.value.hint
+    assert "'tls_cert'" in hint and "[server]" in hint and "line 5" in hint
+    assert "[agents]" not in hint and "'default'" not in hint
+
+
 def test_load_config_raises_config_error_on_invalid_toml(tmp_path):
     """[ERR-CFG-004] Malformed TOML raises ConfigError."""
     from synthadoc.errors import ConfigError, CFG_INVALID_TOML

@@ -330,6 +330,8 @@ docker run --rm --user 0 --entrypoint sh \
   -c "cp /src/cert.pem /src/key.pem /certs/ && chown 1000 /certs/*.pem && chmod 644 /certs/cert.pem && chmod 400 /certs/key.pem"
 ```
 
+The `1000` is the user id the container runs as. If you run it with `--user <uid>:<gid>` (see [File Permissions on Linux Hosts](#d-file-permissions-on-linux-hosts)), use that uid in `chown`, and add the same `--user` to the `docker run` in step 2.
+
 **Windows:**
 ```bat
 docker run --rm --user 0 --entrypoint sh -v synthadoc-certs:/certs -v "%USERPROFILE%\wikis\tls:/src:ro" chenp/synthadoc:latest -c "cp /src/cert.pem /src/key.pem /certs/ && chown 1000 /certs/*.pem && chmod 644 /certs/cert.pem && chmod 400 /certs/key.pem"
@@ -358,7 +360,7 @@ docker exec -it history-of-computing synthadoc user add --name dan --role admin
 docker stop history-of-computing
 ```
 
-then edit the wiki's config **on the host**, `~/wikis/history-of-computing/.synthadoc/config.toml`. The certificate paths are the paths **inside the container**:
+then edit the wiki's config **on the host**, `~/wikis/history-of-computing/.synthadoc/config.toml`. A new wiki's file already has the two lines `tls_cert = ""` and `tls_key = ""` under `[server]`: **fill those in** (a second `tls_cert` line stops the server with `ERR-CFG-003`, a duplicate key). The certificate paths are the paths **inside the container**:
 
 ```toml
 [server]
@@ -740,8 +742,9 @@ listener only at start, so until then `synthadoc status` and `synthadoc stop` fa
 requires a key", and `/health` keeps answering `degraded` ("the local admin key is not loaded;
 restart the server"). After the restart the status is `healthy`.
 
-**Podman** may not show a health status. Podman drops the image's HEALTHCHECK in some cases (an
-image loaded from `docker save`, or built in OCI format). Give it the same check yourself:
+**Podman** shows no health status for this image: Podman drops the image's HEALTHCHECK when it
+pulls or loads an image in OCI format, and that includes `chenp/synthadoc` from Docker Hub. Always
+give it the check yourself:
 `--health-cmd "python /usr/local/bin/synthadoc-healthcheck.py" --health-interval 30s`, then
 `podman healthcheck run <name>`. Podman runs the timed checks through systemd; on a host without it
 (a minimal VM, some containers) only `podman healthcheck run` works. To keep the image's own
@@ -906,6 +909,8 @@ The built-in backup command is the safest option, because it snapshots the datab
 docker exec history-of-computing synthadoc backup
 # The .zip lands in the wiki folder on the host (~/wikis/history-of-computing/)
 ```
+
+The zip holds the whole wiki, `audit.db` included, so it is created readable by its owner only (and a folder `--output` makes is `700`). To let another account read it, change that on purpose.
 
 Alternatively, stop the container and archive the wiki folder like any directory:
 
@@ -1338,37 +1343,33 @@ Avoid absolute host-style paths (`--output ~/backups/`): `~` expands to
 
 #### Restore
 
-The zip file must be reachable inside the container. The easiest way is to
-copy it into the mounted wiki directory first:
+A backup made inside a container is named `synthadoc-backup-wiki-<date>-<time>.zip`: the container
+sees the wiki as `/wiki`, so the file says `wiki`. Restore it into a **new** wiki folder with a
+one-off container (nothing needs to be running), then start a container on that folder as in
+[Step 4](#step-4--start-the-container). Name the wiki with `--name`; without it the restored folder
+is called `wiki`. Restore refuses a folder that already holds a wiki, so it cannot mix old and new files; to extract over one on purpose, stop its container and add `--force`. The backup's files replace the ones with the same name; files that are not in the backup stay.
 
 **Windows:**
 ```bat
-copy "%USERPROFILE%\Downloads\synthadoc-backup-history-of-computing-20261010.zip" "%USERPROFILE%\wikis\history-of-computing\"
-docker exec -it history-of-computing synthadoc restore /wiki/synthadoc-backup-history-of-computing-20261010.zip
+docker run --rm -v "%USERPROFILE%\wikis:/wikis" -v "%USERPROFILE%\Downloads:/backups:ro" chenp/synthadoc:latest synthadoc restore /backups/synthadoc-backup-wiki-20261010-120000.zip --target /wikis --name history-of-computing --port 7070
 ```
 
 **Linux / macOS:**
 ```bash
-# On the host — copy the zip into the wiki mount
-cp ~/Downloads/synthadoc-backup-history-of-computing-20261010.zip ~/wikis/history-of-computing/
-
-# Inside the container — restore from /wiki/ (default target is zip's parent = /wiki/)
-docker exec -it history-of-computing synthadoc restore /wiki/synthadoc-backup-history-of-computing-20261010.zip
+docker run --rm -v ~/wikis:/wikis -v ~/Downloads:/backups:ro chenp/synthadoc:latest \
+  synthadoc restore /backups/synthadoc-backup-wiki-20261010-120000.zip \
+  --target /wikis --name history-of-computing --port 7070
 ```
 
-Alternatively, use `docker cp` to push the file directly into the container:
+`--port` is the port the wiki had (see its `config.toml`); the restored `config.toml` is rewritten
+to it. On a Linux host whose user id is not 1000, add `--user $(id -u):$(id -g)` as in
+[File Permissions on Linux Hosts](#d-file-permissions-on-linux-hosts). A backup holds the wiki
+folder only: the users and keys are in the `SYNTHADOC_HOME` volume, which you back up and restore
+separately. The new wiki then starts with `docker run` exactly as before, with `-v
+~/wikis/history-of-computing:/wiki`.
 
-**Windows:**
-```bat
-docker cp "%USERPROFILE%\Downloads\synthadoc-backup-history-of-computing-20261010.zip" history-of-computing:/wiki/
-docker exec -it history-of-computing synthadoc restore /wiki/synthadoc-backup-history-of-computing-20261010.zip
-```
-
-**Linux / macOS:**
-```bash
-docker cp ~/Downloads/synthadoc-backup-history-of-computing-20261010.zip history-of-computing:/wiki/
-docker exec -it history-of-computing synthadoc restore /wiki/synthadoc-backup-history-of-computing-20261010.zip
-```
+A backup made on the host with `synthadoc backup` is restored the same way; its file is named
+`synthadoc-backup-<wiki name>-<date>-<time>.zip`.
 
 #### Export (CLI)
 
