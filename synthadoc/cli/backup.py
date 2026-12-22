@@ -23,6 +23,7 @@ from synthadoc.cli._wiki import resolve_wiki, _raise_wiki_not_registered
 from synthadoc.core.backup_engine import (
     create_backup,
     mkdir_private,
+    short_wiki_name,
     read_manifest,
     validate_manifest,
     verify_checksum,
@@ -118,7 +119,8 @@ def restore_cmd(
             "Use a fresh backup copy.",
         )
 
-    original_name: str = manifest["wiki_name"]
+    # Backups made in a container hold the path "/wiki" here; use its last part.
+    original_name: str = short_wiki_name(manifest["wiki_name"])
     wiki_name: str = name or original_name
 
     # Name conflict check

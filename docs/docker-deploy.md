@@ -1343,37 +1343,33 @@ Avoid absolute host-style paths (`--output ~/backups/`): `~` expands to
 
 #### Restore
 
-The zip file must be reachable inside the container. The easiest way is to
-copy it into the mounted wiki directory first:
+A backup made inside a container is named `synthadoc-backup-wiki-<date>-<time>.zip`: the container
+sees the wiki as `/wiki`, so the file says `wiki`. Restore it into a **new** wiki folder with a
+one-off container (nothing needs to be running), then start a container on that folder as in
+[Step 4](#step-4--start-the-container). Name the wiki with `--name`; without it the restored folder
+is called `wiki`. The folder you restore into must not already hold a wiki you want to keep.
 
 **Windows:**
 ```bat
-copy "%USERPROFILE%\Downloads\synthadoc-backup-history-of-computing-20261010.zip" "%USERPROFILE%\wikis\history-of-computing\"
-docker exec -it history-of-computing synthadoc restore /wiki/synthadoc-backup-history-of-computing-20261010.zip
+docker run --rm -v "%USERPROFILE%\wikis:/wikis" -v "%USERPROFILE%\Downloads:/backups:ro" chenp/synthadoc:latest synthadoc restore /backups/synthadoc-backup-wiki-20261010-120000.zip --target /wikis --name history-of-computing --port 7070
 ```
 
 **Linux / macOS:**
 ```bash
-# On the host — copy the zip into the wiki mount
-cp ~/Downloads/synthadoc-backup-history-of-computing-20261010.zip ~/wikis/history-of-computing/
-
-# Inside the container — restore from /wiki/ (default target is zip's parent = /wiki/)
-docker exec -it history-of-computing synthadoc restore /wiki/synthadoc-backup-history-of-computing-20261010.zip
+docker run --rm -v ~/wikis:/wikis -v ~/Downloads:/backups:ro chenp/synthadoc:latest \
+  synthadoc restore /backups/synthadoc-backup-wiki-20261010-120000.zip \
+  --target /wikis --name history-of-computing --port 7070
 ```
 
-Alternatively, use `docker cp` to push the file directly into the container:
+`--port` is the port the wiki had (see its `config.toml`); the restored `config.toml` is rewritten
+to it. On a Linux host whose user id is not 1000, add `--user $(id -u):$(id -g)` as in
+[File Permissions on Linux Hosts](#d-file-permissions-on-linux-hosts). A backup holds the wiki
+folder only: the users and keys are in the `SYNTHADOC_HOME` volume, which you back up and restore
+separately. The new wiki then starts with `docker run` exactly as before, with `-v
+~/wikis/history-of-computing:/wiki`.
 
-**Windows:**
-```bat
-docker cp "%USERPROFILE%\Downloads\synthadoc-backup-history-of-computing-20261010.zip" history-of-computing:/wiki/
-docker exec -it history-of-computing synthadoc restore /wiki/synthadoc-backup-history-of-computing-20261010.zip
-```
-
-**Linux / macOS:**
-```bash
-docker cp ~/Downloads/synthadoc-backup-history-of-computing-20261010.zip history-of-computing:/wiki/
-docker exec -it history-of-computing synthadoc restore /wiki/synthadoc-backup-history-of-computing-20261010.zip
-```
+A backup made on the host with `synthadoc backup` is restored the same way; its file is named
+`synthadoc-backup-<wiki name>-<date>-<time>.zip`.
 
 #### Export (CLI)
 

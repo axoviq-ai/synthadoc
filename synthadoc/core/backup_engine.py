@@ -117,6 +117,13 @@ def _compute_content_checksum(zip_path: Path) -> str:
     return h.hexdigest()
 
 
+def short_wiki_name(wiki_name: str) -> str:
+    """The last part of a wiki's name. A wiki can be addressed by a path (a container mounts it at
+    "/wiki"); only the last part belongs in a file name or a restore target, because a path
+    makes a folder of its prefix, and an absolute one replaces the folder it is joined to."""
+    return re.split(r"[\\/]", wiki_name.rstrip("\\/"))[-1] or "wiki"
+
+
 def mkdir_private(path: Path) -> None:
     """Create *path* and any missing parents for their owner only. ``Path.mkdir(mode=...,
     parents=True)`` applies the mode to the last folder alone; the parents follow the umask."""
@@ -142,9 +149,7 @@ def create_backup(
 ) -> Path:
     """Create a ZIP_DEFLATED backup archive and return its path."""
     ts = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
-    # A wiki can be named by a path (a container mounts it at "/wiki"); only its last part
-    # belongs in a file name, or the slash makes a folder of the prefix.
-    short_name = re.split(r"[\\/]", wiki_name.rstrip("\\/"))[-1] or "wiki"
+    short_name = short_wiki_name(wiki_name)
     zip_name = f"synthadoc-backup-{short_name}-{ts}.zip"
     zip_path = Path(output_dir) / zip_name
     # The archive holds the whole wiki, audit.db included: only its owner may read or replace
@@ -156,7 +161,7 @@ def create_backup(
         "synthadoc_version": synthadoc_version,
         "db_schema_version": db_schema_version,
         "cache_version": cache_version,
-        "wiki_name": wiki_name,
+        "wiki_name": short_name,
         "backed_up_at": datetime.now(timezone.utc).isoformat(),
         "source_os": platform.system().lower(),
         "source_hostname": socket.gethostname(),
