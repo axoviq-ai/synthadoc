@@ -1347,7 +1347,7 @@ A backup made inside a container is named `synthadoc-backup-wiki-<date>-<time>.z
 sees the wiki as `/wiki`, so the file says `wiki`. Restore it into a **new** wiki folder with a
 one-off container (nothing needs to be running), then start a container on that folder as in
 [Step 4](#step-4--start-the-container). Name the wiki with `--name`; without it the restored folder
-is called `wiki`. The folder you restore into must not already hold a wiki you want to keep.
+is called `wiki`. Restore refuses a folder that already holds a wiki, so it cannot mix old and new files; to overwrite one on purpose, stop its container and add `--force`.
 
 **Windows:**
 ```bat

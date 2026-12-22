@@ -89,6 +89,7 @@ def restore_cmd(
     name: Optional[str] = typer.Option(None, "--name", help="Override wiki name on restore"),
     target: Optional[str] = typer.Option(None, "--target", "-t", help="Parent directory for the restored wiki (default: same folder as the zip)"),
     port: Optional[int] = typer.Option(None, "--port", help="Override server port"),
+    force: bool = typer.Option(False, "--force", help="Restore over a folder that already holds a wiki"),
 ) -> None:
     """Restore a wiki domain from a backup zip.
 
@@ -169,6 +170,17 @@ def restore_cmd(
             E.WIKI_INVALID,
             f"Cannot create target directory '{target_dir}': {exc.strerror}",
             "Check the path is valid and you have write permission.",
+        )
+
+    # Extracting over a wiki would mix old and new files, and overwrite audit.db under a running
+    # server. Stop unless the person asks for it.
+    existing = target_dir / wiki_name
+    if not force and (existing / ".synthadoc" / "config.toml").exists():
+        E.cli_error(
+            E.WIKI_ALREADY_EXISTS,
+            f"{existing} already holds a wiki. Restoring into it would mix old and new files.",
+            "Restore into a new folder (--target or --name), or add --force to overwrite it "
+            "after stopping the server.",
         )
 
     # Port resolution

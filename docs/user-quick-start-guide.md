@@ -4656,7 +4656,11 @@ Restores to the same directory as the zip file by default. Detects port conflict
 --name <name>        Restore under a different wiki name
 --target <dir>       Parent directory for the restored wiki (default: zip's folder)
 --port <N>           Use this port (skips interactive prompt)
+--force              Restore over a folder that already holds a wiki (stop its server first)
 ```
+
+Restore refuses a folder that already holds a wiki, because extracting over it would mix old and
+new files; restore into a new folder, or add `--force`.
 
 **Post-restore checklist (printed automatically):**
 

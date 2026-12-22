@@ -71,3 +71,40 @@ def test_name_still_overrides(tmp_path):
     result = _restore(zip_path, "--target", str(target), "--name", "restored")
     assert result.exit_code == 0, result.output
     assert (target / "restored" / "wiki" / "page1.md").exists()
+
+
+def test_restore_refuses_a_folder_that_already_holds_a_wiki(tmp_path):
+    """Extracting over a wiki mixes old and new files, and overwrites audit.db under a running
+    server. It must stop unless the person says --force."""
+    zip_path = _backup(_wiki(tmp_path), tmp_path / "out", "hoc")
+    target = tmp_path / "r"
+    assert _restore(zip_path, "--target", str(target), "--name", "live").exit_code == 0
+    page = target / "live" / "wiki" / "page1.md"
+    page.write_text("# edited since the backup", encoding="utf-8")
+
+    result = _restore(zip_path, "--target", str(target), "--name", "live")
+
+    assert result.exit_code != 0
+    assert "already holds a wiki" in result.output and "--force" in result.output
+    assert page.read_text(encoding="utf-8") == "# edited since the backup"
+
+
+def test_force_restores_over_an_existing_wiki(tmp_path):
+    zip_path = _backup(_wiki(tmp_path), tmp_path / "out", "hoc")
+    target = tmp_path / "r"
+    _restore(zip_path, "--target", str(target), "--name", "live")
+    page = target / "live" / "wiki" / "page1.md"
+    page.write_text("# edited since the backup", encoding="utf-8")
+
+    result = _restore(zip_path, "--target", str(target), "--name", "live", "--force")
+
+    assert result.exit_code == 0, result.output
+    assert page.read_text(encoding="utf-8") == "# Page 1"
+
+
+def test_an_existing_empty_or_non_wiki_folder_is_fine(tmp_path):
+    zip_path = _backup(_wiki(tmp_path), tmp_path / "out", "hoc")
+    target = tmp_path / "r"
+    (target / "live").mkdir(parents=True)
+    (target / "live" / "notes.txt").write_text("not a wiki", encoding="utf-8")
+    assert _restore(zip_path, "--target", str(target), "--name", "live").exit_code == 0
