@@ -644,7 +644,7 @@ No change to how MCP is configured — just substitute the host port for whateve
 
 ### Team deployments
 
-On a shared server, the Web UI (`http://<server>:<port>/app`) becomes the primary interface for teammates who don't have Obsidian set up locally. The wiki owner can still use Obsidian locally by mounting the same wiki folder and pointing the plugin at the remote server URL. Before teammates, partners or vendors use it, turn on sign-in and roles (see [Users and API keys](#users-and-api-keys-sign-in-on) and the [authentication handbook](auth-handbook.md)), and decide who reviews new pages: the web UI's **Review** tab stays empty until a [staging policy](user-quick-start-guide.md#step-18--configure-candidates-staging) is set.
+On a shared server, the Web UI (`http://<server>:<port>/app`) becomes the primary interface for teammates who don't have Obsidian set up locally. Obsidian is the wiki owner's tool, used on the machine that holds the wiki folder; do not share that folder with teammates over the network, because anyone who can reach the files bypasses sign-in and roles. Before teammates, partners or vendors use it, turn on sign-in and roles (see [Users and API keys](#users-and-api-keys-sign-in-on) and the [authentication handbook](auth-handbook.md)), and decide who reviews new pages: the web UI's **Review** tab stays empty until a [staging policy](user-quick-start-guide.md#step-18--configure-candidates-staging) is set.
 
 ---
 
