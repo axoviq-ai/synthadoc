@@ -9,6 +9,7 @@ merges them (project wins), and validates the result.
 from __future__ import annotations
 
 import os
+import re
 import tomllib
 from dataclasses import dataclass, field
 from enum import StrEnum
@@ -854,6 +855,38 @@ def _raw_to_config(raw: dict, source_has_agents: bool) -> Config:
 # ---------------------------------------------------------------------------
 
 
+def _duplicate_key_hint(path: Path, exc: Exception) -> str:
+    """Say which key is duplicated, in which section and on which line.
+
+    The TOML error gives only a line number, so read that line and the last ``[section]`` above
+    it. The provider-specific advice is kept for ``default`` under ``[agents]``, the usual case.
+    """
+    key = section = None
+    line_no = None
+    found = re.search(r"at line (\d+)", str(exc))
+    if found:
+        line_no = int(found.group(1))
+        try:
+            lines = path.read_text(encoding="utf-8").splitlines()
+            key = lines[line_no - 1].split("=", 1)[0].strip().strip("\"'")
+            for earlier in reversed(lines[:line_no - 1]):
+                head = earlier.strip()
+                if head.startswith("[") and not head.startswith("[["):
+                    section = head.strip("[] \t").split("#")[0].strip("[] ")
+                    break
+        except (OSError, IndexError, UnicodeDecodeError):
+            key = section = None
+    if key == "default" and section == "agents":
+        return ("Only one 'default' line may be active under [agents] at a time.\n"
+                "Comment out all but one provider and restart the server.\n"
+                f"(TOML error: {exc})")
+    if key and section:
+        return (f"The key '{key}' appears more than once under [{section}] (line {line_no}). "
+                f"A new wiki already has a '{key}' line there: fill it in instead of adding a "
+                f"second one, then restart the server.\n(TOML error: {exc})")
+    return f"A key appears more than once in the file. Keep one of them.\n(TOML error: {exc})"
+
+
 def load_config(
     global_config: Optional[Path] = None,
     project_config: Optional[Path] = None,
@@ -901,9 +934,7 @@ def load_config(
                 raise ConfigError(
                     CFG_DUPLICATE_KEY,
                     f"Duplicate key in {project_config}.",
-                    f"Only one 'default' line may be active under [agents] at a time.\n"
-                    f"Comment out all but one provider and restart the server.\n"
-                    f"(TOML error: {exc})",
+                    _duplicate_key_hint(Path(project_config), exc),
                 ) from exc
             raise ConfigError(
                 CFG_INVALID_TOML,

@@ -91,6 +91,13 @@ def test_banner_in_a_container_gives_the_address_not_a_command_it_cannot_run(mon
     assert "synthadoc web" not in out and "-w wiki" not in out
 
 
+def test_banner_in_a_container_gives_an_https_address_when_the_server_serves_https(monkeypatch, capsys):
+    monkeypatch.setenv("NO_COLOR", "1")
+    print_banner(port=7070, wiki="/wiki", in_container=True, https=True)
+    out = capsys.readouterr().out
+    assert "https://localhost:7070/app" in out and "http://localhost" not in out
+
+
 def test_banner_is_flushed_so_docker_logs_show_it_without_a_terminal(monkeypatch):
     """Without a tty Python buffers stdout; `docker logs` then showed no banner and no web address."""
     import io

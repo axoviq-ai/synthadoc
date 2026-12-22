@@ -234,7 +234,8 @@ display_name = "{display_name}"
 # Port the server listens on. Give each running wiki its own.
 port = {port}
 
-# Address to listen on. "0.0.0.0" opens the wiki to your network, which has no sign-in.
+# Address to listen on. "0.0.0.0" opens the wiki to your network: turn on
+# [auth] enforce first, or it has no sign-in.
 host = "127.0.0.1"
 
 # Names a reverse proxy serves this wiki under, e.g. ["wiki.example.com"].

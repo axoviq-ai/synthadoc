@@ -89,6 +89,33 @@ def strip_control_chars(text: str) -> str:
     return _CONTROL_CHARS_RE.sub("", text)
 
 
+def _new_file_mode(existing_mode: "int | None", created_mode: "int | None") -> int:
+    """The mode for the file that replaces *path*: the old file's, so a swap never changes who
+    can read or write it. For a new file, the mode the temporary file was created with (it
+    already reflects the umask) with group and other write removed, so a process whose umask is
+    0000 (``docker exec`` can have one) still cannot create a file that every account can edit."""
+    if existing_mode is not None:
+        return existing_mode
+    return (0o644 if created_mode is None else created_mode) & ~0o022
+
+
+def _existing_mode(path: Path) -> "int | None":
+    try:
+        return path.stat().st_mode & 0o7777
+    except OSError:
+        return None
+
+
+def _apply_mode(path: Path, mode: int) -> None:
+    """POSIX permission bits; Windows has no such bits, so there is nothing to carry over."""
+    if sys.platform == "win32":
+        return
+    try:
+        os.chmod(path, mode)
+    except OSError:
+        pass
+
+
 def atomic_write_text(
     path: Path,
     text: str,
@@ -107,6 +134,7 @@ def atomic_write_text(
     """
     tmp = path.with_suffix(".tmp")
     tmp.write_text(text, encoding=encoding, newline=newline)
+    _apply_mode(tmp, _new_file_mode(_existing_mode(path), _existing_mode(tmp)))
     if sys.platform == "win32":
         _replace_windows(tmp, path)
     else:
