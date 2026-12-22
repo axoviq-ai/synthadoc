@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import platform
+import os
 import re
 import socket
 import sqlite3
@@ -116,6 +117,18 @@ def _compute_content_checksum(zip_path: Path) -> str:
     return h.hexdigest()
 
 
+def mkdir_private(path: Path) -> None:
+    """Create *path* and any missing parents for their owner only. ``Path.mkdir(mode=...,
+    parents=True)`` applies the mode to the last folder alone; the parents follow the umask."""
+    missing = []
+    for folder in (path, *path.parents):
+        if folder.exists():
+            break
+        missing.append(folder)
+    for folder in reversed(missing):
+        folder.mkdir(mode=0o700, exist_ok=True)
+
+
 def create_backup(
     wiki_root: Path,
     output_dir: Path,
@@ -129,9 +142,15 @@ def create_backup(
 ) -> Path:
     """Create a ZIP_DEFLATED backup archive and return its path."""
     ts = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
-    zip_name = f"synthadoc-backup-{wiki_name}-{ts}.zip"
+    # A wiki can be named by a path (a container mounts it at "/wiki"); only its last part
+    # belongs in a file name, or the slash makes a folder of the prefix.
+    short_name = re.split(r"[\\/]", wiki_name.rstrip("\\/"))[-1] or "wiki"
+    zip_name = f"synthadoc-backup-{short_name}-{ts}.zip"
     zip_path = Path(output_dir) / zip_name
-    zip_path.parent.mkdir(parents=True, exist_ok=True)
+    # The archive holds the whole wiki, audit.db included: only its owner may read or replace
+    # it, whatever the process umask is (``docker exec`` can run with 0000).
+    mkdir_private(zip_path.parent)
+    os.close(os.open(zip_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600))
 
     manifest: dict = {
         "synthadoc_version": synthadoc_version,

@@ -910,6 +910,8 @@ docker exec history-of-computing synthadoc backup
 # The .zip lands in the wiki folder on the host (~/wikis/history-of-computing/)
 ```
 
+The zip holds the whole wiki, `audit.db` included, so it is created readable by its owner only (and a folder `--output` makes is `700`). To let another account read it, change that on purpose.
+
 Alternatively, stop the container and archive the wiki folder like any directory:
 
 **Windows:**

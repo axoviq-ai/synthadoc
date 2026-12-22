@@ -22,6 +22,7 @@ from synthadoc.cli._port import assign_wiki_port, _DEFAULT_PORT
 from synthadoc.cli._wiki import resolve_wiki, _raise_wiki_not_registered
 from synthadoc.core.backup_engine import (
     create_backup,
+    mkdir_private,
     read_manifest,
     validate_manifest,
     verify_checksum,
@@ -55,7 +56,7 @@ def backup_cmd(
         _raise_wiki_not_registered(wiki_name, "Run 'synthadoc list' to see registered wikis.")
 
     output_dir = Path(output).resolve()
-    output_dir.mkdir(parents=True, exist_ok=True)
+    mkdir_private(output_dir)
 
     typer.echo(f"Backing up '{wiki_name}'...")
 
