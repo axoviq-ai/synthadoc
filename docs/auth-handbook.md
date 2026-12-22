@@ -38,7 +38,7 @@ needs.
 | Credential | Who uses it | Where it works |
 |---|---|---|
 | **Password** (a user account) | People, in the web UI | Sign-in page; the browser keeps a session cookie |
-| **API key** (`sd_<12 hex>_<64 hex>`) | Scripts, CI, REST clients, remote MCP, the CLI on another machine | `Authorization: Bearer <key>` |
+| **API key** (`sd_<12 hex>_<64 hex>`) | Scripts, CI, REST clients and remote MCP clients; also the CLI on the server's machine, when it should act with a limited role | `Authorization: Bearer <key>` |
 | **Local admin key** (`sda_…`) | The CLI and the Obsidian plugin **on the machine that runs the server** (Obsidian is the server administrator's tool; teammates use the web UI) | Only the server's second, loopback-only *admin listener* |
 
 Each user and each key has a **role** (section 3). Passwords and keys are never stored in plain
@@ -487,10 +487,10 @@ The `curl` answer means HTTPS works. In a browser, open `https://localhost:7070/
 warning (or import `cert.pem` to remove it). The server's own machine (the CLI, `status`, `stop`)
 keeps working. Then sign in and follow [Check your setup](#check-your-setup).
 
-**Know the limit.** The Synthadoc CLI on *another* machine trusts only publicly trusted
-certificates: it does not read the machine's trust store or `SSL_CERT_FILE`, so it cannot connect to
-a self-signed certificate (or one from a private CA, option c). If remote CLI use matters, choose b,
-d or e with a publicly trusted certificate. The server's rules about the key file, TLS versions and renewal are the ones listed under
+**Know the limit.** The Synthadoc CLI is a tool for the server's own machine: it always talks to
+`127.0.0.1`, and it has no option for another server's address. People on other machines use the web
+UI, and programs (scripts, CI, MCP clients) call the HTTPS address with an API key; each of those has
+to trust `cert.pem` itself, or you choose b, d or e with a publicly trusted certificate. The server's rules about the key file, TLS versions and renewal are the ones listed under
 [b](#b-built-in-https).
 
 ### b. Built-in HTTPS
@@ -803,9 +803,15 @@ separately and deliberately; it holds the users and keys.
 
 ## 9. Operating it
 
-On the server's machine the CLI needs nothing more than the local admin key; elsewhere set
-`SYNTHADOC_API_KEY` (or `SYNTHADOC_API_KEY_FILE`, a path to a file holding the key) to an API key.
-With neither, a command stops with `ERR-SRV-006` and says so.
+The CLI works on the server's own machine, where it needs nothing more than the local admin key
+(it acts as an admin). If you set `SYNTHADOC_API_KEY` (or `SYNTHADOC_API_KEY_FILE`, a path to a file
+holding the key) to an API key, the commands that go through the server (`ingest`, `lint`, `query`,
+`jobs` and so on) are limited to that key's role. The CLI is **not** a role boundary, though: on the
+server's machine it also reads and changes the wiki's files and processes directly (`user`, `key`,
+`audit`, `staging`, `stop`), so anyone who can run it there can do those whatever key they set.
+Treat access to the server's machine as administrator access. The CLI is not a remote client:
+other machines use the web UI, or call the server's HTTPS address with a key. With neither a key
+nor the admin key, a command stops with `ERR-SRV-006` and says so.
 
 ### Users
 
@@ -921,7 +927,7 @@ use the wiki again, so roll back only on a server nobody else can reach.
 | `403 Not permitted` | The credential is fine but its role lacks the scope | Compare with the [table](#3-roles); use a key or user with the right role |
 | `429 Too many attempts` | Sign-in failures from this name and address | Wait `Retry-After` seconds; it never locks the account |
 | `403 Sign-in needs HTTPS or a connection from this machine` | You reached the server over plain HTTP from another machine | Use HTTPS ([section 6](#6-tls-for-serve)) or the server's own machine |
-| `ERR-SRV-006` | Enforcement is on and the CLI has nothing to send | On the server's machine run as the user that runs the server; elsewhere set `SYNTHADOC_API_KEY` |
+| `ERR-SRV-006` | Enforcement is on and the CLI has nothing to send | Run the CLI on the server's machine as the user that runs the server, or set `SYNTHADOC_API_KEY` to an API key |
 | The server will not start: plain HTTP | It would listen beyond loopback over plain HTTP with enforcement on | Bind to loopback behind a TLS proxy, serve HTTPS, or accept it on purpose (`allow_plain_http`; Docker) |
 | A message about the secret folder's owner or permissions | The secret home is owned by someone else or readable by others | Run as the owning user; in Docker use `docker exec --user 1000` |
 | `ERR-CFG-007` | The server's TLS settings (`tls_cert`, `tls_key`) cannot be used | Read the message: it names the file or setting. Both paths must be absolute and set together, `[auth] enforce` must be on, the key must have no passphrase and must not be readable or writable by every user |

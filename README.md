@@ -74,7 +74,7 @@ For the capability-by-capability comparison with typical RAG, Gemini Notebook (f
 
 | Use case | What it looks like |
 | --- | --- |
-| **A team or department on a private network** | One server on the intranet or in a private cloud. Colleagues sign in to the web UI with their own account, and scripts and the CLI use an API key, each with the role that fits their job. The wiki, its sources and its audit trail stay inside the organization |
+| **A team or department on a private network** | One server on the intranet or in a private cloud. Colleagues sign in to the web UI with their own account, and scripts, CI and other programs use an API key, each with the role that fits their job. The wiki, its sources and its audit trail stay inside the organization |
 | **Domain knowledge hosted for partners, vendors and customers** | One wiki on a cloud server, private or public, that outside parties reach over HTTPS. Give each person an account with the lowest role that does their work: a vendor asks questions (viewer), a partner adds sources that your team reviews (contributor) |
 | **Automation and AI clients** | CI jobs, scripts and MCP clients such as Claude use API keys, one per client, that can be revoked at any time |
 
