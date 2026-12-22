@@ -38,12 +38,14 @@ needs.
 | Credential | Who uses it | Where it works |
 |---|---|---|
 | **Password** (a user account) | People, in the web UI | Sign-in page; the browser keeps a session cookie |
-| **API key** (`sd_<12 hex>_<64 hex>`) | Scripts, CI, REST clients, remote MCP, the CLI on another machine, the Obsidian plugin on another machine | `Authorization: Bearer <key>` |
-| **Local admin key** (`sda_…`) | The CLI and the Obsidian plugin **on the machine that runs the server** | Only the server's second, loopback-only *admin listener* |
+| **API key** (`sd_<12 hex>_<64 hex>`) | Scripts, CI, REST clients, remote MCP, the CLI on another machine | `Authorization: Bearer <key>` |
+| **Local admin key** (`sda_…`) | The CLI and the Obsidian plugin **on the machine that runs the server** (Obsidian is the server administrator's tool; teammates use the web UI) | Only the server's second, loopback-only *admin listener* |
 
 Each user and each key has a **role** (section 3). Passwords and keys are never stored in plain
 text: a password is kept as an argon2id hash (scrypt where argon2 is not available) and a key as a
 hash of its secret. A key is shown once, when it is made.
+
+**Roles protect what goes through the server.** Anyone who can read or write the wiki folder itself (a shared drive, a synced folder, another account on the machine) can read and change pages, `config.toml` and `audit.db` with no sign-in, role check, review or audit entry. Keep the folder on the server and give people the web UI.
 
 **Where the secrets live.** Users, keys and the local admin key are kept in a per-user *secret
 home* (`~/.synthadoc`, or `$SYNTHADOC_HOME`), **outside the wiki folder**, because a wiki folder
@@ -488,8 +490,7 @@ keeps working. Then sign in and follow [Check your setup](#check-your-setup).
 **Know the limit.** The Synthadoc CLI on *another* machine trusts only publicly trusted
 certificates: it does not read the machine's trust store or `SSL_CERT_FILE`, so it cannot connect to
 a self-signed certificate (or one from a private CA, option c). If remote CLI use matters, choose b,
-d or e with a publicly trusted certificate. The Obsidian plugin's trust depends on Obsidian, so test
-it. The server's rules about the key file, TLS versions and renewal are the ones listed under
+d or e with a publicly trusted certificate. The server's rules about the key file, TLS versions and renewal are the ones listed under
 [b](#b-built-in-https).
 
 ### b. Built-in HTTPS
@@ -905,12 +906,10 @@ use the wiki again, so roll back only on a server nobody else can reach.
   Say so to the people who used them. The same goes for jobs queued before enforcement: only
   operators and admins can see them.
 - **Scheduled entries** made before the upgrade are skipped until `synthadoc schedule confirm`.
-- **The Obsidian plugin** gets two settings once enforcement is on: a **Key file** (a path to a
-  file holding an API key, or the local admin key) and, on the server's machine, an admin URL.
-  `synthadoc serve` fills in the key file and the admin URL **only for a vault on the server's own
-  machine**. A plugin on another machine has **no admin URL** (the admin listener is loopback-only):
-  it uses a key file holding an API key you create (`synthadoc key create`) and an `https://`
-  server URL.
+- **The Obsidian plugin** is for the person who runs the server, on the server's machine. Once
+  enforcement is on, `synthadoc serve` fills in its two settings (a **Key file** holding the local
+  admin key, and the admin URL) for the wiki's own vault, so there is nothing to configure. Teammates
+  use the web UI.
 
 ---
 
