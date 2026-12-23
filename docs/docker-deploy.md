@@ -1368,6 +1368,13 @@ folder only: the users and keys are in the `SYNTHADOC_HOME` volume, which you ba
 separately. The new wiki then starts with `docker run` exactly as before, with `-v
 ~/wikis/history-of-computing:/wiki`.
 
+If the wiki had sign-in on (`[auth] enforce = true` in its `config.toml`, which the backup keeps),
+start it the way you ran it before: with the restored state volume
+(`-v synthadoc-state:/state -e SYNTHADOC_HOME=/state`) so its users and keys are there, and with the
+same HTTPS or plain-HTTP setting as before ([Step 6](#step-6--share-it-with-a-team-sign-in-and-https-optional)).
+With only the `-v` for the wiki folder the server stops, saying that sign-in is on but it would
+listen on `0.0.0.0` over plain HTTP.
+
 A backup made on the host with `synthadoc backup` is restored the same way; its file is named
 `synthadoc-backup-<wiki name>-<date>-<time>.zip`.
 
