@@ -411,7 +411,7 @@ synthadoc ingest path/to/source.pdf --force
 synthadoc ingest "https://example.com/article" --force
 ```
 
-The `--force` flag skips the duplicate check and re-runs the analysis pass, which classifies the knowledge type and writes it to the page's frontmatter. Existing content is appended to, not replaced. If `type` is already set, it is not overwritten.
+The `--force` flag skips the duplicate check and re-runs the analysis pass, which classifies the knowledge type and writes it to the page's frontmatter. Existing content is appended to, not replaced, with one exception: a page already flagged as `contradicted` is rewritten from the source (see [When a source's facts change](#when-a-sources-facts-change)). If `type` is already set, it is not overwritten.
 
 With sign-in turned on, `--force` needs the **operator** role or above: a contributor who sends it is refused (`403`, and the same refusal in chat). Forcing publishes directly instead of staging, so it takes the same role as promoting a staged page.
 
@@ -697,6 +697,23 @@ If a source file on disk changes after ingest, the next lint run detects the SHA
    ```
 
    The next `synthadoc lint run` returns the page to `active`.
+
+### When a source's facts change
+
+A source can change a fact rather than add one: a price goes from $200 to $250. What happens when you re-ingest depends on the state of the page that source built. (An unchanged source that already built a live page is skipped, as before.)
+
+| The page is | Re-ingesting the changed source | What you do |
+|---|---|---|
+| `active` | The page is not edited. It is flagged `contradicted` with a note naming the disputed value, and nothing is staged, so the Review tab has nothing to show. The page still says $200. | Run `synthadoc ingest <source> --force` as an operator or admin: the page is rewritten from the source and now says only $250. It stays `contradicted` until it is checked again: run `synthadoc lint run`, or the resolver, to return it to `active`. |
+| a `draft`, or waiting in Review | The new text is added, and the old value is not removed. With staging on, a candidate is staged that shows both $200 and $250; with staging off, the page itself shows both. | Edit the candidate, or the page after promoting it, to keep the right value. |
+
+The contradiction resolver (`synthadoc workflow run --name contradiction-resolver`) is the other way out for a flagged page. It does not choose a winner: it keeps the existing value and adds a line that a later source states the other one and the price needs verification, then returns the page to `active`. Use `--force` when the new source is simply right.
+
+Notes:
+
+- `--force` rewrites the page from that one source. Check the page afterwards if other sources also contributed to it.
+- With sign-in on, `--force` needs the operator role, and its result is written live, not staged. A contributor re-ingests without `--force` and an operator takes it from there.
+- Conflicts between two sources that are both still waiting in Review are not detected, because candidates are not read by the checks that flag a contradiction. The reviewer sees both values in the candidate; after promoting, `synthadoc lint run` is the next place to look.
 
 The same mechanism works for any raw source format — markdown, plain text, PDF, DOCX. Once a file is re-ingested, the stored hash updates and lint no longer flags the page as stale.
 
@@ -1966,6 +1983,8 @@ Candidates (3):
 ```
 
 ![Candidates list in Obsidian](png/synthadoc-candidates.png)
+
+**Two sources for one page.** If a second source is staged under a page name that is already waiting in Review, it is merged into that candidate, and both sources are listed on it. Nothing waiting in Review is overwritten.
 
 ### Promote or discard
 
