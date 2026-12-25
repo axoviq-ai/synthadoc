@@ -12,7 +12,7 @@ from typing import Any, AsyncGenerator, Optional
 
 from synthadoc.auth.path_view import hide_server_paths
 from synthadoc.security.redact import redact_text
-from synthadoc.auth.scope_map import action_scope, workflow_scope
+from synthadoc.auth.scope_map import FORCE_NEEDS_OPERATE, action_scope, workflow_scope
 from synthadoc.agents.chat_schedule import NOT_SCHEDULED, is_chat_schedulable
 from synthadoc.agents._base import BaseAgent
 from synthadoc.utils import load_yaml, split_frontmatter
@@ -1225,6 +1225,9 @@ class ActionAgent(BaseAgent):
                 return ActionResult(action_type="ingest", success=False,
                                     message=_MSG_NO_LOCAL_PATH)
         force = bool(params.get("force", False))
+        if force and "operate" not in self._scopes:
+            # success=True: a refusal is not a knowledge gap, which a failure would signal.
+            return ActionResult(action_type="ingest", success=True, message=FORCE_NEEDS_OPERATE)
         try:
             job_id = await self._orch.ingest(source=source, force=force, owner=self._owner)
         except QueueFull:

@@ -4082,3 +4082,33 @@ async def test_local_chat_with_enforcement_off_still_accepts_a_path(tmp_path):
     agent._orch._cfg.auth.enforce = False
     done = await _done_event(agent, "ingest raw_sources/a.pdf")
     assert done["job_id"] == "job-ingest-001"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("scopes,allowed", [
+    (frozenset({"read", "write"}), False),                       # contributor
+    (frozenset({"read", "write", "operate"}), True),             # operator
+    (frozenset({"read", "write", "operate", "admin"}), True),
+])
+async def test_chat_force_ingest_needs_operate(tmp_path, scopes, allowed):
+    agent, _ = _make_agent(
+        tmp_path,
+        '{"action": "ingest", "params": {"source": "https://example.com/d", "force": true}}')
+    agent._scopes = scopes
+    done = await _done_event(agent, "force ingest https://example.com/d")
+    if allowed:
+        agent._orch.ingest.assert_awaited_once()
+        assert agent._orch.ingest.call_args.kwargs["force"] is True
+        assert done["job_id"] == "job-ingest-001"
+    else:
+        agent._orch.ingest.assert_not_called()
+        assert done["job_id"] is None
+
+
+@pytest.mark.asyncio
+async def test_chat_contributor_without_force_still_ingests(tmp_path):
+    agent, _ = _make_agent(
+        tmp_path, '{"action": "ingest", "params": {"source": "https://example.com/d"}}')
+    agent._scopes = frozenset({"read", "write"})
+    done = await _done_event(agent, "ingest https://example.com/d")
+    assert done["job_id"] == "job-ingest-001"

@@ -80,7 +80,7 @@ For the capability-by-capability comparison with typical RAG, Gemini Notebook (f
 
 **What you get**
 
-- **Role-based access.** Four roles, each a superset of the one before: *viewer* (ask and read), *contributor* (also ingest sources), *operator* (also run maintenance and promote or discard staged pages) and *admin* (also users, keys, audit log, costs and policies). Every API route, MCP tool and chat action is checked against the caller's role, and anything not classified is refused.
+- **Role-based access.** Four roles, each a superset of the one before: *viewer* (ask and read), *contributor* (also ingest sources, without `--force`), *operator* (also run maintenance and promote or discard staged pages) and *admin* (also users, keys, audit log, costs and policies). Every API route, MCP tool and chat action is checked against the caller's role, and anything not classified is refused.
 - **Sign-in for people, keys for programs.** Password accounts with temporary passwords that must be changed at first use and a sign-in throttle that slows guessing without locking anyone out. Named API keys with an expiry, a warning before they run out, and instant revocation.
 - **Review before publication.** With a staging policy, new pages wait for an operator to promote or discard them, and the audit log records who decided. A reviewer approves only the text they opened.
 - **Encrypted in transit.** Built-in HTTPS from a certificate and key in `config.toml` (TLS 1.2 or later, modern cipher suites only), or your own reverse proxy or tunnel.
@@ -852,7 +852,7 @@ synthadoc ingest --batch raw_sources/ -w my-wiki
 #   # this line is ignored
 synthadoc ingest --file sources.txt -w my-wiki
 
-# Force re-ingest (bypass deduplication and cache)
+# Force re-ingest (bypass deduplication and cache; needs the operator role when sign-in is on)
 synthadoc ingest --force report.pdf -w my-wiki
 
 # Web search — triggers a Tavily search, then ingests each result URL as a child job.

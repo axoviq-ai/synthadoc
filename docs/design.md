@@ -1108,6 +1108,7 @@ With enforcement on, every HTTP request needs an API key; with it off, requests 
 | admin | all | shutdown, registry, audit views, staging policy, routing, purges |
 
 - **Chat** is never wider than the equivalent route: the caller's scopes reach the action agent, so the check sits where an action runs, not where it is detected. An action or workflow not listed is refused, and the refusal names the missing scope.
+- **`--force` on an ingest needs `operate`.** It skips the duplicate check and publishes directly instead of staging, so it takes the same scope as promoting a staged page. `POST /jobs/ingest` answers `403` and chat refuses it, both with the same wording (`FORCE_NEEDS_OPERATE`). Scheduling is admin-only already, and a manifest's child jobs only exist when the parent was allowed.
 - **Chat ingest** takes URLs only when enforcement is on: a local path is refused before a job is queued. Whatever the setting, `IngestAgent` decides whether a path is allowed (protected, then outside the wiki root) before it checks that it exists, so the two errors cannot reveal which files exist on the server.
 - **Chat sessions** belong to the principal that made them. Only the owner can list, read, continue or confirm a session; another principal's id looks the same as an unknown one. An administrator can read other sessions, masked for credentials and recorded, but never continue them.
 - **Stored page text** (history, claim excerpts) can outlive an edit, so it needs `operate`; **server paths** are shown only to `admin`.
@@ -3520,6 +3521,8 @@ For Claude Desktop, `mcpServers` key names must use underscores (e.g. `synthadoc
 Valid `to_state` values for `synthadoc_lifecycle`: `active`, `draft`, `stale`, `contradicted`, `archived`.
 
 Valid `status` values for `synthadoc_jobs` and `synthadoc_list_pages`: `all`, `pending`, `running`, `completed`, `failed`, `skipped`, `cancelled`, `dead`. `running` maps to the internal `in_progress` state.
+
+With `[auth] enforce` on, `synthadoc_write_page` needs `operate` (it writes the page directly, without staging, so `write` is not enough); `synthadoc_ingest` stays at `write`.
 
 `synthadoc_write_page` clears `contradiction_note` and bumps the wiki epoch (invalidating the query cache). It does not change `status` — use `synthadoc_lifecycle` to transition state after editing.
 

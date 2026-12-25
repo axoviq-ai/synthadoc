@@ -17,6 +17,7 @@ from synthadoc.auth.authenticator import ApiKeyAuthenticator, SessionAuthenticat
 from synthadoc.auth.jobs import job_or_404, visible_jobs
 from synthadoc.auth.limiter import BadKeyLimiter
 from synthadoc.auth.middleware import AuthMiddleware
+from synthadoc.auth.scope_map import FORCE_NEEDS_OPERATE
 from synthadoc.auth.path_view import hide_server_paths
 from synthadoc.auth.principal import principal_of
 from synthadoc.auth.sessions import (
@@ -2209,6 +2210,10 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
     @app.post("/jobs/ingest")
     async def enqueue_ingest(request: Request, req: IngestRequest):
         from synthadoc.core.schedule_dispatch import build_ingest_payload
+        # --force skips the duplicate check and publishes directly, so it takes the same
+        # scope as promoting a staged page.
+        if req.force and not principal_of(request.scope).has_scope("operate"):
+            raise HTTPException(status_code=403, detail=FORCE_NEEDS_OPERATE)
         payload = build_ingest_payload(req.source, wiki_root, force=req.force,
                                        max_results=req.max_results,
                                        max_source_chars=req.max_source_chars)

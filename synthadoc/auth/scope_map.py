@@ -82,8 +82,10 @@ TOOL_SCOPES: dict[str, str] = {
     **dict.fromkeys((
         "synthadoc_search", "synthadoc_context", "synthadoc_status", "synthadoc_list_pages",
         "synthadoc_read_page", "synthadoc_lint_report", "synthadoc_jobs"), "read"),
-    **dict.fromkeys(("synthadoc_ingest", "synthadoc_write_page"), "write"),
-    **dict.fromkeys(("synthadoc_lint", "synthadoc_lifecycle", "synthadoc_export"), "operate"),
+    "synthadoc_ingest": "write",
+    # Writes a page's text directly, like rollback, so it takes ``operate``, not ``write``.
+    **dict.fromkeys(("synthadoc_write_page", "synthadoc_lint", "synthadoc_lifecycle",
+                     "synthadoc_export"), "operate"),
 }
 
 
@@ -103,6 +105,12 @@ WORKFLOW_SCOPES: dict[str, str] = dict.fromkeys((
     "ingest-lint", "contradiction-resolver", "orphan-resolver", "content-health",
     "broken-citation-resolver", "broken-wikilinks", "lint-report", "scaffold",
     "block-apply"), "operate")
+
+
+# ``force`` on an ingest skips the duplicate check and publishes directly, so it takes the
+# same scope as promoting a staged page. One wording for the route and for chat.
+FORCE_NEEDS_OPERATE = ("Forcing an ingest needs the operate scope. Ingest without force, "
+                       "or ask someone whose role includes operate.")
 
 
 def action_scope(action: str) -> Optional[str]:

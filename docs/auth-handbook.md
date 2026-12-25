@@ -93,7 +93,7 @@ everywhere.
 | Role | Scopes held | What it adds |
 |---|---|---|
 | **viewer** | `read` | ask questions, read pages, the graph and lint reports, and see their own chat sessions |
-| **contributor** | `read`, `write` | Everything the role before it can do, plus: ingest sources and follow their own ingest jobs, and read the staged pages waiting for review |
+| **contributor** | `read`, `write` | Everything the role before it can do, plus: ingest sources (without `--force`; forcing needs `operate`) and follow their own ingest jobs, and read the staged pages waiting for review |
 | **operator** | `read`, `write`, `operate` | Everything the role before it can do, plus: run lint, scaffold and the maintenance workflows, change page lifecycle, promote or discard staged pages, retract, export, and see, retry or delete any job |
 | **admin** | `read`, `write`, `operate`, `admin` | Everything the role before it can do, plus: read the audit log and costs, change the staging policy and routing, schedule jobs from chat, see every wiki's state, and stop the server |
 <!-- /generated:roles -->
@@ -105,8 +105,8 @@ closed until someone decides who may use it.
 | Scope | Held by | HTTP routes | MCP tools | Chat actions | Workflows |
 |---|---|---|---|---|---|
 | `read` | viewer, contributor, operator, admin | 30 | 7 | 4 | 0 |
-| `write` | contributor, operator, admin | 5 | 2 | 1 | 0 |
-| `operate` | operator, admin | 19 | 3 | 8 | 9 |
+| `write` | contributor, operator, admin | 5 | 1 | 1 | 0 |
+| `operate` | operator, admin | 19 | 4 | 8 | 9 |
 | `admin` | admin | 19 | 0 | 1 | 0 |
 
 <details><summary><code>read</code> in full</summary>
@@ -123,7 +123,7 @@ closed until someone decides who may use it.
 
 **HTTP routes:** `GET /candidates`, `GET /candidates/{slug}`, `POST /analyse`, `POST /ingest`, `POST /jobs/ingest`
 
-**MCP tools:** `synthadoc_ingest`, `synthadoc_write_page`
+**MCP tools:** `synthadoc_ingest`
 
 **Chat actions:** `ingest`
 
@@ -133,7 +133,7 @@ closed until someone decides who may use it.
 
 **HTTP routes:** `DELETE /jobs/{job_id}`, `GET /audit/citations/faithfulness/cache`, `GET /pages/{slug}/history`, `POST /action/confirm`, `POST /action/confirm-scoped`, `POST /audit/citations/faithfulness`, `POST /candidates/discard-all`, `POST /candidates/promote-all`, `POST /candidates/{slug}/discard`, `POST /candidates/{slug}/promote`, `POST /export`, `POST /jobs/cancel-pending`, `POST /jobs/lint`, `POST /jobs/scaffold`, `POST /jobs/{job_id}/retry`, `POST /lifecycle/transition`, `POST /pages/{slug}/rollback`, `POST /pages/{slug}/snapshot`, `POST /retract/apply`
 
-**MCP tools:** `synthadoc_export`, `synthadoc_lifecycle`, `synthadoc_lint`
+**MCP tools:** `synthadoc_export`, `synthadoc_lifecycle`, `synthadoc_lint`, `synthadoc_write_page`
 
 **Chat actions:** `lifecycle_activate`, `lifecycle_archive`, `lifecycle_restore`, `lint`, `orchestrate`, `scaffold`, `schedule_history`, `schedule_list`
 
@@ -155,6 +155,14 @@ A few consequences worth knowing:
 - Only **operators and admins** see other people's jobs. Everyone else sees their own.
 - **Contributors** can ingest and can *read* staged pages waiting for review, but deciding on
   them (promote or discard) needs `operate`.
+- **`--force` needs `operate`.** Forcing an ingest skips the duplicate check and publishes
+  directly instead of staging, so it takes the same scope as promoting a staged page. A
+  contributor who sends `force` gets `403`; in chat the request is refused the same way. Ingesting without `force`
+  works as before, and a contributor's changes are still staged when the policy says so.
+- **Editing a page over MCP needs `operate`.** `synthadoc_write_page` writes an existing
+  page's text directly, without staging, so it takes `operate` like `--force` does.
+  A contributor key can still ingest over MCP (`synthadoc_ingest`), and what it adds is staged
+  when the policy says so.
 - Chat is held to the same table: asking the chat to run lint as a viewer is refused the same way
   `POST /jobs/lint` is.
 - A **key** can carry any subset of scopes (`--scopes read,write`). A **user** always has a role.
@@ -370,7 +378,8 @@ with a message that says why. The account menu (top right) changes the password 
 
 **Contributor.** Everything a viewer does, plus **ingest**: add a file, a URL or a search from the
 chat (for example, ask it to ingest a URL) or with `synthadoc ingest`. New pages may be *staged* for review instead of going straight in
-(the admin's staging policy decides). A contributor can open the Review view and *read* what is
+(the admin's staging policy decides). A contributor cannot force an ingest (`--force`, which needs `operate`), so a
+re-ingest of a source that already built a page is something an operator does. A contributor can open the Review view and *read* what is
 waiting. Promote and Discard need `operate`. The console still shows both buttons, so a
 contributor can see who decides; pressing one only shows "Only an operator or admin can promote or
 discard. Ask one of them." and sends nothing. (Through the API the server answers
