@@ -215,3 +215,35 @@ async def test_send_is_not_wrapped_with_enforcement_off():
     await AuthMiddleware(inner, authenticator=None, enforce=False)(
         {"type": "http", "method": "GET", "path": "/mcp/sse", "headers": []}, None, send)
     assert given == [send]
+
+
+async def test_editing_a_live_page_over_mcp_needs_operate_not_just_write(env):
+    """``synthadoc_write_page`` writes a page's text directly, without staging, which is what
+    ``operate`` is for, so a contributor key is refused and an operator key is not."""
+    wiki, made, orch = env
+    contributor = AuthStore.open(wiki).create_key(
+        "contrib", keys.scopes_for_role("contributor"), role="contributor").key
+    orch.wiki_changed = AsyncMock()
+    orch._search.sync_embeddings = AsyncMock()
+    orch._audit.snapshot_if_changed = AsyncMock(return_value=False)
+    args = {"slug": "alan-turing", "content": "rewritten"}
+    async with serving(_app(wiki, create_mcp_server(orch))) as base:
+        refused = await _call(base, contributor, "synthadoc_write_page", args)
+        assert refused.isError and "Not permitted" in _text(refused)
+        orch._store.write_page.assert_not_called()
+        for role in ("operator", "admin"):
+            done = await _call(base, made[role], "synthadoc_write_page", args)
+            assert not done.isError, _text(done)
+        assert orch._store.write_page.call_count == 2
+
+
+async def test_a_contributor_can_still_ingest_over_mcp(env):
+    wiki, _made, orch = env
+    contributor = AuthStore.open(wiki).create_key(
+        "contrib2", keys.scopes_for_role("contributor"), role="contributor").key
+    orch.ingest = AsyncMock(return_value="job-9")
+    async with serving(_app(wiki, create_mcp_server(orch))) as base:
+        done = await _call(base, contributor, "synthadoc_ingest",
+                           {"source": "https://example.com/doc"})
+    assert not done.isError, _text(done)
+    orch.ingest.assert_awaited_once()

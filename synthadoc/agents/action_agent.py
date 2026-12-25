@@ -12,7 +12,7 @@ from typing import Any, AsyncGenerator, Optional
 
 from synthadoc.auth.path_view import hide_server_paths
 from synthadoc.security.redact import redact_text
-from synthadoc.auth.scope_map import action_scope, workflow_scope
+from synthadoc.auth.scope_map import FORCE_NEEDS_OPERATE, action_scope, workflow_scope
 from synthadoc.agents.chat_schedule import NOT_SCHEDULED, is_chat_schedulable
 from synthadoc.agents._base import BaseAgent
 from synthadoc.utils import load_yaml, split_frontmatter
@@ -90,6 +90,17 @@ _MSG_LINT_ALL_CLEAR = (
 _MSG_NO_LIFECYCLE_DATA = (
     "No lifecycle data yet. Run `synthadoc lint run` to initialise lifecycle states."
 )
+_TRUE_WORDS = frozenset({"true", "yes", "y", "1", "on"})
+
+
+def _flag(value) -> bool:
+    """A yes/no option from the model's JSON. ``bool("false")`` is True, so text is read by
+    what it says: only a real yes counts, and anything unclear is no."""
+    if isinstance(value, str):
+        return value.strip().lower() in _TRUE_WORDS
+    return value is True or (isinstance(value, int) and value == 1)
+
+
 _MSG_NO_INGEST_SOURCE = "Paste the URL or file path to ingest."
 # With sign-in enforced, chat is used from a browser, whose files the server cannot see.
 _MSG_NO_INGEST_URL = "Paste the URL to ingest."
@@ -1191,7 +1202,7 @@ class ActionAgent(BaseAgent):
 
     async def _do_lint(self, params: dict) -> ActionResult:
         scope = params.get("scope", "all")
-        auto_resolve = bool(params.get("auto_resolve", False))
+        auto_resolve = _flag(params.get("auto_resolve"))
         try:
             job_id = await self._orch.lint(scope=scope, auto_resolve=auto_resolve, owner=self._owner)
         except QueueFull:
@@ -1224,7 +1235,10 @@ class ActionAgent(BaseAgent):
             if SkillAgent().needs_path_resolution(source):
                 return ActionResult(action_type="ingest", success=False,
                                     message=_MSG_NO_LOCAL_PATH)
-        force = bool(params.get("force", False))
+        force = _flag(params.get("force"))
+        if force and "operate" not in self._scopes:
+            # success=True: a refusal is not a knowledge gap, which a failure would signal.
+            return ActionResult(action_type="ingest", success=True, message=FORCE_NEEDS_OPERATE)
         try:
             job_id = await self._orch.ingest(source=source, force=force, owner=self._owner)
         except QueueFull:

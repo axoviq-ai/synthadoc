@@ -413,6 +413,8 @@ synthadoc ingest "https://example.com/article" --force
 
 The `--force` flag skips the duplicate check and re-runs the analysis pass, which classifies the knowledge type and writes it to the page's frontmatter. Existing content is appended to, not replaced. If `type` is already set, it is not overwritten.
 
+With sign-in turned on, `--force` needs the **operator** role or above: a contributor who sends it is refused (`403`, and the same refusal in chat). Forcing publishes directly instead of staging, so it takes the same role as promoting a staged page.
+
 ---
 
 <a name="batch-ingest"></a>
@@ -3679,7 +3681,7 @@ Four roles, each able to do what the one before can:
 | Role | Can |
 |---|---|
 | **viewer** | ask questions, read pages and reports |
-| **contributor** | also ingest sources, and read staged pages |
+| **contributor** | also ingest sources (not with `--force`), and read staged pages |
 | **operator** | also run lint and the maintenance workflows, promote or discard staged pages, see the schedule and its history |
 | **admin** | also manage users and keys, read the audit log and costs, change staging and routing, add scheduled jobs |
 
@@ -4560,6 +4562,8 @@ To request a tighter pack (forces prioritisation and shows omitted pages clearly
 | `synthadoc_export`      | `format?: str` (default `"okf"`), `output_path?: str` (must be inside `<wiki>/exports/`, relative paths are taken from there; okf defaults to `<wiki>/exports/<name>-okf-<date>/`; to write elsewhere use `synthadoc export --output` on the host), `status_filter?: str` (default `"all"`) | Export the wiki.`pages` in the response = exported wiki pages only (system pages are always excluded). `files_written` (OKF only) includes index.md and log.md in addition to wiki pages. OKF with `status_filter="all"` exports active + contradicted pages only; draft, stale, and archived are excluded. Other formats export all pages matching the filter. Formats: `okf`, `llms.txt`, `llms-full.txt`, `json`, `graphml` | Neither        |
 | `synthadoc_ingest`      | `source: str`                                                                                                                                        | Enqueue a URL or file for ingest — returns a job ID                                                                                                                                                                                                                                                                                                                                                                           | Synthadoc      |
 | `synthadoc_lint`        | `scope?: str` (default `"all"`)                                                                                                                      | Enqueue a full LLM lint analysis — returns a job ID; use`synthadoc_jobs` to poll                                                                                                                                                                                                                                                                                                                                              | Synthadoc      |
+
+With sign-in on, `synthadoc_write_page` needs the **operator** role or above: it edits a live page directly, with no staging. A contributor key can still ingest, and its new pages are staged when the policy says so.
 
 Valid `to_state` values for `synthadoc_lifecycle`: `active`, `draft`, `stale`, `contradicted`, `archived`.
 
