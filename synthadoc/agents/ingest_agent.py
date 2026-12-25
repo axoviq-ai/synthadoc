@@ -1000,12 +1000,27 @@ class IngestAgent(BaseAgent):
         except Exception:  # noqa: BLE001
             logger.warning("ingest: could not snapshot %s before updating it", slug, exc_info=True)
 
+    def _candidate_store(self) -> "WikiStorage | None":
+        """Storage for the pages waiting for review, or None without a wiki root."""
+        if self._wiki_root is None:
+            return None
+        from synthadoc.storage.wiki import WikiStorage as _WS
+        return _WS(self._wiki_root / "wiki" / "candidates")
+
+    def _has_candidate(self, slug: str) -> bool:
+        cands = self._candidate_store()
+        return cands is not None and cands.page_exists(slug)
+
     async def _update_existing_page(
         self, slug: str, *, force: bool, analysis: dict, source: str, p: Path, text: str,
         extracted, policy: str, bust_cache: bool, src_hash: str, source_len: int,
-        truncated: bool, build_section,
+        truncated: bool, build_section, into_candidate: bool = False,
     ) -> "tuple[bool, list[dict] | None]":
         """Merge an ingest into an existing page. Returns (staged, citations).
+
+        ``into_candidate`` merges into the page already waiting for review under this slug
+        and writes it back there, so a second source staged under one slug adds to the first
+        instead of replacing it.
 
         ``citations`` is None when the page no longer exists. The citation pass is an
         LLM call and the snapshot is an audit write; both await, so neither may run
@@ -1015,8 +1030,9 @@ class IngestAgent(BaseAgent):
         write only. If the page's state changed while annotating, so that the
         full-rebuild decision differs, the section is rebuilt for the new state.
         """
+        base = self._candidate_store() if into_candidate else self._store
         for _attempt in range(3):
-            peek = self._store.read_page(slug)
+            peek = base.read_page(slug)
             if peek is None:
                 return False, None
             rebuild = force and peek.status == LifecycleState.CONTRADICTED
@@ -1030,7 +1046,7 @@ class IngestAgent(BaseAgent):
                 section, extracted.text, p.name, bust_cache=bust_cache)
 
             with self._store.page_lock(slug):
-                page = self._store.read_page(slug)
+                page = base.read_page(slug)
                 if page is None:
                     return False, None
                 if (force and page.status == LifecycleState.CONTRADICTED) != rebuild:
@@ -1057,7 +1073,11 @@ class IngestAgent(BaseAgent):
                 page.content = _scrub_source_citations(page.content, p.name, extracted.text)
                 _merge_section_into_page(page, section, portable_source_path(source, self._wiki_root),
                                          src_hash or "", source_len, truncated)
-                staged = self._write_or_stage(slug, page, policy)
+                if into_candidate:
+                    base.write_page(slug, page)
+                    staged = True
+                else:
+                    staged = self._write_or_stage(slug, page, policy)
             if not staged:
                 await self._snapshot_before_update(slug, before_state, before_content, p.name)
             return staged, citations
@@ -1471,6 +1491,9 @@ class IngestAgent(BaseAgent):
                 staged, _updated_citations = await self._update_existing_page(
                     target, force=force, analysis=analysis, source=source, p=p, text=text,
                     extracted=extracted, policy=policy, bust_cache=bust_cache,
+                    # A page already waiting under this slug is what to extend; building on
+                    # the live page again would replace what an earlier source added.
+                    into_candidate=policy == "all" and self._has_candidate(target),
                     src_hash=src_hash, source_len=_source_len, truncated=_truncated,
                     build_section=lambda rebuild: (
                         extracted.text if extracted.metadata.get("has_summary")
@@ -1506,8 +1529,10 @@ class IngestAgent(BaseAgent):
                     slug = suggested if suggested and suggested not in _SLUG_BLACKLIST \
                         else f"source-{src_hash[:12]}"
 
-                if self._store.page_exists(slug):
+                if self._store.page_exists(slug) or self._has_candidate(slug):
                     # Slug already exists — never overwrite; append as update instead.
+                    # A page waiting for review under this slug counts as existing: a second
+                    # source for it is merged into the candidate, not written over it.
                     # --force bypasses staging for the same reason as the action=update
                     # branch above: the user is explicitly updating an existing page.
                     policy = "off" if force else self._staging_policy()
@@ -1515,6 +1540,8 @@ class IngestAgent(BaseAgent):
                     staged, _updated_citations = await self._update_existing_page(
                         slug, force=force, analysis=analysis, source=source, p=p, text=text,
                         extracted=extracted, policy=policy, bust_cache=bust_cache,
+                        into_candidate=self._has_candidate(slug) and (
+                            not self._store.page_exists(slug) or policy == "all"),
                         src_hash=src_hash, source_len=_source_len, truncated=_truncated,
                         build_section=lambda rebuild: (
                             extracted.text if extracted.metadata.get("has_summary")

@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Paul Chen / axoviq.com
 import hashlib
+from pathlib import Path
 import pytest
 import aiosqlite
 from unittest.mock import AsyncMock
@@ -3096,3 +3097,119 @@ async def test_outside_path_gets_the_same_refusal_whether_or_not_it_exists(
             await agent.run(str(src))
         messages.append(str(exc.value))
     assert messages[0] == messages[1]
+
+
+# ── two sources staged under one slug must both survive (issue #679) ──────────
+
+async def _staging_agent(tmp_wiki, cache, decision, policy="all"):
+    """An agent whose model answers by prompt (analysis, then the decision), and whose
+    citation pass leaves text alone, so the same decision serves any number of sources."""
+    from unittest.mock import MagicMock
+    from synthadoc.config import IngestConfig
+
+    async def reply(*args, **kwargs):
+        messages = kwargs.get("messages") or args[0]
+        prompt = " ".join(m.content for m in messages)
+        if "You maintain a knowledge wiki" in prompt:
+            text = decision(prompt) if callable(decision) else decision
+        else:
+            text = '{"entities":["Fees"],"tags":["billing"],"summary":"s","relevant":true}'
+        return CompletionResponse(text=text, input_tokens=10, output_tokens=5)
+
+    p = AsyncMock()
+    p.complete.side_effect = reply
+    store = WikiStorage(tmp_wiki / "wiki")
+    search = HybridSearch(store, tmp_wiki / ".synthadoc" / "embeddings.db")
+    log = LogWriter(tmp_wiki / "wiki" / "log.md")
+    audit = AuditDB(tmp_wiki / ".synthadoc" / "audit.db")
+    await audit.init()
+    cfg = MagicMock()
+    cfg.ingest = IngestConfig(staging_policy=policy)
+    cfg.agents.llm_timeout_seconds = 0
+    agent = IngestAgent(provider=p, store=store, search=search, log_writer=log,
+                        audit_db=audit, cache=cache, max_pages=15, wiki_root=tmp_wiki, cfg=cfg)
+    agent._annotate_citations = AsyncMock(side_effect=lambda section, *a, **k: (section, []))
+    return agent, store
+
+
+def _candidate(tmp_wiki, slug):
+    return WikiStorage(tmp_wiki / "wiki" / "candidates").read_page(slug)
+
+
+_CREATE_FEES = '{"action":"create","target":"","new_slug":"fees","update_content":""}'
+
+
+@pytest.mark.asyncio
+async def test_two_sources_staged_under_one_new_slug_are_both_kept(tmp_wiki, cache):
+    agent, store = await _staging_agent(tmp_wiki, cache, _CREATE_FEES)
+    a = tmp_wiki / "raw_sources" / "a.md"
+    b = tmp_wiki / "raw_sources" / "b.md"
+    a.write_text("# Fees\n\nFACT-ONE applies to every account.", encoding="utf-8")
+    b.write_text("# Fees\n\nFACT-TWO applies to business accounts.", encoding="utf-8")
+
+    first = await agent.run(str(a))
+    second = await agent.run(str(b))
+
+    assert first.pages_staged == ["fees"] and second.pages_staged == ["fees"]
+    page = _candidate(tmp_wiki, "fees")
+    assert "FACT-ONE" in page.content and "FACT-TWO" in page.content
+    assert len(page.sources) == 2
+    assert not store.page_exists("fees")           # still waiting for review, not live
+
+
+@pytest.mark.asyncio
+async def test_two_staged_updates_to_one_live_page_are_both_kept(tmp_wiki, cache):
+    from synthadoc.storage.wiki import SourceRef
+
+    def decide(prompt):
+        marker = "FACT-ONE" if "FACT-ONE" in prompt else "FACT-TWO"
+        return ('{"action":"update","target":"fees","new_slug":"",'
+                f'"update_content":"## From {marker}\\n\\n{marker} applies."}}')
+
+    agent, store = await _staging_agent(tmp_wiki, cache, decide)
+    store.write_page("fees", WikiPage(
+        title="Fees", tags=["billing"], content="# Fees\n\nLIVE-TEXT.", status="active",
+        confidence="high", created="2026-01-01",
+        sources=[SourceRef(file="live.md", hash="h0", size=10, ingested="2026-01-01")]))
+    a = tmp_wiki / "raw_sources" / "a.md"
+    b = tmp_wiki / "raw_sources" / "b.md"
+    a.write_text("# Fees\n\nFACT-ONE applies to every account.", encoding="utf-8")
+    b.write_text("# Fees\n\nFACT-TWO applies to business accounts.", encoding="utf-8")
+
+    await agent.run(str(a))
+    await agent.run(str(b))
+
+    page = _candidate(tmp_wiki, "fees")
+    assert "LIVE-TEXT" in page.content
+    assert "FACT-ONE applies" in page.content and "FACT-TWO applies" in page.content
+    assert {Path(s.file).name for s in page.sources} >= {"live.md", "a.md", "b.md"}
+    assert "FACT-" not in store.read_page("fees").content      # the live page is untouched
+
+
+@pytest.mark.asyncio
+async def test_a_source_for_a_slug_with_a_waiting_candidate_joins_it_whatever_the_policy(tmp_wiki, cache):
+    """With staging switched off after a candidate was left waiting, a new source for the
+    same slug must not become a live page that promoting the candidate would later replace."""
+    agent, store = await _staging_agent(tmp_wiki, cache, _CREATE_FEES, policy="all")
+    a = tmp_wiki / "raw_sources" / "a.md"
+    b = tmp_wiki / "raw_sources" / "b.md"
+    a.write_text("# Fees\n\nFACT-ONE applies to every account.", encoding="utf-8")
+    b.write_text("# Fees\n\nFACT-TWO applies to business accounts.", encoding="utf-8")
+    await agent.run(str(a))
+
+    agent._cfg.ingest.staging_policy = "off"
+    await agent.run(str(b))
+
+    page = _candidate(tmp_wiki, "fees")
+    assert "FACT-ONE" in page.content and "FACT-TWO" in page.content
+    assert not store.page_exists("fees")
+
+
+@pytest.mark.asyncio
+async def test_a_single_staged_source_is_unchanged(tmp_wiki, cache):
+    agent, store = await _staging_agent(tmp_wiki, cache, _CREATE_FEES)
+    a = tmp_wiki / "raw_sources" / "a.md"
+    a.write_text("# Fees\n\nFACT-ONE applies to every account.", encoding="utf-8")
+    result = await agent.run(str(a))
+    assert result.pages_staged == ["fees"] and result.pages_created == ["fees"]
+    assert "FACT-ONE" in _candidate(tmp_wiki, "fees").content
