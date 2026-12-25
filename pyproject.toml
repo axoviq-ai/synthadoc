@@ -10,8 +10,7 @@ authors = [{ name = "Axoviq Technologies Inc." }]
 readme = "README-pypi.md"
 license = "AGPL-3.0-or-later"
 requires-python = ">=3.11"
-keywords = ["knowledge management", "LLM", "wiki", "RAG", "obsidian", "knowledge base", "knowledge graph", "agentic AI", "llm-wiki", "knowledge compiler", "RAG alternative",
-   "MCP", "citations", "self-hosted", "NotebookLM alternative"]
+keywords = ["knowledge management", "LLM", "wiki", "RAG", "obsidian", "knowledge base", "knowledge graph", "agentic AI", "llm-wiki", "knowledge compiler", "RAG alternative", "MCP", "citations", "self-hosted", "NotebookLM alternative"]
 classifiers = [
     "Development Status :: 4 - Beta",
     "Intended Audience :: Information Technology",
