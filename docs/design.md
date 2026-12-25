@@ -2486,6 +2486,10 @@ New pages can be routed to `wiki/candidates/` instead of `wiki/` based on the `[
 
 `wiki/candidates/` is excluded from `WikiStorage.list_pages()` and therefore from BM25, lint, and contradiction detection. Candidates are invisible to all agents until promoted.
 
+### Re-ingest and waiting candidates
+
+A candidate counts as an existing page for the slug it holds. A new source for that slug, whether the decision step calls it a create or an update, is merged into the candidate and its source is added to the page's `sources`; the candidate is never rebuilt from the live page and rewritten. A changed source re-ingested over an existing page replaces its old text only when that drops no sentence, which a changed value never satisfies, so old and new coexist in the staged page. A page that is already `active` is not staged at all: the decision step flags it `contradicted`, and `--force` (operator and above) rewrites a `contradicted` page from the source. Because candidates are invisible to the decision step, two pending sources that disagree are not flagged at ingest.
+
 ### CLI commands
 
 
