@@ -5,12 +5,13 @@ build-backend = "hatchling.build"
 [project]
 name = "synthadoc"
 dynamic = ["version"]
-description = "Domain-agnostic LLM knowledge compilation engine"
+description = "Open-source, self-improving LLM wiki and knowledge compiler: cites exact source lines, flags and fixes contradictions, self-hosted"
 authors = [{ name = "Axoviq Technologies Inc." }]
 readme = "README-pypi.md"
 license = "AGPL-3.0-or-later"
 requires-python = ">=3.11"
-keywords = ["knowledge management", "LLM", "wiki", "RAG", "obsidian", "knowledge base", "knowledge graph", "agentic AI"]
+keywords = ["knowledge management", "LLM", "wiki", "RAG", "obsidian", "knowledge base", "knowledge graph", "agentic AI", "llm-wiki", "knowledge compiler", "RAG alternative",
+   "MCP", "citations", "self-hosted", "NotebookLM alternative"]
 classifiers = [
     "Development Status :: 4 - Beta",
     "Intended Audience :: Information Technology",
