@@ -24,6 +24,7 @@ from synthadoc.agents.content_health_scanner import (
 from synthadoc.agents.search_decompose_agent import SearchDecomposeAgent
 from synthadoc.agents.skill_agent import SkillAgent
 from synthadoc.core.cache import CACHE_VERSION, CacheManager, make_cache_key
+from synthadoc.core.source_names import claim_name
 from synthadoc.core.source_guard import REFUSAL as _PROTECTED_REFUSAL, is_protected_source
 from synthadoc.core.url_policy import url_policy_from_config
 from synthadoc.providers.base import LLMProvider, Message
@@ -740,6 +741,20 @@ class IngestAgent(BaseAgent):
         })
         self._purpose = self._load_purpose()
 
+    def _claim_url_name(self, name: str, url: str) -> str:
+        """*name*, or a distinct one when another source already uses it."""
+        if not self._wiki_root:
+            return name
+        from synthadoc.agents.lint_agent import _citation_source_names
+        stem = Path(name).stem
+        taken = any(
+            s.file != url and stem in {Path(n).stem for n in _citation_source_names(s.file)}
+            for slug in self._store.list_pages()
+            if (page := self._store.read_page(slug))
+            for s in (page.sources or []))
+        return claim_name(self._wiki_root / ".synthadoc" / "extracted", name, url,
+                          taken_by_another=taken)
+
     def _write_sidecar(self, source_path: str, text: str, pagemap: dict) -> None:
         """Write .synthadoc/extracted/<name>.txt and (for PDFs) <name>.pdf.pagemap."""
         if not self._wiki_root:
@@ -1278,6 +1293,8 @@ class IngestAgent(BaseAgent):
             _meta_slug = extracted.metadata.get("suggested_slug", "")
             if _meta_slug:
                 p = Path(_slugify(_meta_slug))
+        if is_url(source) and not _is_web_search and extracted.text:
+            p = Path(self._claim_url_name(p.name, source))
 
         # Write text sidecar so the Obsidian Source Viewer can display extracted content.
         #   local file  → not is_url, not _is_web_search → sidecar from source path
