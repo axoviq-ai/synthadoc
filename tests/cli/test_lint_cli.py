@@ -537,3 +537,22 @@ def test_lint_report_with_only_a_hold_is_not_all_clear(tmp_path, monkeypatch):
     result = runner.invoke(app, ["lint", "report", "-w", "mywiki"])
     assert "All clear" not in result.output
     assert "0 contradiction(s), 1 held" in result.output
+
+
+@pytest.mark.parametrize("source,flag", [("https://example.com/study", "--refresh"),
+                                         ("{tmp}/raw_sources/study.pdf", "--force")])
+def test_lint_report_tip_uses_the_flag_that_suits_the_source(tmp_path, monkeypatch, source, flag):
+    import synthadoc.cli.install as install_mod
+    source = source.replace("{tmp}", str(tmp_path))
+    _make_wiki(tmp_path, {"flagged": (
+        "---\nstatus: active\nsources:\n"
+        f"  - {{file: '{source}', hash: 'abc', size: 1, ingested: '2026-05-01'}}\n"
+        "lint_warnings:\n  - claim: 'c'\n    concern: 'd'\n---\n\n# Flagged\n")})
+    monkeypatch.setattr(install_mod, "_read_registry",
+                        lambda: {"mywiki": {"path": str(tmp_path)}})
+
+    result = runner.invoke(app, ["lint", "report", "-w", "mywiki"], terminal_width=300)
+
+    command = next(line for line in result.output.splitlines() if "synthadoc ingest" in line)
+    assert command.rstrip().endswith(flag)
+    assert f"re-ingest with {flag}" in result.output

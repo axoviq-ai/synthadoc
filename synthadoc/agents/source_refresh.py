@@ -8,6 +8,7 @@ content; a page with several is revised, so the other sources' text stays.
 from __future__ import annotations
 
 import hashlib
+import re
 from datetime import date
 
 from synthadoc.agents.citations import CITATION_RE
@@ -45,6 +46,19 @@ def content_digest(text: str) -> str:
     return hashlib.sha256(" ".join(text.split()).encode()).hexdigest()
 
 
+_RELATED_SECTION = re.compile(r"^## Related\b.*?(?=^## |\Z)", re.MULTILINE | re.DOTALL)
+
+
+def _keep_related(before: str, after: str) -> str:
+    """Carry over "Related" sections: they are links to other pages, not claims from the source."""
+    headings = {line.strip() for line in after.splitlines()}
+    for match in _RELATED_SECTION.finditer(before):
+        section = match.group(0).strip()
+        if section.splitlines()[0].strip() not in headings:
+            after = f"{after.rstrip()}\n\n{section}"
+    return after
+
+
 def _body(reply: str) -> str:
     text = reply.strip()
     if text.startswith("```") and text.endswith("```"):
@@ -60,6 +74,8 @@ async def _ask(agent, prompt: str, result) -> str:
     result.input_tokens += response.input_tokens
     result.output_tokens += response.output_tokens
     result.tokens_used += response.input_tokens + response.output_tokens
+    if response.truncated:
+        raise ValueError("the model's reply was cut off at its length limit; nothing was staged")
     return _body(response.text)
 
 
@@ -107,7 +123,7 @@ async def refresh_listing_pages(agent, *, source: str, name: str, text: str, src
                 for m in CITATION_RE.finditer(body) if m.group(1).lower() == name.lower()]
         if not body:
             raise ValueError(f"the model returned no text for page {slug}; nothing was staged")
-        rewritten.append((slug, page, body, citations))
+        rewritten.append((slug, page, _keep_related(page.content or "", body), citations))
 
     (agent._wiki_root / "wiki" / "candidates").mkdir(exist_ok=True)
     for slug, page, body, citations in rewritten:

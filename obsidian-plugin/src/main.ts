@@ -1989,11 +1989,15 @@ class LintReportModal extends Modal {
                     if ((suggested_reingests as string[])?.length > 0) {
                         const reingestDiv = block.createEl("div");
                         reingestDiv.style.cssText = "margin-top:6px";
-                        reingestDiv.createEl("div", { text: "💡 If the source has updated content, re-ingest with --force to refresh this page:" })
+                        // A URL can be refreshed for review; a local file has only --force.
+                        const commands = (suggested_reingests as string[]).map(cmd =>
+                            ({ cmd, flag: /ingest "https?:\/\//.test(cmd) ? "--refresh" : "--force" }));
+                        const flags = [...new Set(commands.map(c => c.flag))].join(" or ");
+                        reingestDiv.createEl("div", { text: `💡 If the source has updated content, re-ingest with ${flags}:` })
                             .style.cssText = "font-size:11px;color:var(--text-muted)";
-                        (suggested_reingests as string[]).forEach(cmd => {
+                        commands.forEach(({ cmd, flag }) => {
                             const p = reingestDiv.createEl("div");
-                            p.createEl("code", { text: cmd + " --force" })
+                            p.createEl("code", { text: `${cmd} ${flag}` })
                                 .style.cssText = "font-size:11px;-webkit-user-select:text;user-select:text";
                         });
                     }

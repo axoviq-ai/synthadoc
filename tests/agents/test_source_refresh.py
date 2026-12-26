@@ -24,7 +24,7 @@ def _facts(text):
     return re.findall(r"FACT-[A-Z]+[^.]*\.", text)
 
 
-def _reply(prompts, refresh_body=None):
+def _reply(prompts, refresh_body=None, cut_off=False):
     async def reply(*args, **kwargs):
         prompt = "\n".join(m.content for m in (kwargs.get("messages") or args[0]))
         if "You are refreshing a wiki page" in prompt:
@@ -39,7 +39,9 @@ def _reply(prompts, refresh_body=None):
                     f'"page_content":"# Savings\\n\\n{facts}"}}')
         else:
             text = '{"entities":["Savings"],"tags":["rates"],"summary":"s","relevant":true}'
-        return CompletionResponse(text=text, input_tokens=1, output_tokens=1)
+        return CompletionResponse(
+            text=text, input_tokens=1, output_tokens=1,
+            truncated=cut_off and "You are refreshing" in prompt)
     return reply
 
 
@@ -50,9 +52,9 @@ class Wiki:
         self.candidates = WikiStorage(root / "wiki" / "candidates")
         self.prompts = []
 
-    async def ingest(self, text, url=URL, policy="off", refresh_body=None, **kw):
+    async def ingest(self, text, url=URL, policy="off", refresh_body=None, cut_off=False, **kw):
         provider = AsyncMock()
-        provider.complete.side_effect = _reply(self.prompts, refresh_body)
+        provider.complete.side_effect = _reply(self.prompts, refresh_body, cut_off)
         cfg = MagicMock()
         cfg.ingest = IngestConfig(staging_policy=policy)
         cfg.agents.llm_timeout_seconds = 0
@@ -163,3 +165,24 @@ async def test_an_archived_page_is_left_alone(wiki):
     result = await wiki.ingest(NEW, refresh=True)
 
     assert result.skipped and wiki.candidates.read_page("savings") is None
+
+
+async def test_a_cut_off_reply_stages_nothing(wiki):
+    await wiki.ingest(OLD)
+    with pytest.raises(ValueError, match="cut off"):
+        await wiki.ingest(NEW, refresh=True, cut_off=True)
+    assert wiki.candidates.read_page("savings") is None
+
+
+@pytest.mark.parametrize("heading", ["## Related", "## Related Topics"])
+async def test_a_rebuild_keeps_the_related_section(wiki, heading):
+    await wiki.ingest(OLD)
+    page = wiki.store.read_page("savings")
+    page.content += f"\n\n{heading}\n\n- [[fees]]\n\n## History\n\nFACT-GONE old history."
+    wiki.store.write_page("savings", page)
+
+    await wiki.ingest(NEW, refresh=True)
+
+    content = wiki.candidates.read_page("savings").content
+    assert content.rstrip().endswith(f"{heading}\n\n- [[fees]]")
+    assert "FACT-GONE" not in content
