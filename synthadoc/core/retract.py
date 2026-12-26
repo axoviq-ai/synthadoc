@@ -508,6 +508,7 @@ async def apply_retract_candidates(
     masked. A slug that is not a plain file name, a missing page, or a clean page
     contributes nothing, which keeps repeated calls idempotent.
     """
+    from synthadoc.core import pending_sources
     from synthadoc.storage.wiki import SourceRef, WikiStorage
     from synthadoc.utils import load_yaml, split_frontmatter
 
@@ -526,7 +527,7 @@ async def apply_retract_candidates(
         if raw is None:
             continue
         # Text a refresh is holding for this page; it can carry what the page does not.
-        held = wiki_root / ".synthadoc" / "extracted" / "pending" / slug
+        held = pending_sources.folder_for(wiki_root, slug)
         result.sidecars_masked += sum(_mask_text_file(f, scanner) for f in held.glob("*.txt"))
         matches = scanner.scan_page(slug, raw)
         if not matches:

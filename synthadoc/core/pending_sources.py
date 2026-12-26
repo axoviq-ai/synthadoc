@@ -12,6 +12,8 @@ import os
 import shutil
 from pathlib import Path
 
+from synthadoc.utils import confined_path
+
 _CITATIONS = "citations.json"
 
 
@@ -19,12 +21,14 @@ def _extracted(wiki_root: Path) -> Path:
     return wiki_root / ".synthadoc" / "extracted"
 
 
-def _folder(wiki_root: Path, slug: str) -> Path:
-    return _extracted(wiki_root) / "pending" / slug
+def folder_for(wiki_root: Path, slug: str) -> Path:
+    """Where *slug*'s held text waits; PermissionError when that is outside the pending folder."""
+    pending = _extracted(wiki_root) / "pending"
+    return Path(confined_path(pending / slug, pending))
 
 
 def hold(wiki_root: Path, slug: str, name: str, text: str, citations: list[dict]) -> None:
-    folder = _folder(wiki_root, slug)
+    folder = folder_for(wiki_root, slug)
     folder.mkdir(parents=True, exist_ok=True)
     (folder / f"{Path(name).stem}.txt").write_text(text, encoding="utf-8", newline="\n")
     (folder / _CITATIONS).write_text(json.dumps(citations), encoding="utf-8", newline="\n")
@@ -32,7 +36,7 @@ def hold(wiki_root: Path, slug: str, name: str, text: str, citations: list[dict]
 
 def apply(wiki_root: Path, slug: str) -> list[dict] | None:
     """Put *slug*'s held text in place. Returns its claim citations, or None if nothing waited."""
-    folder = _folder(wiki_root, slug)
+    folder = folder_for(wiki_root, slug)
     if not folder.is_dir():
         return None
     for text in folder.glob("*.txt"):
@@ -44,4 +48,4 @@ def apply(wiki_root: Path, slug: str) -> list[dict] | None:
 
 
 def drop(wiki_root: Path, slug: str) -> None:
-    shutil.rmtree(_folder(wiki_root, slug), ignore_errors=True)
+    shutil.rmtree(folder_for(wiki_root, slug), ignore_errors=True)

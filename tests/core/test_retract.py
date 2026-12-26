@@ -851,18 +851,18 @@ async def test_apply_retract_candidates_refuses_path_slugs(tmp_path):
 async def test_apply_retract_candidates_masks_held_source_text(tmp_path):
     """A refresh holds the new source text until review; it is scanned like any sidecar,
     even when the candidate body itself is clean."""
-    from synthadoc.core import pending_sources
     from synthadoc.core.retract import apply_retract_candidates
     from synthadoc.storage.log import AuditDB
 
     audit_db = AuditDB(tmp_path / ".synthadoc" / "audit.db")
     await audit_db.init()
     _staged(tmp_path, "held", "# Held\n\nNothing here.\n")
-    pending_sources.hold(tmp_path, "held", "rates-savings", f"text api_key: {_SECRET}", [])
+    text = tmp_path / ".synthadoc" / "extracted" / "pending" / "held" / "rates-savings.txt"
+    text.parent.mkdir(parents=True)
+    text.write_text(f"text api_key: {_SECRET}", encoding="utf-8")
 
     result = await apply_retract_candidates(audit_db, tmp_path, _scanner(), ["held"])
 
-    text = tmp_path / ".synthadoc" / "extracted" / "pending" / "held" / "rates-savings.txt"
     assert _SECRET not in text.read_text(encoding="utf-8")
     assert result.sidecars_masked == 1
 
