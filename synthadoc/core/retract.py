@@ -243,20 +243,40 @@ class RetractResult:
     sidecars_masked: int = 0
 
 
+def _text_names(sources: list["SourceRef"], page_text: str) -> set[str]:
+    """File stems that may hold the extracted text of a page's sources.
+
+    A local file is saved under its own name. A URL is saved under a name built from its
+    address, or one its skill chose, which only the page's citations record.
+    """
+    from synthadoc.agents.citations import CITATION_RE
+    from synthadoc.agents.ingest_agent import _url_sidecar_name
+    from synthadoc.agents.lint_agent import _citation_source_names
+    from synthadoc.core.source_names import with_url_suffix
+
+    names = {m.group(1) for m in CITATION_RE.finditer(page_text)}
+    for src in sources:
+        names |= _citation_source_names(src.file)
+        if "://" in src.file:
+            saved = _url_sidecar_name(src.file)   # shortened when the address is long
+            names |= {saved, with_url_suffix(saved, src.file)}
+    return {Path(name).stem for name in names}
+
+
 async def _mask_sidecars_for_sources(
     wiki_root: Path,
     sources: list["SourceRef"],
     scanner: SensitiveScanner,
+    page_text: str = "",
 ) -> int:
-    """Mask every ``.synthadoc/extracted/<stem>.txt`` matching one of *sources*' files.
+    """Mask the ``.synthadoc/extracted/*.txt`` files of *sources* and of *page_text*'s citations.
 
-    Returns the number of sidecar files that had redactions applied. Sources
-    with no corresponding sidecar (never ingested, or already cleaned up) are
-    silently skipped.
+    Returns the number of files that had redactions applied. Names with no
+    file (never ingested, or already cleaned up) are silently skipped.
     """
     extracted_dir = wiki_root / ".synthadoc" / "extracted"
-    return sum(_mask_text_file(extracted_dir / f"{Path(src.file).stem}.txt", scanner)
-               for src in sources)
+    return sum(_mask_text_file(extracted_dir / f"{stem}.txt", scanner)
+               for stem in _text_names(sources, page_text))
 
 
 def _mask_text_file(path: Path, scanner: SensitiveScanner) -> bool:
@@ -297,12 +317,13 @@ async def _mask_historical_artifacts(
     """
     snapshots_masked = await audit_db.mask_content_snapshots(slug, scanner)
     citations_masked = await audit_db.mask_claim_citations(slug, scanner)
+    page = store.read_page(slug)
     if sources is None:
-        page = store.read_page(slug)
         sources = page.sources if page is not None else None
     sidecars_masked = 0
     if sources is not None:
-        sidecars_masked = await _mask_sidecars_for_sources(wiki_root, sources, scanner)
+        sidecars_masked = await _mask_sidecars_for_sources(
+            wiki_root, sources, scanner, page.content if page is not None else "")
     return snapshots_masked, citations_masked, sidecars_masked
 
 
@@ -529,5 +550,5 @@ async def apply_retract_candidates(
             slug=f"candidates/{slug}", matches_count=len(matches),
             pattern_names=list({m.pattern_name for m in matches}), applied=True,
         )
-        result.sidecars_masked += await _mask_sidecars_for_sources(wiki_root, sources, scanner)
+        result.sidecars_masked += await _mask_sidecars_for_sources(wiki_root, sources, scanner, raw)
     return result
