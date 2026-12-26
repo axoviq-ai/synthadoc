@@ -855,6 +855,10 @@ synthadoc ingest --file sources.txt -w my-wiki
 # Force re-ingest (bypass deduplication and cache; needs the operator role when sign-in is on)
 synthadoc ingest --force report.pdf -w my-wiki
 
+# A web page you ingested has changed: the new version of its pages waits for review,
+# whatever the staging policy. Takes a URL; the contributor role is enough. Not with --force.
+synthadoc ingest https://example.com/article --refresh -w my-wiki
+
 # Web search — triggers a Tavily search, then ingests each result URL as a child job.
 # Prefix the query with any recognised intent: "search for:", "find on the web:",
 # "look up:", or "web search:"  (prefix is stripped before the search is sent)
