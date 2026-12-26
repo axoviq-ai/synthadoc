@@ -43,6 +43,7 @@ def ingest_cmd(
     batch: bool = typer.Option(False, "--batch/--no-batch", help="Ingest directory"),
     file: Optional[str] = typer.Option(None, "--file", help="Manifest file of paths"),
     force: bool = typer.Option(False, "--force", help="Bypass dedup"),
+    refresh: bool = typer.Option(False, "--refresh", help="A URL changed: stage a new version of its pages"),
     wiki: Optional[str] = typer.Option(None, "--wiki", "-w"),
     analyse_only: bool = typer.Option(False, "--analyse-only",
         help="Run analysis pass only; print result without writing wiki pages."),
@@ -98,6 +99,8 @@ def ingest_cmd(
             typer.echo(_json.dumps(result, indent=2))
             continue
         body: dict = {"source": abs_source, "force": force}
+        if refresh:
+            body["refresh"] = True
         if max_results is not None:
             body["max_results"] = max_results
         if max_source_chars is not None:

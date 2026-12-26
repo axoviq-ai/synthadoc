@@ -142,6 +142,7 @@ class SourceRef:
     size: int
     ingested: str
     truncated: bool = False   # True when source exceeded max_source_chars at ingest time
+    content_hash: str = ""    # URL sources: hash of the text, to tell whether it changed
 
 
 @dataclass
@@ -174,6 +175,8 @@ def _sources_to_dicts(sources: list[SourceRef], root: Optional[Path] = None) -> 
         d = {"file": portable_source_path(s.file, root), "hash": s.hash, "size": s.size, "ingested": s.ingested}
         if s.truncated:
             d["truncated"] = True
+        if s.content_hash:
+            d["content_hash"] = s.content_hash
         result.append(d)
     return result
 
@@ -188,6 +191,7 @@ def _sources_from_dicts(raw: list, root: Optional[Path] = None) -> list[SourceRe
                 size=item.get("size", 0),
                 ingested=item.get("ingested", ""),
                 truncated=bool(item.get("truncated", False)),
+                content_hash=item.get("content_hash", ""),
             ))
     return result
 

@@ -255,20 +255,23 @@ async def _mask_sidecars_for_sources(
     silently skipped.
     """
     extracted_dir = wiki_root / ".synthadoc" / "extracted"
-    masked = 0
-    for src in sources:
-        sidecar = extracted_dir / f"{Path(src.file).stem}.txt"
-        if not sidecar.exists():
-            continue
-        text = sidecar.read_text(encoding="utf-8")
-        matches = scanner.scan_page(sidecar.stem, text)
-        if not matches:
-            continue
-        new_text, lines_changed = scanner.mask_page(sidecar.stem, text, matches)
-        if lines_changed > 0:
-            sidecar.write_text(new_text, encoding="utf-8", newline="\n")
-            masked += 1
-    return masked
+    return sum(_mask_text_file(extracted_dir / f"{Path(src.file).stem}.txt", scanner)
+               for src in sources)
+
+
+def _mask_text_file(path: Path, scanner: SensitiveScanner) -> bool:
+    """Mask one extracted-text file. True when something was redacted."""
+    if not path.exists():
+        return False
+    text = path.read_text(encoding="utf-8")
+    matches = scanner.scan_page(path.stem, text)
+    if not matches:
+        return False
+    new_text, lines_changed = scanner.mask_page(path.stem, text, matches)
+    if lines_changed == 0:
+        return False
+    path.write_text(new_text, encoding="utf-8", newline="\n")
+    return True
 
 
 async def _mask_historical_artifacts(
@@ -501,6 +504,9 @@ async def apply_retract_candidates(
             continue
         if raw is None:
             continue
+        # Text a refresh is holding for this page; it can carry what the page does not.
+        held = wiki_root / ".synthadoc" / "extracted" / "pending" / slug
+        result.sidecars_masked += sum(_mask_text_file(f, scanner) for f in held.glob("*.txt"))
         matches = scanner.scan_page(slug, raw)
         if not matches:
             continue

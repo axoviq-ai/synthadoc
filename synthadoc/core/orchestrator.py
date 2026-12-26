@@ -245,7 +245,8 @@ class Orchestrator:
                           submitter: str,
                           force: bool = False, bust_cache: bool | None = None,
                           max_results: int | None = None,
-                          max_source_chars: int | None = None) -> None:
+                          max_source_chars: int | None = None,
+                          refresh: bool = False) -> None:
         """*submitter* is this job's own submitter (its parent's, for a child job),
         threaded in by the worker loop from the dequeued ``Job`` row — used only to
         attribute the two ``enqueue_many`` fan-outs below to the same submitter."""
@@ -348,7 +349,7 @@ class Orchestrator:
                 allow_external_paths=cfg.server.allow_external_paths,
             )
             _bust = force if bust_cache is None else bust_cache
-            result = await agent.run(source, force=force, bust_cache=_bust)
+            result = await agent.run(source, force=force, bust_cache=_bust, refresh=refresh)
             result.cost_usd = estimate_cost(
                 _agent_cfg.model,
                 result.input_tokens,
@@ -388,6 +389,8 @@ class Orchestrator:
             }
             if source_warnings:
                 job_result["warnings"] = source_warnings
+            if result.removed_sentences:
+                job_result["removed_sentences"] = result.removed_sentences
             if result.skipped:
                 await self._queue.skip(job_id, result.skip_reason or "skipped")
             else:

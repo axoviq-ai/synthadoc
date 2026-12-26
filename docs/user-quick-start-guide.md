@@ -2029,6 +2029,38 @@ This is the same promote/discard action as the CLI and Obsidian plugin, now also
 
 A promoted candidate stays a `draft` page — excluded from queries and the knowledge graph — until `synthadoc lint` publishes it. If any promoted pages are still waiting, the chat screen shows a **"N draft pages: run lint and report"** chip alongside the review chip, and promoting a page from the Review tab puts that same suggestion in the Ask box, so a promoted page never seems to just vanish.
 
+### Refresh a source that changed
+
+When a web page you ingested changes, refresh it instead of forcing it:
+
+```bash
+synthadoc ingest https://example.com/rates --refresh
+```
+
+Over HTTP, send `{"source": "https://example.com/rates", "refresh": true}` to `POST /jobs/ingest`. A `contributor` may do this. `refresh` takes a URL, and cannot be combined with `force`.
+
+**How it works**
+
+1. Synthadoc fetches the URL and finds every page that lists it as a source.
+2. If the text is the same as last time (spacing aside), the job is `skipped` as `unchanged`.
+3. Otherwise a new version of each page waits in Review, **whatever the staging policy**. The live page does not change until someone with `operate` promotes it.
+   - A page with only this source is **rebuilt** from the new content.
+   - A page with several sources is **revised** by the model, which is asked to change only what this source supports.
+4. The job result lists `removed_sentences` for each page: what the new version no longer says (lowercased). Read it before promoting.
+5. The new source text is held until you decide, so the live page's citations stay correct. Discard keeps the live page, and the next refresh offers the change again.
+
+A URL that no page lists yet is ingested normally, but still waits for review. A page ingested before this feature has no recorded content hash, so its first refresh counts as a change.
+
+**Trade-offs.** Rebuilding and revising remove outdated statements, which appending could not. The price:
+
+- A rebuild drops hand edits made to the page.
+- A revision of a shared page can drop or reword another source's facts.
+- A source longer than `max_source_chars` is rebuilt from the part that fits, and is marked truncated.
+- If the live page is edited after the new version was made, promoting overwrites that edit.
+- A source cited by several pages has one text file: promoting one page's refresh can shift the line references on the others until they are promoted too.
+
+Deleting the paragraphs cited to the old source was considered instead. It was rejected because outdated sentences without a citation would stay.
+
 ### Turn staging off
 
 ```bash

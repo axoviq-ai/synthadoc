@@ -939,6 +939,10 @@ The `progress` field is updated in real time during execution (e.g. `{"phase": "
 
 **Note on timestamps:** All `created_at` values are stored and returned as UTC. The Obsidian plugin appends `+00:00` before passing to `new Date()` to ensure correct local-time display.
 
+### Refreshing a changed URL
+
+`{"source": url, "refresh": true}` (scope `write`; refused with `force` or without a URL) stages a new version of every page that lists the URL. Pages are found by their `sources`, not chosen by the model. A source entry records `content_hash` (of the extracted words); equal hashes are skipped. A page with one source is rebuilt, a page with several is revised, and the result is always a candidate. The new source text and claim citations wait in `.synthadoc/extracted/pending/<slug>/`: promote moves them into place, discard deletes them, and retract scans them. The job result carries `removed_sentences`. Trade-offs are listed in Step 18 of the quick start guide.
+
 ### Path resolution
 
 `POST /jobs/ingest` accepts:

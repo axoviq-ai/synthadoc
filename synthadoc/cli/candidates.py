@@ -8,6 +8,7 @@ from typing import Optional
 
 import typer
 
+from synthadoc.core import pending_sources
 from synthadoc.cli._utils import _patch_toml, _toml_value  # noqa: F401  (re-exported for internal callers)
 from synthadoc.cli._wiki import resolve_wiki
 from synthadoc.cli._wiki import resolve_wiki_path
@@ -168,6 +169,7 @@ def candidates_discard(
 
     for src in targets:
         src.unlink(missing_ok=True)
+        pending_sources.drop(cand_dir.parent.parent, src.stem)
         typer.echo(f"  Discarded {src.stem}")
 
 

@@ -12,6 +12,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Query, Request, Response
+from synthadoc.core import pending_sources
 from synthadoc.auth import peers
 from synthadoc.auth.authenticator import ApiKeyAuthenticator, SessionAuthenticator
 from synthadoc.auth.jobs import job_or_404, visible_jobs
@@ -341,6 +342,7 @@ class QueryRequest(BaseModel):
 class IngestRequest(BaseModel):
     source: str
     force: bool = False
+    refresh: bool = False      # this URL changed: stage a new version of its pages
     max_results: int | None = None
     max_source_chars: int | None = None   # overrides [ingest] max_source_chars for this run
 
@@ -782,6 +784,7 @@ async def _worker_loop(orch, session_state: dict, audit_db) -> None:
                     # A pre-migration job has no submitter — fall back to local:local,
                     # the one conversion point for this case (step 8, 7b-3).
                     job_coro = orch._run_ingest(job.id, source, auto_confirm=True, force=force,
+                                                refresh=job.payload.get("refresh", False),
                                                 submitter=job.submitter or "local:local",
                                                 bust_cache=bust_cache,
                                                 max_results=max_results,
@@ -2214,9 +2217,15 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
         # scope as promoting a staged page.
         if req.force and not principal_of(request.scope).has_scope("operate"):
             raise HTTPException(status_code=403, detail=FORCE_NEEDS_OPERATE)
+        if req.refresh and req.force:
+            raise HTTPException(status_code=400, detail="Use refresh or force, not both")
+        if req.refresh and not req.source.startswith(("http://", "https://")):
+            raise HTTPException(status_code=400, detail="refresh takes a URL source")
         payload = build_ingest_payload(req.source, wiki_root, force=req.force,
                                        max_results=req.max_results,
                                        max_source_chars=req.max_source_chars)
+        if req.refresh:
+            payload["refresh"] = True
         try:
             job_id = await app.state.orch.queue.enqueue(
                 "ingest", payload, submitter=principal_of(request.scope).subject)
@@ -2798,6 +2807,10 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
         except Exception:
             logger.warning("audit: could not record %s", event, exc_info=True)
 
+    async def _record_held_citations(slug: str, citations: Optional[list[dict]]) -> None:
+        if citations:
+            await app.state.orch._audit.record_claim_citations(slug, citations)
+
     @app.get("/candidates")
     async def candidates_list():
         cd = _cand_dir()
@@ -2845,6 +2858,7 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
         pages = sorted(cd.glob("*.md")) if cd.exists() else []
         promoted = []
         new_pages = []  # only pages that didn't already exist in wiki/
+        held = []       # claim citations of refreshed pages, recorded after the moves
         for src in pages:                      # no await here: nothing else runs between moves
             dest = wd / src.name
             is_new = not dest.exists()
@@ -2853,11 +2867,14 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
                 shutil.move(str(src), str(dest))
             except FileNotFoundError:
                 continue                       # handled elsewhere since the listing
+            held.append((src.stem, pending_sources.apply(app.state.orch._root, src.stem)))
             promoted.append((src.stem, title))
             if is_new:
                 new_pages.append((src.stem, title))
         if new_pages:
             _cand_add_to_index(wd, new_pages)
+        for slug, citations in held:
+            await _record_held_citations(slug, citations)
         added = {s for s, _ in new_pages}
         for slug, _ in promoted:
             await _record_decision(request, "candidate_promoted",
@@ -2881,6 +2898,7 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
                 continue                       # handled elsewhere since the listing
             discarded.append(src.stem)
         for slug in discarded:
+            pending_sources.drop(app.state.orch._root, slug)
             await _record_decision(request, "candidate_discarded", {"slug": slug})
         if discarded:
             background_tasks.add_task(app.state.orch.refresh_overview)
@@ -2902,6 +2920,7 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
         is_new = not dest.exists()
         title = _cand_page_title(src)
         shutil.move(str(src), str(dest))
+        await _record_held_citations(slug, pending_sources.apply(app.state.orch._root, slug))
         if is_new:
             _cand_add_to_index(wd, [(slug, title)])
         await _record_decision(request, "candidate_promoted", {"slug": slug, "updated": not is_new})
@@ -2920,6 +2939,7 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
             raise HTTPException(404, f"Candidate '{slug}' not found.")
         _refuse_if_changed(src, req)
         src.unlink()
+        pending_sources.drop(app.state.orch._root, slug)
         await _record_decision(request, "candidate_discarded", {"slug": slug})
         _queue_overview_if_empty(background_tasks, cd, f"discarded slug={slug}")
         return {"slug": slug, "discarded": True}
