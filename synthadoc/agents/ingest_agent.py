@@ -898,15 +898,6 @@ class IngestAgent(BaseAgent):
             )
         return annotated, citations
 
-    async def _pick_routing_branch(self, slug: str, page: WikiPage, ri) -> str:
-        """Ask LLM to select the best ROUTING.md branch for a newly created page."""
-        from synthadoc.agents._routing import pick_routing_branches
-        context = f"New page slug: {slug}\nTitle: {page.title}\nTags: {', '.join(page.tags)}"
-        result = await pick_routing_branches(
-            self._provider, ri.branches, context, multi=False
-        )
-        return result[0] if result else next(iter(ri.branches))
-
     async def _promote_stale_source_to_draft(self, source: str) -> None:
         """Find the stale page backed by *source* and promote it to DRAFT.
 
@@ -1631,12 +1622,9 @@ class IngestAgent(BaseAgent):
                         _any_live_write = True
                         self._store.append_to_index(slug, new_page.title)
                         if self._routing_path:
-                            from synthadoc.core.routing import RoutingIndex
-                            ri = RoutingIndex.parse(self._routing_path)
-                            if ri.branches:
-                                branch = await self._pick_routing_branch(slug, new_page, ri)
-                                ri.add_slug(slug, branch)
-                                ri.save(self._routing_path)
+                            from synthadoc.agents._routing import assign_branch
+                            await assign_branch(self._provider, self._routing_path,
+                                                slug, new_page.title, new_page.tags)
 
         # On force reingest, propagate updated truncated/size to any other page that
         # still holds a SourceRef for the same URL (e.g. the old page when the LLM

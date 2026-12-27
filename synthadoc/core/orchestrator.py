@@ -514,6 +514,32 @@ class Orchestrator:
         except Exception:
             logger.exception("overview: failed to regenerate wiki/overview.md")
 
+    async def route_promoted_pages(self, slugs: list[str]) -> None:
+        """Give newly promoted pages a ROUTING.md branch, as a direct write does.
+
+        Run as a background task after candidates are promoted. One model call for
+        each page that no branch lists; none without a ROUTING.md that has branches.
+        """
+        from synthadoc.agents._routing import assign_branch, needs_branch
+        routing_path = self._root / "ROUTING.md"
+        try:
+            waiting = [s for s in slugs if needs_branch(routing_path, s)]
+            if not waiting:
+                return
+            _cfg_path = self._root / ".synthadoc" / "config.toml"
+            cfg = load_config(project_config=_cfg_path) if _cfg_path.exists() else self._cfg
+            provider = make_provider("ingest", cfg)
+            added = False
+            for slug in waiting:
+                page = self._store.read_page(slug)
+                if page is not None:
+                    added |= await assign_branch(
+                        provider, routing_path, slug, page.title, page.tags)
+            if added:
+                await self.wiki_changed()
+        except Exception:
+            logger.exception("routing: failed to assign branches after candidate promotion")
+
     async def link_promoted_pages(self, slugs: list[str]) -> None:
         """Cross-link just-promoted pages with their closest pages (no LLM call).
 

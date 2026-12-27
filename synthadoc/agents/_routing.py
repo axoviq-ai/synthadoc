@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import json
 import re
+from pathlib import Path
 
+from synthadoc.core.routing import RoutingIndex
 from synthadoc.providers.base import Message
 
 
@@ -69,3 +71,30 @@ async def pick_routing_branches(
     else:
         candidate = resp.text.strip().strip('"').strip()
         return [candidate] if candidate in branches else [next(iter(branches))]
+
+
+def needs_branch(routing_path: Path, slug: str) -> bool:
+    """True if ROUTING.md has branches and none of them lists *slug*."""
+    branches = RoutingIndex.parse(routing_path).branches
+    return bool(branches) and not any(slug in slugs for slugs in branches.values())
+
+
+async def assign_branch(provider, routing_path: Path, slug: str, title: str,
+                        tags: list[str]) -> bool:
+    """List a new page under the ROUTING.md branch the LLM picks. True if it was added.
+
+    The first branch is used when the model fails or answers with an unknown name.
+    """
+    if not needs_branch(routing_path, slug):
+        return False
+    branches = RoutingIndex.parse(routing_path).branches
+    context = f"New page slug: {slug}\nTitle: {title}\nTags: {', '.join(tags)}"
+    picked = await pick_routing_branches(provider, branches, context, multi=False)
+    # Read again: the file may have changed while the model was answering.
+    if not needs_branch(routing_path, slug):
+        return False
+    index = RoutingIndex.parse(routing_path)
+    branch = picked[0] if picked and picked[0] in index.branches else next(iter(index.branches))
+    index.add_slug(slug, branch)
+    index.save(routing_path)
+    return True
