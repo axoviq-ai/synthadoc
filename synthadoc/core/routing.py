@@ -84,12 +84,25 @@ class RoutingIndex:
         return result
 
     def unassigned_slugs(self, index_path: Path) -> list[str]:
-        """Return slugs present in index.md branches but not assigned to any ROUTING.md branch."""
+        """Return slugs listed in index.md but not assigned to any ROUTING.md branch.
+
+        Includes "Recently Added", where ingest and promote list new pages; that
+        heading is not a branch, so only entries whose page still exists count.
+        """
         if not index_path.exists():
             return []
         from_index = RoutingIndex.from_index_md(index_path)
         assigned = {slug for slugs in self.branches.values() for slug in slugs}
         all_index = {slug for slugs in from_index.branches.values() for slug in slugs}
+        recent = False
+        for line in index_path.read_text(encoding="utf-8").splitlines():
+            if m := _BRANCH_RE.match(line):
+                recent = m.group(1).strip() == "Recently Added"
+            elif recent:
+                for target in re.findall(r"-\s*\[\[([^\]|]+)", line):
+                    slug = target.strip()
+                    if (index_path.parent / f"{slug}.md").is_file():
+                        all_index.add(slug)
         return sorted(all_index - assigned)
 
     def save(self, path: Path) -> None:

@@ -2884,6 +2884,7 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
             orch = app.state.orch
             await orch.wiki_changed()
             background_tasks.add_task(orch.link_promoted_pages, [s for s, _ in promoted])
+            background_tasks.add_task(orch.route_promoted_pages, [s for s, _ in new_pages])
         return {"promoted": [s for s, _ in promoted], "count": len(promoted)}
 
     @app.post("/candidates/discard-all")
@@ -2928,6 +2929,8 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
         orch = app.state.orch
         await orch.wiki_changed()
         background_tasks.add_task(orch.link_promoted_pages, [slug])
+        if is_new:
+            background_tasks.add_task(orch.route_promoted_pages, [slug])
         return {"slug": slug, "promoted": True, "updated": not is_new}
 
     @app.post("/candidates/{slug}/discard")

@@ -2439,6 +2439,10 @@ When `routing_path` is passed to `QueryAgent`, each query first picks the 1–2 
 
 When `routing_path` is passed to `IngestAgent`, newly created pages are automatically placed into the most appropriate branch via a lightweight LLM call after the page is written.
 
+A staged page gets its branch when it is promoted (CLI, HTTP, promote-all). The server queues `Orchestrator.route_promoted_pages()` as a background task, with one call to the ingest model for each new page that no branch lists. Promoting an update to an existing page leaves `ROUTING.md` as it is. Both paths use `assign_branch()` in `synthadoc/agents/_routing.py`: it reads the branch name from the model's first line (or the only branch the reply mentions), picks the first branch and logs a warning if the model fails or no single branch is named, and reads `ROUTING.md` again before saving.
+
+Pages promoted before this was added have no branch. `synthadoc routing validate` lists them; add them to `ROUTING.md` by hand.
+
 ### Alias expansion
 
 Pages may carry an `aliases:` list in YAML frontmatter. `QueryAgent._expand_aliases` replaces alias matches in the question with the canonical slug before BM25 search (longest alias first to avoid partial-match conflicts).
