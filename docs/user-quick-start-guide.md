@@ -2037,7 +2037,7 @@ When a web page you ingested changes, refresh it instead of forcing it:
 synthadoc ingest https://example.com/rates --refresh
 ```
 
-Over HTTP, send `{"source": "https://example.com/rates", "refresh": true}` to `POST /jobs/ingest`. A `contributor` may do this. `refresh` takes a URL, and cannot be combined with `force`.
+Over HTTP, send `{"source": "https://example.com/rates", "refresh": true}` to `POST /jobs/ingest`. A `contributor` may do this. `refresh` takes a URL, and cannot be combined with `force`. In the web UI chat, type `refresh https://example.com/rates`. `force ingest <url>` is different: it writes to the live wiki at once, with no review, and needs `operator`. A scheduled ingest cannot use `--refresh`.
 
 **How it works**
 

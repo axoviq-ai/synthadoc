@@ -107,6 +107,26 @@ _MSG_NO_INGEST_URL = "Paste the URL to ingest."
 _MSG_NO_LOCAL_PATH = ("Chat ingests URLs only. To add a file, put it in the wiki's raw "
                       "sources folder and ingest it from the CLI or the Obsidian plugin.")
 _INGEST_PREFILL = "ingest "
+# A refresh is safe (it only stages) and a force is not (it writes live), so the user's own
+# words decide both; the model alone can never turn one request into the other.
+_ADDRESS_OR_FILE_RE = re.compile(r"\S*(?:://|/|\\|\.\w)\S*")
+_FORCE_WORD_RE = re.compile(r"(?<![\w-])(?:--)?forced?(?![\w-])", re.IGNORECASE)
+_REFRESH_WORD_RE = re.compile(r"(?<![\w-])(?:--)?refresh(?![\w-])", re.IGNORECASE)
+_MSG_REFRESH_OR_FORCE = (
+    "Nothing was started. Say one of these:\n\n"
+    "- `refresh <url>`: update the pages built from a web page that changed. The new "
+    "version waits in Review.\n"
+    "- `force ingest <url>`: ingest again and write to the live wiki at once, with no "
+    "review (operator role)."
+)
+
+
+def _ordered(question: str, params: dict) -> dict:
+    """*params* with force and refresh taken from what the user typed."""
+    words = _ADDRESS_OR_FILE_RE.sub(" ", question)
+    return {**params,
+            "force": _flag(params.get("force")) and bool(_FORCE_WORD_RE.search(words)),
+            "refresh": bool(_REFRESH_WORD_RE.search(words))}
 _JOB_KINDS = frozenset({"ingest", "lint", "scaffold"})
 _MSG_NO_SCHEDULE_PARAMS = (
     "Could not parse the schedule — please provide the command and time."
@@ -217,6 +237,7 @@ _ACTION_RE = re.compile(
     # "fix/clear contradictions"
     r"|\b(fix|clear)\b.{0,40}\bcontradict"
     r"|(?<![a-zA-Z-])ingest\s+\S"
+    r"|\brefresh\b.{0,60}https?://"
     r"|\b(rebuild|regenerate)\b.{0,20}\bscaffold\b"
     # Any mention of scheduling routes here — a false positive just falls through to
     # normal Q&A when extraction returns action="none" (see query_agent.py), so this
@@ -282,6 +303,8 @@ _EXTRACT_PROMPT_TEMPLATE = (
     "                  Use wiki_status for: 'show synthadoc status', 'wiki health', 'how many pages are active?',\n"
     "                  'page lifecycle summary', 'synthadoc status result'\n"
     "  ingest        : source (URL or path), force (bool)\n"
+    "                  'refresh <url>' is ingest with force=false. Set force=true only when "
+    "the user says 'force'.\n"
     "  scaffold      : domain (string or null)\n"
     "                  Use scaffold for: 'run scaffold', 'rebuild scaffold', 'regenerate scaffold',\n"
     "                  'scaffold a computing wiki', 'please scaffold'\n"
@@ -971,7 +994,10 @@ class ActionAgent(BaseAgent):
             if text.startswith("```"):
                 text = re.sub(r"^```[a-z]*\n?", "", text)
                 text = re.sub(r"\n?```$", "", text.strip())
-            return json.loads(text)
+            extraction = json.loads(text)
+            if extraction.get("action") == "ingest":
+                extraction["params"] = _ordered(question, extraction.get("params") or {})
+            return extraction
         except Exception as exc:
             logger.debug("action extraction JSON parse failed: %s — raw: %r", exc, resp.text[:200])
             return None
@@ -1236,20 +1262,37 @@ class ActionAgent(BaseAgent):
                 return ActionResult(action_type="ingest", success=False,
                                     message=_MSG_NO_LOCAL_PATH)
         force = _flag(params.get("force"))
+        refresh = _flag(params.get("refresh"))
+        is_url = str(source).lower().startswith(("http://", "https://"))
+        if refresh and (force or not is_url):
+            return ActionResult(action_type="ingest", success=True, message=_MSG_REFRESH_OR_FORCE)
         if force and "operate" not in self._scopes:
             # success=True: a refusal is not a knowledge gap, which a failure would signal.
-            return ActionResult(action_type="ingest", success=True, message=FORCE_NEEDS_OPERATE)
+            hint = f"\n\nIn chat you can say `refresh {source}` instead." if is_url else ""
+            return ActionResult(action_type="ingest", success=True,
+                                message=FORCE_NEEDS_OPERATE + hint)
         try:
-            job_id = await self._orch.ingest(source=source, force=force, owner=self._owner)
+            job_id = await self._orch.ingest(
+                source=source, force=force, refresh=refresh, owner=self._owner)
         except QueueFull:
             return ActionResult(action_type="ingest", success=False, message=_MSG_QUEUE_FULL)
-        flag_str = " --force" if force else ""
+        flag_str = " --force" if force else " --refresh" if refresh else ""
+        if refresh:
+            effect = ("Pages built from it are checked, and anything that changed waits in "
+                      "Review. The live wiki stays as it is until someone promotes it.")
+        elif force:
+            effect = ("This writes to the live wiki at once, with no review. To check a "
+                      "changed URL first, say `refresh <url>`.")
+        else:
+            effect = ("It is skipped if already ingested; new pages follow the staging "
+                      "policy.")
         return ActionResult(
             action_type="ingest",
             success=True,
             job_id=job_id,
             message=(
                 f"Ingest job started for `{source}`{flag_str}.\n\n"
+                f"{effect}\n\n"
                 f"**Job ID:** `{job_id}`\n\n"
                 f"Ask \"What is the status of job {job_id}?\" to see how it is going."
             ),

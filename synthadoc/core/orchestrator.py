@@ -212,7 +212,8 @@ class Orchestrator:
 
     async def ingest(self, source: str, *, owner: str, force: bool = False,
                      max_results: int | None = None,
-                     max_source_chars: int | None = None) -> str:
+                     max_source_chars: int | None = None,
+                     refresh: bool = False) -> str:
         """Enqueue an ingest job. The server worker loop executes it.
 
         *owner* is the caller's ``Principal.subject`` (step 8) — required, no default,
@@ -220,6 +221,8 @@ class Orchestrator:
         untracked job. Reached only from chat and MCP (never an HTTP route directly).
         """
         payload: dict = {"source": source, "force": force}
+        if refresh:
+            payload["refresh"] = True
         if max_results is not None:
             payload["max_results"] = max_results
         if max_source_chars is not None:

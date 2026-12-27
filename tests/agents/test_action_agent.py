@@ -4168,3 +4168,99 @@ async def test_lint_auto_resolve_false_as_text_is_not_turned_on(tmp_path):
         {"action": "lint", "params": {"auto_resolve": "false"}}))
     await _done_event(agent, "start a lint job")
     assert agent._orch.lint.call_args.kwargs.get("auto_resolve") is False
+
+
+# ---------------------------------------------------------------------------
+# Chat refresh and force: the user's words decide, never the model alone
+# ---------------------------------------------------------------------------
+
+_URL = "https://example.com/d"
+_CONTRIBUTOR = frozenset({"read", "write"})
+_OPERATOR = frozenset({"read", "write", "operate"})
+
+
+def _ingest_agent_saying(tmp_path, scopes, **params):
+    import json
+    agent, _ = _make_agent(tmp_path, json.dumps(
+        {"action": "ingest", "params": {"source": _URL, **params}}))
+    agent._scopes = scopes
+    return agent
+
+
+@pytest.mark.parametrize("question", [
+    f"refresh {_URL}", f"Refresh this URL: {_URL}", f"please refresh the page {_URL}"])
+def test_a_refresh_request_is_recognised_as_an_action(tmp_path, question):
+    agent = _ingest_agent_saying(tmp_path, _CONTRIBUTOR)
+    assert agent.detect(question)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("question", [f"refresh {_URL}", f"Ingest {_URL} with refresh"])
+@pytest.mark.parametrize("model_params", [{}, {"force": True}, {"refresh": True}])
+async def test_chat_refresh_never_forces(tmp_path, question, model_params):
+    agent = _ingest_agent_saying(tmp_path, _OPERATOR, **model_params)
+    done = await _done_event(agent, question)
+    assert done["job_id"] == "job-ingest-001"
+    assert agent._orch.ingest.call_args.kwargs["refresh"] is True
+    assert agent._orch.ingest.call_args.kwargs["force"] is False
+
+
+@pytest.mark.asyncio
+async def test_chat_contributor_may_refresh_and_is_told_it_waits(tmp_path):
+    agent = _ingest_agent_saying(tmp_path, _CONTRIBUTOR, force=True)
+    result = await agent._run(f"refresh {_URL}")
+    assert result.job_id and "until someone promotes it" in result.message
+
+
+@pytest.mark.asyncio
+async def test_chat_does_not_force_unless_the_user_says_force(tmp_path):
+    agent = _ingest_agent_saying(tmp_path, _OPERATOR, force=True)
+    await _done_event(agent, f"ingest {_URL} again")
+    assert agent._orch.ingest.call_args.kwargs["force"] is False
+
+
+@pytest.mark.asyncio
+async def test_a_word_inside_an_address_is_not_an_order(tmp_path):
+    url = "https://example.com/force/refresh.html"
+    agent = _ingest_agent_saying(tmp_path, _OPERATOR, source=url, force=True)
+    await _done_event(agent, f"ingest {url}")
+    kwargs = agent._orch.ingest.call_args.kwargs
+    assert kwargs["force"] is False and kwargs["refresh"] is False
+
+
+@pytest.mark.asyncio
+async def test_chat_force_says_it_writes_without_review(tmp_path):
+    agent = _ingest_agent_saying(tmp_path, _OPERATOR, force=True)
+    result = await agent._run(f"force ingest {_URL}")
+    assert agent._orch.ingest.call_args.kwargs["force"] is True
+    assert "no review" in result.message and "refresh" in result.message
+
+
+@pytest.mark.asyncio
+async def test_a_refused_force_offers_refresh_in_chat(tmp_path):
+    agent = _ingest_agent_saying(tmp_path, _CONTRIBUTOR, force=True)
+    result = await agent._run(f"force ingest {_URL}")
+    assert f"refresh {_URL}" in result.message
+    agent._orch.ingest.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("question,source", [
+    (f"force refresh {_URL}", _URL),
+    ("ingest notes.md with refresh", "notes.md"),
+])
+async def test_an_unclear_refresh_starts_no_job(tmp_path, question, source):
+    agent = _ingest_agent_saying(tmp_path, _OPERATOR, source=source, force=True)
+    agent._orch._cfg.auth.enforce = False
+    result = await agent._run(question)
+    assert result.job_id is None and "refresh <url>" in result.message
+    agent._orch.ingest.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_orchestrator_chat_ingest_queues_refresh():
+    from synthadoc.core.orchestrator import Orchestrator
+    orch = MagicMock()
+    orch._queue.enqueue = AsyncMock(return_value="j")
+    await Orchestrator.ingest(orch, _URL, owner="u", refresh=True)
+    assert orch._queue.enqueue.call_args.args[1]["refresh"] is True
