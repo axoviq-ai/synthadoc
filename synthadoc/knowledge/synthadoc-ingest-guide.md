@@ -93,7 +93,7 @@ synthadoc ingest --force https://example.com/updated-article
 
 Use `--force` to reprocess a source you are sure about, or a changed local file. It skips the duplicate check and publishes directly, so it needs the operator role when sign-in is on. For a changed web page, prefer `--refresh`.
 
-In chat, `re-ingest the <name> page` also forces: it re-ingests that page's source, writes to the live page and runs lint (operator role).
+`re-ingest the <name> page` in chat is a separate command. It always forces, even though you do not type "force": it re-ingests that page's source, writes to the live page with no review, and runs lint (operator role). To check a changed web page first, use `refresh <url>`.
 
 ## Scheduled Ingest
 
