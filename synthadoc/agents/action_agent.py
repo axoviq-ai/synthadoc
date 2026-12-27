@@ -109,7 +109,9 @@ _MSG_NO_LOCAL_PATH = ("Chat ingests URLs only. To add a file, put it in the wiki
 _INGEST_PREFILL = "ingest "
 # A refresh is safe (it only stages) and a force is not (it writes live), so the user's own
 # words decide both; the model alone can never turn one request into the other.
-_ADDRESS_OR_FILE_RE = re.compile(r"\S*(?:://|/|\\|\.\w)\S*")
+# Tested on one word at a time: a pattern with \S* around it is quadratic on a long word
+# (CodeQL py/polynomial-redos).
+_ADDRESS_OR_FILE_RE = re.compile(r"/|\\|\.\w")
 _FORCE_WORD_RE = re.compile(r"(?<![\w-])(?:--)?forced?(?![\w-])", re.IGNORECASE)
 _REFRESH_WORD_RE = re.compile(r"(?<![\w-])(?:--)?refresh(?![\w-])", re.IGNORECASE)
 _MSG_REFRESH_OR_FORCE = (
@@ -123,7 +125,7 @@ _MSG_REFRESH_OR_FORCE = (
 
 def _ordered(question: str, params: dict) -> dict:
     """*params* with force and refresh taken from what the user typed."""
-    words = _ADDRESS_OR_FILE_RE.sub(" ", question)
+    words = " ".join(w for w in question.split() if not _ADDRESS_OR_FILE_RE.search(w))
     return {**params,
             "force": _flag(params.get("force")) and bool(_FORCE_WORD_RE.search(words)),
             "refresh": bool(_REFRESH_WORD_RE.search(words))}

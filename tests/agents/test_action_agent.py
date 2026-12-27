@@ -4264,3 +4264,12 @@ async def test_orchestrator_chat_ingest_queues_refresh():
     orch._queue.enqueue = AsyncMock(return_value="j")
     await Orchestrator.ingest(orch, _URL, owner="u", refresh=True)
     assert orch._queue.enqueue.call_args.args[1]["refresh"] is True
+
+
+def test_reading_the_users_words_stays_fast_on_a_long_unbroken_string():
+    """CodeQL py/polynomial-redos: a chat question is attacker-controlled input."""
+    import time
+    from synthadoc.agents.action_agent import _ordered
+    started = time.perf_counter()
+    _ordered("!" * 50_000, {})
+    assert time.perf_counter() - started < 1.0
