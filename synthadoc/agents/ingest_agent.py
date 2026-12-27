@@ -24,6 +24,8 @@ from synthadoc.agents.content_health_scanner import (
 from synthadoc.agents.search_decompose_agent import SearchDecomposeAgent
 from synthadoc.agents.skill_agent import SkillAgent
 from synthadoc.core.cache import CACHE_VERSION, CacheManager, make_cache_key
+from synthadoc.agents.source_refresh import content_digest, refresh_listing_pages
+from synthadoc.core.source_names import claim_name
 from synthadoc.core.source_guard import REFUSAL as _PROTECTED_REFUSAL, is_protected_source
 from synthadoc.core.url_policy import url_policy_from_config
 from synthadoc.providers.base import LLMProvider, Message
@@ -56,6 +58,8 @@ class IngestResult:
     cache_hits: int = 0
     skipped: bool = False
     skip_reason: str = ""
+    # Refresh only: per page, the sentences the candidate no longer has, for the reviewer.
+    removed_sentences: dict[str, list[str]] = field(default_factory=dict)
 
 
 _ANALYSIS_PROMPT = (
@@ -740,6 +744,20 @@ class IngestAgent(BaseAgent):
         })
         self._purpose = self._load_purpose()
 
+    def _claim_url_name(self, name: str, url: str) -> str:
+        """*name*, or a distinct one when another source already uses it."""
+        if not self._wiki_root:
+            return name
+        from synthadoc.agents.lint_agent import _citation_source_names
+        stem = Path(name).stem
+        taken = any(
+            s.file != url and stem in {Path(n).stem for n in _citation_source_names(s.file)}
+            for slug in self._store.list_pages()
+            if (page := self._store.read_page(slug))
+            for s in (page.sources or []))
+        return claim_name(self._wiki_root / ".synthadoc" / "extracted", name, url,
+                          taken_by_another=taken)
+
     def _write_sidecar(self, source_path: str, text: str, pagemap: dict) -> None:
         """Write .synthadoc/extracted/<name>.txt and (for PDFs) <name>.pdf.pagemap."""
         if not self._wiki_root:
@@ -985,7 +1003,15 @@ class IngestAgent(BaseAgent):
             return
         await _regenerate_overview(self._wiki_root / "wiki", self._provider)
 
+    def _stamp_content_hash(self, page: "WikiPage", source: str) -> None:
+        if getattr(self, "_content_hash", ""):
+            for ref in page.sources or []:
+                if ref.file == source:
+                    ref.content_hash = self._content_hash
+
     def _staging_policy(self) -> str:
+        if getattr(self, "_force_staging", False):
+            return "all"
         return self._cfg.ingest.staging_policy if self._cfg else "off"
 
     async def _snapshot_before_update(self, slug: str, state: str, content: str, source_name: str) -> None:
@@ -1073,6 +1099,7 @@ class IngestAgent(BaseAgent):
                 page.content = _scrub_source_citations(page.content, p.name, extracted.text)
                 _merge_section_into_page(page, section, portable_source_path(source, self._wiki_root),
                                          src_hash or "", source_len, truncated)
+                self._stamp_content_hash(page, source)
                 if into_candidate:
                     base.write_page(slug, page)
                     staged = True
@@ -1129,7 +1156,8 @@ class IngestAgent(BaseAgent):
         return not wiki_page or self._store.page_exists(wiki_page)
 
     async def run(  # type: ignore[override]
-        self, source: str, force: bool = False, bust_cache: bool = False
+        self, source: str, force: bool = False, bust_cache: bool = False,
+        refresh: bool = False,
     ) -> IngestResult:
         """Public entry point.
 
@@ -1137,14 +1165,17 @@ class IngestAgent(BaseAgent):
         so a ``None`` fallback would replace one exception with an
         ``AttributeError``.  Let errors propagate.
         """
-        return await self._run(source, force=force, bust_cache=bust_cache)
+        return await self._run(source, force=force, bust_cache=bust_cache, refresh=refresh)
 
     def _safe_default(self) -> None:  # type: ignore[override]
         """Never reached — ``run()`` does not suppress errors."""
         return None
 
-    async def _run(self, source: str, force: bool = False, bust_cache: bool = False) -> IngestResult:
+    async def _run(self, source: str, force: bool = False, bust_cache: bool = False,
+                   refresh: bool = False) -> IngestResult:
         source = _canonical_source(source)
+        self._content_hash = ""          # set below for URL sources
+        self._force_staging = False      # a refresh never publishes
         result = IngestResult(source=source)
 
         if self._needs_file_check(source):
@@ -1213,7 +1244,7 @@ class IngestAgent(BaseAgent):
             _canonical = _canonical_source(source)
             src_hash = hashlib.sha256(_canonical.encode()).hexdigest()
             src_size = len(_canonical.encode())
-            if not force and await self._already_ingested(src_hash, src_size):
+            if not force and not refresh and await self._already_ingested(src_hash, src_size):
                 result.skipped = True
                 result.skip_reason = "already ingested"
                 return result
@@ -1278,6 +1309,22 @@ class IngestAgent(BaseAgent):
             _meta_slug = extracted.metadata.get("suggested_slug", "")
             if _meta_slug:
                 p = Path(_slugify(_meta_slug))
+        if is_url(source) and not _is_web_search and extracted.text:
+            p = Path(self._claim_url_name(p.name, source))
+
+        if is_url(source) and not _is_web_search and extracted.text:
+            self._content_hash = content_digest(extracted.text)
+        if refresh:
+            # Before the text file is written: the live page cites the current one.
+            if not extracted.text.strip():
+                result.skipped = True
+                result.skip_reason = "no extractable text"
+                return result
+            if await refresh_listing_pages(
+                    self, source=source, name=p.name, text=extracted.text,
+                    src_hash=src_hash, src_size=src_size, result=result):
+                return result
+            self._force_staging = True
 
         # Write text sidecar so the Obsidian Source Viewer can display extracted content.
         #   local file  → not is_url, not _is_web_search → sidecar from source path
@@ -1586,6 +1633,7 @@ class IngestAgent(BaseAgent):
                             size=_source_len,
                             ingested=today,
                             truncated=_truncated,
+                            content_hash=self._content_hash,
                         )],
                         created=today,
                         type=analysis.get("type") or None,

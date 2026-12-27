@@ -7,6 +7,7 @@ import json
 import pytest
 from synthadoc.config import SecurityConfig
 from synthadoc.core.retract import SensitiveDataType, ScanMatch, SensitiveScanner
+from synthadoc.core.source_names import with_url_suffix
 
 
 def _scanner(custom_patterns=None) -> SensitiveScanner:
@@ -844,3 +845,55 @@ async def test_apply_retract_candidates_refuses_path_slugs(tmp_path):
 
     assert result.pages_masked == 0
     assert _SECRET in outside.read_text(encoding="utf-8")
+
+
+@pytest.mark.asyncio
+async def test_apply_retract_candidates_masks_held_source_text(tmp_path):
+    """A refresh holds the new source text until review; it is scanned like any sidecar,
+    even when the candidate body itself is clean."""
+    from synthadoc.core.retract import apply_retract_candidates
+    from synthadoc.storage.log import AuditDB
+
+    audit_db = AuditDB(tmp_path / ".synthadoc" / "audit.db")
+    await audit_db.init()
+    _staged(tmp_path, "held", "# Held\n\nNothing here.\n")
+    text = tmp_path / ".synthadoc" / "extracted" / "pending" / "held" / "rates-savings.txt"
+    text.parent.mkdir(parents=True)
+    text.write_text(f"text api_key: {_SECRET}", encoding="utf-8")
+
+    result = await apply_retract_candidates(audit_db, tmp_path, _scanner(), ["held"])
+
+    assert _SECRET not in text.read_text(encoding="utf-8")
+    assert result.sidecars_masked == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("source,saved,body", [
+    ("https://bank.example/rates/savings", "rates-savings", ""),
+    ("https://bank.example/rates/savings", with_url_suffix("rates-savings", "https://bank.example/rates/savings"), ""),
+    ("https://bank.example/savings", "savings", ""),
+    ("https://www.youtube.com/watch?v=dQw4w9WgXcQ", "youtube-dqw4w9wgxcq", ""),
+    ("https://bank.example/a/" + "x" * 90, "a-" + "x" * 78, ""),
+    ("https://bank.example/rates/savings", "named-by-the-skill", " ^[named-by-the-skill:1-1]"),
+])
+async def test_apply_retract_masks_saved_text_of_url_sources(tmp_path, source, saved, body):
+    from synthadoc.core.retract import apply_retract
+    from synthadoc.storage.log import AuditDB
+    from synthadoc.storage.wiki import LifecycleState, SourceRef, WikiPage, WikiStorage
+
+    store = WikiStorage(tmp_path / "wiki")
+    audit_db = AuditDB(tmp_path / ".synthadoc" / "audit.db")
+    await audit_db.init()
+    store.write_page("leaky", WikiPage(
+        title="Leaky", tags=[], content=f"api_key: {_SECRET}{body}",
+        status=LifecycleState.ACTIVE, confidence="high",
+        sources=[SourceRef(file=source, hash="h", size=1, ingested="2026-01-01")],
+    ))
+    text = tmp_path / ".synthadoc" / "extracted" / f"{saved}.txt"
+    text.parent.mkdir(parents=True)
+    text.write_text(f"api_key: {_SECRET}", encoding="utf-8")
+
+    result = await apply_retract(store, audit_db, tmp_path, _scanner(), ["leaky"])
+
+    assert result.sidecars_masked == 1
+    assert _SECRET not in text.read_text(encoding="utf-8")

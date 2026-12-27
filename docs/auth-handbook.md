@@ -159,6 +159,8 @@ A few consequences worth knowing:
   directly instead of staging, so it takes the same scope as promoting a staged page. A
   contributor who sends `force` gets `403`; in chat the request is refused the same way. Ingesting without `force`
   works as before, and a contributor's changes are still staged when the policy says so.
+- **A contributor can `refresh` a changed URL.** A refresh never publishes: the new version waits
+  for review whatever the staging policy.
 - **Editing a page over MCP needs `operate`.** `synthadoc_write_page` writes an existing
   page's text directly, without staging, so it takes `operate` like `--force` does.
   A contributor key can still ingest over MCP (`synthadoc_ingest`), and what it adds is staged
@@ -379,7 +381,8 @@ with a message that says why. The account menu (top right) changes the password 
 **Contributor.** Everything a viewer does, plus **ingest**: add a file, a URL or a search from the
 chat (for example, ask it to ingest a URL) or with `synthadoc ingest`. New pages may be *staged* for review instead of going straight in
 (the admin's staging policy decides). A contributor cannot force an ingest (`--force`, which needs `operate`), so a
-re-ingest of a source that already built a page is something an operator does. A contributor can open the Review view and *read* what is
+re-ingest of a source that already built a page is something an operator does. To update a URL that
+changed, a contributor uses `--refresh`, and the new version waits for review. A contributor can open the Review view and *read* what is
 waiting. Promote and Discard need `operate`. The console still shows both buttons, so a
 contributor can see who decides; pressing one only shows "Only an operator or admin can promote or
 discard. Ask one of them." and sends nothing. (Through the API the server answers

@@ -110,7 +110,8 @@ WORKFLOW_SCOPES: dict[str, str] = dict.fromkeys((
 # ``force`` on an ingest skips the duplicate check and publishes directly, so it takes the
 # same scope as promoting a staged page. One wording for the route and for chat.
 FORCE_NEEDS_OPERATE = ("Forcing an ingest needs the operate scope. Ingest without force, "
-                       "or ask someone whose role includes operate.")
+                       "or ask someone whose role includes operate. For a URL that changed, "
+                       "use `synthadoc ingest <url> --refresh`.")
 
 
 def action_scope(action: str) -> Optional[str]:

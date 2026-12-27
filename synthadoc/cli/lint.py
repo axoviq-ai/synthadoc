@@ -18,6 +18,8 @@ from synthadoc.agents.lint_agent import LINT_SKIP_SLUGS, suggested_reingest_cmd
 
 _POLL_MAX_STREAK = 10  # consecutive server errors before giving up
 
+_URL_SOURCE = re.compile(r'ingest "https?://')
+
 
 class _StreakGuard:
     """Tracks consecutive failures in a polling loop.
@@ -303,9 +305,13 @@ def lint_report(
                 concern = w.get("concern") or "(no concern text)"
                 typer.echo(f"       Concern: {concern}")
             if entry["suggested_reingests"]:
-                typer.echo("    Tip: If the source has updated content, re-ingest with --force to refresh:")
-                for cmd in entry["suggested_reingests"]:
-                    typer.echo(f"       {cmd} --force")
+                # A URL can be refreshed for review; a local file has only --force.
+                commands = [(cmd, "--refresh" if _URL_SOURCE.search(cmd) else "--force")
+                            for cmd in entry["suggested_reingests"]]
+                flags = " or ".join(dict.fromkeys(flag for _, flag in commands))
+                typer.echo(f"    Tip: If the source has updated content, re-ingest with {flags}:")
+                for cmd, flag in commands:
+                    typer.echo(f"       {cmd} {flag}")
 
     if citation_issues:
         by_slug: dict = {}

@@ -212,7 +212,8 @@ class Orchestrator:
 
     async def ingest(self, source: str, *, owner: str, force: bool = False,
                      max_results: int | None = None,
-                     max_source_chars: int | None = None) -> str:
+                     max_source_chars: int | None = None,
+                     refresh: bool = False) -> str:
         """Enqueue an ingest job. The server worker loop executes it.
 
         *owner* is the caller's ``Principal.subject`` (step 8) — required, no default,
@@ -220,6 +221,8 @@ class Orchestrator:
         untracked job. Reached only from chat and MCP (never an HTTP route directly).
         """
         payload: dict = {"source": source, "force": force}
+        if refresh:
+            payload["refresh"] = True
         if max_results is not None:
             payload["max_results"] = max_results
         if max_source_chars is not None:
@@ -245,7 +248,8 @@ class Orchestrator:
                           submitter: str,
                           force: bool = False, bust_cache: bool | None = None,
                           max_results: int | None = None,
-                          max_source_chars: int | None = None) -> None:
+                          max_source_chars: int | None = None,
+                          refresh: bool = False) -> None:
         """*submitter* is this job's own submitter (its parent's, for a child job),
         threaded in by the worker loop from the dequeued ``Job`` row — used only to
         attribute the two ``enqueue_many`` fan-outs below to the same submitter."""
@@ -348,7 +352,7 @@ class Orchestrator:
                 allow_external_paths=cfg.server.allow_external_paths,
             )
             _bust = force if bust_cache is None else bust_cache
-            result = await agent.run(source, force=force, bust_cache=_bust)
+            result = await agent.run(source, force=force, bust_cache=_bust, refresh=refresh)
             result.cost_usd = estimate_cost(
                 _agent_cfg.model,
                 result.input_tokens,
@@ -388,6 +392,8 @@ class Orchestrator:
             }
             if source_warnings:
                 job_result["warnings"] = source_warnings
+            if result.removed_sentences:
+                job_result["removed_sentences"] = result.removed_sentences
             if result.skipped:
                 await self._queue.skip(job_id, result.skip_reason or "skipped")
             else:

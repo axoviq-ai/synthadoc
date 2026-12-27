@@ -236,6 +236,8 @@ Five-pass pipeline:
 | 5 — Write                                         | None         | Apply actions; update frontmatter; write`[[wikilinks]]`; fire hooks. For local sources, writes a `.txt` sidecar to `.synthadoc/extracted/` (all file types) and a pagemap JSON sidecar when PDF page boundaries are available.                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | 6 — Overview                                      | Default      | Regenerate`wiki/overview.md` if any pages were created or updated                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 
+**Source text names:** a URL's extracted text, and the name its citations use, come from the last two path segments. When another source already owns that name (two sites with the same path, for example), the newcomer adds a short hash of its address (`rates-savings-1a2b3c4d`). Ownership is recorded in `.synthadoc/extracted/<name>.owner`, so a URL keeps its name on every ingest and existing citations are unaffected.
+
 **Analysis caching:** The analysis step is expensive (full text read + LLM call). Results are cached in `cache.db` by text SHA-256. Subsequent ingests of the same source (e.g. after a `--force` that hits the decision cache miss) re-use the analysis result without a new LLM call.
 
 **purpose.md scope filtering:** IngestAgent reads `wiki/purpose.md` at init. Its content is prepended to the decision prompt. The LLM can respond with `action="skip"` when the source is clearly outside the wiki's stated scope. If `purpose.md` is absent, all sources are accepted.
@@ -937,6 +939,10 @@ The `progress` field is updated in real time during execution (e.g. `{"phase": "
 
 **Note on timestamps:** All `created_at` values are stored and returned as UTC. The Obsidian plugin appends `+00:00` before passing to `new Date()` to ensure correct local-time display.
 
+### Refreshing a changed URL
+
+`{"source": url, "refresh": true}` (scope `write`; refused with `force` or without a URL) stages a new version of every page that lists the URL. Pages are found by their `sources`, not chosen by the model. A source entry records `content_hash` (of the extracted words); equal hashes are skipped. A page with one source is rebuilt, a page with several is revised, and the result is always a candidate. The new source text and claim citations wait in `.synthadoc/extracted/pending/<slug>/`: promote moves them into place, discard deletes them, and retract scans them. The job result carries `removed_sentences`. In chat, `refresh <url>` does the same; whether to force or refresh is read from the words the user typed, so the model cannot turn one into the other. Trade-offs are listed in Step 18 of the quick start guide.
+
 ### Path resolution
 
 `POST /jobs/ingest` accepts:
@@ -1301,7 +1307,7 @@ synthadoc
 │                                                    — --host 0.0.0.0 binds all interfaces (Docker / remote access; v1.4.2)
 │                                                    — --all starts every registered wiki one at a time within a memory limit (~60% of the machine, or --max-memory; unit required)
 ├── stop [-w wiki] [--all]                           — stop a running wiki server (sends /shutdown; falls back to PID file)
-├── ingest <source> [-w wiki] [--batch] [--file manifest] [--force] [--analyse-only] [--max-results N]
+├── ingest <source> [-w wiki] [--batch] [--file manifest] [--force | --refresh] [--analyse-only] [--max-results N]
 ├── query "<question>" [-w wiki] [--save] [--timeout N] [--cross-wiki]
 ├── lint
 │   ├── run [-w wiki] [--scope contradictions|orphans|all] [--auto-resolve] [--no-adversarial] [--no-lifecycle] [--check-urls] [--wait]

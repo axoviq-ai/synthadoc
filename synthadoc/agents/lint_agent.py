@@ -19,6 +19,7 @@ try:
 except ImportError:
     _LOUVAIN_AVAILABLE = False
 
+from synthadoc.core.source_names import with_url_suffix
 from synthadoc.agents._base import BaseAgent
 from synthadoc.agents.citations import CITATION_RE as _CITATION_BODY_RE
 from synthadoc.agents.citations import MALFORMED_CITE_RE as _MALFORMED_CITE_RE
@@ -176,7 +177,9 @@ def _citation_source_names(file: str) -> set[str]:
         names.add(_url_name_normalize(segments[-1]))                              # old 1-segment form
         if len(segments) >= 2:
             names.add(_url_name_normalize(f"{segments[-2]}-{segments[-1]}"))     # new 2-segment form
-    return names or {"url-source"}
+    names = names or {"url-source"}
+    # A URL whose name was already taken cites it with a hash of its address.
+    return names | {with_url_suffix(name, file) for name in names}
 
 
 def _check_page_citations(
