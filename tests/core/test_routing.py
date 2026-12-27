@@ -146,3 +146,16 @@ def test_unassigned_slugs_missing_index(tmp_path):
     ri = RoutingIndex.parse(routing)
     # index.md does not exist
     assert ri.unassigned_slugs(tmp_path / "index.md") == []
+
+
+def test_unassigned_slugs_includes_recently_added_pages(tmp_path):
+    """Promoted and ingested pages are listed under Recently Added (#681)."""
+    (tmp_path / "ROUTING.md").write_text("## People\n- [[alan-turing]]\n", encoding="utf-8")
+    index = tmp_path / "index.md"
+    index.write_text(
+        "## Recently Added\n- [[alan-turing]] - Turing\n- [[enigma-machine]] - Enigma\n"
+        "- [[gone]] - Deleted since\n", encoding="utf-8")
+    (tmp_path / "alan-turing.md").write_text("x", encoding="utf-8")
+    (tmp_path / "enigma-machine.md").write_text("x", encoding="utf-8")
+    ri = RoutingIndex.parse(tmp_path / "ROUTING.md")
+    assert ri.unassigned_slugs(index) == ["enigma-machine"]

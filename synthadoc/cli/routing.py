@@ -84,7 +84,7 @@ def routing_validate(
         for slug in unassigned:
             typer.echo(f"  [[{slug}]]")
         typer.echo(
-            "\nFix: delete ROUTING.md and run `synthadoc routing init` to rebuild from current index.md."
+            "\nFix: add each one under a branch in ROUTING.md."
         )
 
 
