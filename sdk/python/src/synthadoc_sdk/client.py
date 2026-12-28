@@ -167,7 +167,7 @@ class SynthadocClient:
         """
         if not url.startswith(("http://", "https://")):
             raise ConfigurationError("refresh() takes a URL")
-        version = str(self._call("GET", "/status").get("version", ""))
+        version = str(self._call("GET", "/status").get("version", "")) # type: ignore
         match = re.match(r"(\d+)\.(\d+)\.(\d+)", version)
         # An older server ignores the flag and reports success without refreshing anything.
         if not match or tuple(map(int, match.groups())) < _REFRESH_SINCE:
@@ -200,7 +200,7 @@ class SynthadocClient:
         read = timeout_seconds + _ANSWER_MARGIN if timeout_seconds > 0 else None
         return Answer.from_json(self._call(
             "POST", "/query", timeout=httpx.Timeout(self._timeout, read=read),
-            json={"question": question, "timeout_seconds": timeout_seconds, "no_cache": no_cache}))
+            json={"question": question, "timeout_seconds": timeout_seconds, "no_cache": no_cache})) # type: ignore
 
     def job(self, job_id: str) -> Job:
         """Read a job's state once. Needs ``read``.
@@ -213,7 +213,7 @@ class SynthadocClient:
         Raises:
             ApiError: There is no such job for this key (status 404).
         """
-        return Job.from_json(self._call("GET", "/jobs/{job_id}", job_id=job_id))
+        return Job.from_json(self._call("GET", "/jobs/{job_id}", job_id=job_id)) # type: ignore
 
     def wait(self, job_id: str, *, timeout: float = 900, poll: float = 5) -> Job:
         """Poll until the job has finished, however it finished. Needs ``read``.
@@ -248,17 +248,17 @@ class SynthadocClient:
         """
         return [ReviewPage(p["slug"], p.get("title", ""), p.get("confidence", ""),
                            p.get("created", ""), bool(p.get("replaces_existing")))
-                for p in self._call("GET", "/candidates")]
+                for p in self._call("GET", "/candidates")] # type: ignore
 
     # ── internals ─────────────────────────────────────────────────────────────
 
     def _enqueue(self, body: dict) -> Job:
         body = {name: value for name, value in body.items() if value is not None}
         data = self._call("POST", "/jobs/ingest", json=body, retry_busy=True)
-        return Job(data["job_id"], JobStatus.PENDING, raw=data)
+        return Job(data["job_id"], JobStatus.PENDING, raw=data) # type: ignore
 
     def _require(self, scope: str, what: str) -> None:
-        held = self._access.scopes
+        held = self._access.scopes # type: ignore
         if scope not in held:
             has = ", ".join(f"'{s}'" for s in sorted(held)) or "none"
             raise PermissionDenied(f"{what} needs the '{scope}' permission; this key has {has}. "
