@@ -167,6 +167,15 @@ if answer.knowledge_gap:
 answer = client.query("Summarise the last decision", timeout_seconds=120, no_cache=True)
 ```
 
+Before you show an answer to your users:
+
+- **Page markers:** the text names its pages inline as `[[page-slug]]`. Synthadoc's web UI turns
+  these into links; your application gets them as plain text. Take the page list from
+  `answer.citations`, and turn the markers into your own links or remove them.
+- **Knowledge gaps:** when the wiki does not cover a question well, `answer.knowledge_gap` is
+  true and the text may rest on the model's general knowledge, not on your wiki. Check it, and
+  say so to the user or leave the answer out.
+
 > **If your application passes on what its users type, give it a viewer key.** The server reads
 > some phrasings as commands. A question such as "ingest https://example.com/x" queues that
 > ingest when the key's role allows it, and `answer.answer` then reports what was done.
