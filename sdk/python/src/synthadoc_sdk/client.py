@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026-2027 Paul Chen / axoviq.com
-"""One client for one wiki server."""
+"""One client instance for one wiki server."""
 from __future__ import annotations
 
 import os
