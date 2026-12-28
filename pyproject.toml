@@ -111,6 +111,7 @@ synthadoc = "synthadoc.cli.main:app"
 asyncio_mode = "auto"
 timeout = 60
 testpaths = ["tests"]
+pythonpath = ["sdk/python/src"]
 addopts = "-m 'not integration'"
 norecursedirs = ["tests/live", "tests/performance"]
 markers = [
@@ -135,6 +136,9 @@ path = "synthadoc/__init__.py"
 [tool.hatch.build.targets.wheel]
 packages = ["synthadoc"]
 artifacts = ["VERSION", "synthadoc/data/obsidian-plugin/*", "synthadoc/data/web-ui/**/*"]
+
+[tool.hatch.build.targets.sdist]
+exclude = ["/sdk"]   # synthadoc-sdk is its own package
 
 [tool.coverage.run]
 omit = [

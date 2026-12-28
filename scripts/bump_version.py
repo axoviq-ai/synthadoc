@@ -10,6 +10,7 @@ Updates:
     obsidian-plugin/manifest.json
     obsidian-plugin/package.json
     README.md                            ← ASCII art header, version badge, document version
+    sdk/python/src/synthadoc_sdk/__init__.py  ← synthadoc-sdk version
 
 The Python package version (synthadoc/__init__.py) reads VERSION at runtime,
 so no edit is needed there. pyproject.toml uses dynamic versioning from __init__.py.
@@ -102,8 +103,15 @@ def main() -> None:
         f"**Version:** {new_version}\n",
     )
 
+    # 6. synthadoc-sdk, released with the same version
+    _patch_text(
+        ROOT / "sdk" / "python" / "src" / "synthadoc_sdk" / "__init__.py",
+        f'__version__ = "{old_version}"',
+        f'__version__ = "{new_version}"',
+    )
+
     print("Done. Remember to:")
-    print("  git add VERSION obsidian-plugin/manifest.json obsidian-plugin/package.json synthadoc/data/obsidian-plugin/manifest.json README.md docs/user-quick-start-guide.md docs/design.md")
+    print("  git add VERSION obsidian-plugin/manifest.json obsidian-plugin/package.json synthadoc/data/obsidian-plugin/manifest.json README.md docs/user-quick-start-guide.md docs/design.md sdk/python/src/synthadoc_sdk/__init__.py")
     print(f"  git commit -m 'chore: bump version to {new_version}'")
     print("  git tag v" + new_version)
 

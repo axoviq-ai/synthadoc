@@ -63,6 +63,25 @@ jobs:
       - run: pip install httpx filelock cryptography pytest pytest-asyncio pytest-timeout
       - run: python -m pytest tests/security/package -v
 
+  # synthadoc-sdk must work installed by itself, without the server package.
+  sdk-standalone:
+    name: sdk standalone (Python ${{ matrix.python-version }})
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.13"]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - run: pip install ./sdk/python
+      - name: Import it, with no synthadoc installed
+        run: |
+          cd "$RUNNER_TEMP"
+          python -c "import synthadoc_sdk, importlib.util as u; assert u.find_spec('synthadoc') is None; print(synthadoc_sdk.__version__)"
+
   # The skills promise (v0.9.3) to work without a Synthadoc wiki or server. This installs
   # ONLY the skills' own requirements plus the Synthadoc wheel WITHOUT its dependencies, then
   # runs every skill from that installed wheel. It fails if a skill needs core, agents,
