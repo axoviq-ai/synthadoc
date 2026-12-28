@@ -16,8 +16,8 @@ import synthadoc
 from synthadoc.auth.store import AuthStore
 from synthadoc.integration.http_server import create_app
 from synthadoc_sdk import (ApiError, AuthNotEnabled, ConfigurationError, ConnectionFailed,
-                           JobStatus, JobTimeout, KeyRejected, PermissionDenied, ServerTooOld,
-                           SynthadocClient, SynthadocError)
+                           Job, JobStatus, JobTimeout, KeyRejected, PermissionDenied,
+                           ResponseTimeout, ServerTooOld, SynthadocClient, SynthadocError)
 from tests.security.tls_fixtures import free_port, make_tls_pair, serve_in_thread
 
 STAGED = {"pages_created": ["policy"], "pages_updated": [], "pages_flagged": [],
@@ -238,6 +238,7 @@ def test_a_certificate_file_that_cannot_be_read(tmp_path):
 
 def test_every_error_is_a_synthadoc_error():
     for error in (ApiError, AuthNotEnabled, ConfigurationError, ConnectionFailed, JobTimeout,
+                  ResponseTimeout,
                   KeyRejected, PermissionDenied, ServerTooOld):
         assert issubclass(error, SynthadocError)
 
@@ -333,3 +334,75 @@ def test_a_rate_limited_query_is_not_repeated(connect, monkeypatch):
     with pytest.raises(ApiError, match="model rate limit"):
         client.query("again?")
     assert len(seen) == 1
+
+
+def _record_requests(client, monkeypatch):
+    """The (method, path) of everything the client sends from here on."""
+    seen = []
+    send = client._http.request
+
+    def request(method, url, **kwargs):
+        seen.append((method, str(url)))
+        return send(method, url, **kwargs)
+    monkeypatch.setattr(client._http, "request", request)
+    return seen
+
+
+def test_refresh_asks_for_the_server_version_once(connect, monkeypatch):
+    client = connect()
+    seen = _record_requests(client, monkeypatch)
+    client.refresh("https://example.com/policy")
+    client.refresh("https://example.com/other")
+    assert seen.count(("GET", "/status")) == 1
+
+
+def test_an_upgraded_server_is_noticed_without_a_new_client(connect, monkeypatch):
+    client = connect()
+    monkeypatch.setattr(synthadoc, "__version__", "1.6.0")
+    with pytest.raises(ServerTooOld):
+        client.refresh("https://example.com/policy")
+    monkeypatch.setattr(synthadoc, "__version__", "1.6.1")
+    assert client.refresh("https://example.com/policy").id
+
+
+@pytest.mark.parametrize("job_id, sent", [("a?b=1", "/jobs/a%3Fb%3D1"),
+                                          ("a#b", "/jobs/a%23b"),
+                                          ("a/../status", "/jobs/a%2F..%2Fstatus")])
+def test_a_job_id_stays_one_part_of_the_address(connect, monkeypatch, job_id, sent):
+    client = connect()
+    client.check_access()
+    seen = _record_requests(client, monkeypatch)
+    with pytest.raises(SynthadocError):          # no such job, or no such address
+        client.job(job_id)
+    assert seen == [("GET", sent)]
+
+
+def test_a_slow_answer_is_not_reported_as_an_unreachable_server(connect, monkeypatch):
+    client = connect("viewer")
+    client.check_access()
+
+    def slow(method, url, **kwargs):
+        raise httpx.ReadTimeout("timed out")
+    monkeypatch.setattr(client._http, "request", slow)
+    with pytest.raises(ResponseTimeout, match="did not answer in time.*may still") as caught:
+        client.query("slow?")
+    assert not isinstance(caught.value, ConnectionFailed)
+
+
+def test_a_state_the_client_does_not_know_is_not_finished(connect, monkeypatch):
+    client = connect()
+    client.check_access()
+
+    def paused(method, url, **kwargs):
+        return httpx.Response(200, json={"id": "j1", "status": "paused"},
+                              request=httpx.Request(method, "https://x/jobs/j1"))
+    monkeypatch.setattr(client._http, "request", paused)
+    assert client.job("j1").done is False
+    with pytest.raises(JobTimeout, match="still paused"):
+        client.wait("j1", timeout=0.05, poll=0.01)
+
+
+def test_the_client_knows_which_of_the_servers_states_are_final():
+    from synthadoc.core.queue import JobStatus as ServerStatus
+    assert {s.value: s.is_terminal for s in ServerStatus} == {
+        s.value: Job("j", s).done for s in JobStatus}

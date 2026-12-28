@@ -15,6 +15,10 @@ class ConnectionFailed(SynthadocError):
     """The server could not be reached, or its certificate was not trusted."""
 
 
+class ResponseTimeout(SynthadocError):
+    """The server was reached but did not answer in time. It may still act on the request."""
+
+
 class AuthNotEnabled(SynthadocError):
     """The server has sign-in turned off, so keys and roles are not enforced."""
 

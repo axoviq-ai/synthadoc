@@ -290,7 +290,7 @@ Everything is imported from `synthadoc_sdk`. Options after `*` must be named.
 | `id` | `str` | The job's id |
 | `status` | `str` | A `JobStatus` value |
 | `error` | `str` | Why it failed or was skipped |
-| `done` | `bool` | Finished, however it finished |
+| `done` | `bool` | Finished, however it finished. A state this SDK version does not know counts as unfinished |
 | `succeeded` | `bool` | Completed |
 | `skipped` | `bool` | Not run on purpose: unchanged source, blocked domain and the like; see `error` |
 | `pages_created`, `pages_updated` | `list[str]` | Pages written, staged or live |
@@ -324,6 +324,7 @@ Every error is a subclass of `SynthadocError`, and no message contains the key.
 |---|---|---|
 | `ConfigurationError` | No key, not `https://`, unreadable certificate file, or a bad argument | Fix the setting named in the message |
 | `ConnectionFailed` | The server cannot be reached, or its certificate is not trusted | Check the address; for a self-signed certificate set `SYNTHADOC_CA_CERT` |
+| `ResponseTimeout` | The server did not answer in time; it may still act on the request | Raise `timeout=`, or `timeout_seconds=` for a query. Check before sending an ingest again |
 | `AuthNotEnabled` | The server has sign-in off | Ask the administrator to set `[auth] enforce = true` |
 | `KeyRejected` | The key is wrong, expired or revoked (the server does not say which) | Get a new key |
 | `PermissionDenied` | The role is too low, or the server refused the request | Read the message; use a key with the role it names |
@@ -340,7 +341,9 @@ A job that fails is not an error: check `job.succeeded`.
 - **Permissions:** the client checks them to give a clear message. The server enforces them.
 - **Retries:** only `ingest()` and `refresh()` retry, up to five times, when the server's job
   queue is full. A query is never repeated, because it would spend model calls again.
-- **Timeouts:** `query()` waits 30 seconds longer than `timeout_seconds` for the reply.
+- **Timeouts:** `query()` waits 30 seconds longer than `timeout_seconds` for the reply. A late
+  reply raises `ResponseTimeout`.
+- **Server version:** `refresh()` asks for it until the server is new enough, then remembers.
 - **Threads:** use one client for each thread. There is no `async` client yet.
 
 ## Troubleshooting

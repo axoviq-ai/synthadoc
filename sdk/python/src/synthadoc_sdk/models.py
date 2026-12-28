@@ -8,7 +8,7 @@ from enum import StrEnum
 
 
 class JobStatus(StrEnum):
-    """The states of a job. PENDING and IN_PROGRESS are the unfinished ones."""
+    """The states of a job. All but PENDING and IN_PROGRESS are final."""
 
     PENDING = "pending"
     IN_PROGRESS = "in_progress"
@@ -17,6 +17,10 @@ class JobStatus(StrEnum):
     DEAD = "dead"
     SKIPPED = "skipped"
     CANCELLED = "cancelled"
+
+
+_FINAL = frozenset({JobStatus.COMPLETED, JobStatus.FAILED, JobStatus.DEAD,
+                    JobStatus.SKIPPED, JobStatus.CANCELLED})
 
 
 @dataclass(frozen=True)
@@ -57,8 +61,11 @@ class Job:
 
     @property
     def done(self) -> bool:
-        """True once the job has finished, however it finished."""
-        return self.status not in (JobStatus.PENDING, JobStatus.IN_PROGRESS)
+        """True once the job has finished, however it finished.
+
+        A state this version does not know counts as unfinished.
+        """
+        return self.status in _FINAL
 
     @property
     def succeeded(self) -> bool:

@@ -8,11 +8,13 @@ import re
 import ssl
 import time
 from pathlib import Path
+from urllib.parse import quote
 
 import httpx
 
 from synthadoc_sdk.errors import (ApiError, AuthNotEnabled, ConfigurationError, ConnectionFailed,
-                                  JobTimeout, KeyRejected, PermissionDenied, ServerTooOld)
+                                  JobTimeout, KeyRejected, PermissionDenied, ResponseTimeout,
+                                  ServerTooOld)
 from synthadoc_sdk.models import Access, Answer, Job, JobStatus, ReviewPage
 
 KEY_VARIABLE = "SYNTHADOC_API_KEY"
@@ -72,6 +74,7 @@ class SynthadocClient:
         self._http = httpx.Client(base_url=address, verify=verify, timeout=timeout,
                                   headers={"Authorization": f"Bearer {key}"})
         self._access: Access | None = None
+        self._can_refresh = False
 
     def close(self) -> None:
         """Close the connections. Leaving a ``with`` block does this."""
@@ -167,6 +170,13 @@ class SynthadocClient:
         """
         if not url.startswith(("http://", "https://")):
             raise ConfigurationError("refresh() takes a URL")
+        if not self._can_refresh:
+            self._require_refresh()
+        return self._enqueue({"source": url, "refresh": True,
+                              "max_source_chars": max_source_chars})
+
+    def _require_refresh(self) -> None:
+        # Only a yes is remembered, so an upgraded server is noticed without a new client.
         version = str(self._call("GET", "/status").get("version", "")) # type: ignore
         match = re.match(r"(\d+)\.(\d+)\.(\d+)", version)
         # An older server ignores the flag and reports success without refreshing anything.
@@ -174,8 +184,7 @@ class SynthadocClient:
             needed = ".".join(map(str, _REFRESH_SINCE))
             raise ServerTooOld(f"refresh() needs Synthadoc {needed} or later; "
                                f"this server is {version or 'unknown'}")
-        return self._enqueue({"source": url, "refresh": True,
-                              "max_source_chars": max_source_chars})
+        self._can_refresh = True
 
     def query(self, question: str, *, timeout_seconds: int = 60, no_cache: bool = False) -> Answer:
         """Ask the wiki a question. Needs ``read``.
@@ -270,8 +279,7 @@ class SynthadocClient:
         if self._access is None:
             self.check_access()
         self._require(CALL_SCOPES[method, route], f"{method} {route}")
-        url = route.format(**{k: httpx.QueryParams({k: v})[k].replace("/", "%2F")
-                              for k, v in path.items()})
+        url = route.format(**{k: quote(v, safe="") for k, v in path.items()})
         options = {"json": json} if timeout is None else {"json": json, "timeout": timeout}
         # Only a full job queue is worth a retry: a rate-limited query would spend model calls.
         tries = _QUEUE_FULL_TRIES if retry_busy else 1
@@ -284,6 +292,9 @@ class SynthadocClient:
     def _send(self, method: str, path: str, **kwargs) -> httpx.Response:
         try:
             return self._http.request(method, path, **kwargs)
+        except httpx.ReadTimeout as exc:
+            raise ResponseTimeout("The server did not answer in time. It may still act on the "
+                                  "request. Allow more with timeout= on the client.") from exc
         except httpx.HTTPError as exc:
             hint = (f" For a self-signed certificate set {CA_VARIABLE} or pass ca_cert=."
                     if "CERTIFICATE_VERIFY_FAILED" in str(exc) else "")
