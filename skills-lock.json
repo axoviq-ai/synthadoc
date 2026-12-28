@@ -45,10 +45,10 @@
     },
     "url": {
       "source": "axoviq-ai/synthadoc",
-      "commit": "4af97cc2fa9c6a035c59e7b43927a43af5b963ba",
+      "commit": "f1c9089182129cde4762c89fee819a04db0a641b",
       "sourceType": "github",
       "skillPath": "synthadoc/skills/url/SKILL.md",
-      "computedHash": "55b15efdce46e4c4984e5e49ab85d1eee609facdec15b74df6c5df0d278ccc98"
+      "computedHash": "b069f5b67c044be99c46f71ac48e3f00a7a3f62e64e5ecfe17624dcf9406e890"
     },
     "web_search": {
       "source": "axoviq-ai/synthadoc",
