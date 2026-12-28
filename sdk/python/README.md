@@ -8,9 +8,11 @@ This first version covers ingest, refresh, job status and the pages awaiting rev
 
 ## Install
 
-From a release tag of this repository:
+    pip install synthadoc-sdk
 
-    pip install "synthadoc-sdk @ git+https://github.com/axoviq-ai/synthadoc.git@v1.6.1#subdirectory=sdk/python"
+To use a version that is not on PyPI, install from a tag or commit of the repository:
+
+    pip install "synthadoc-sdk @ git+https://github.com/axoviq-ai/synthadoc.git@<tag>#subdirectory=sdk/python"
 
 ## What the server needs
 
