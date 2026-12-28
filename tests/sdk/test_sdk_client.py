@@ -7,7 +7,9 @@ Only the job worker is replaced, so that no model is called and nothing is fetch
 from __future__ import annotations
 
 import asyncio
+from types import SimpleNamespace
 
+import httpx
 import pytest
 
 import synthadoc
@@ -238,3 +240,96 @@ def test_every_error_is_a_synthadoc_error():
     for error in (ApiError, AuthNotEnabled, ConfigurationError, ConnectionFailed, JobTimeout,
                   KeyRejected, PermissionDenied, ServerTooOld):
         assert issubclass(error, SynthadocError)
+
+
+def _payload(client, job):
+    return client.wait(job.id, poll=0.02, timeout=10).raw["payload"]
+
+
+def test_ingest_sends_the_options_given(connect, tmp_wiki):
+    store = AuthStore.open(tmp_wiki)
+    key = store.create_key("boss", ("read", "write", "operate"), role="operator").key
+    client = connect(key=key)
+    sent = _payload(client, client.ingest("https://example.com/policy", force=True,
+                                          max_source_chars=35_326, max_results=7))
+    assert (sent["force"], sent["max_source_chars"], sent["max_results"]) == (True, 35_326, 7)
+
+
+def test_ingest_leaves_unset_options_to_the_server(connect):
+    client = connect()
+    sent = _payload(client, client.ingest("https://example.com/policy"))
+    assert not sent.get("force")
+    assert "max_source_chars" not in sent and "max_results" not in sent
+
+
+def test_forcing_needs_the_operator_role_and_nothing_is_queued(connect, tmp_wiki):
+    with pytest.raises(PermissionDenied, match=r"force=True.*'operate'.*operator"):
+        connect().ingest("https://example.com/policy", force=True)
+    assert asyncio.run(_jobs(tmp_wiki)) == []
+
+
+def test_ingest_options_must_be_named(connect):
+    with pytest.raises(TypeError):
+        connect().ingest("https://example.com/policy", True)
+
+
+def test_refresh_takes_a_source_size_limit(connect):
+    client = connect()
+    sent = _payload(client, client.refresh("https://example.com/policy", max_source_chars=900))
+    assert sent["refresh"] is True and sent["max_source_chars"] == 900
+
+
+@pytest.fixture
+def asked(monkeypatch):
+    """Answers queries without a model and records what the server was asked."""
+    calls = []
+
+    async def query(self, question, timeout_seconds=60, **rights):
+        calls.append((question, timeout_seconds))
+        return SimpleNamespace(answer=f"answer {len(calls)}", citations=["policy"],
+                               knowledge_gap=False, suggested_searches=["rates"],
+                               cacheable=True, routing_warning="")
+    monkeypatch.setattr("synthadoc.core.orchestrator.Orchestrator.query", query)
+    return calls
+
+
+def test_query_returns_the_answer_and_its_sources(connect, asked):
+    answer = connect("viewer").query("What is the policy rate?", timeout_seconds=30)
+    assert (answer.answer, answer.citations) == ("answer 1", ["policy"])
+    assert answer.suggested_searches == ["rates"] and not answer.knowledge_gap
+    assert answer.routing_warning == "" and answer.raw["cacheable"] is True
+    assert asked == [("What is the policy rate?", 30)]
+
+
+def test_query_can_skip_the_cached_answer(connect, asked):
+    client = connect("viewer")
+    assert client.query("Same?").answer == client.query("Same?").answer == "answer 1"
+    assert client.query("Same?", no_cache=True).answer == "answer 2"
+
+
+def test_query_waits_longer_than_the_server_does(connect, asked, monkeypatch):
+    client = connect("viewer")
+    client.check_access()
+    seen = []
+    send = client._http.request
+    monkeypatch.setattr(client._http, "request",
+                        lambda *a, **k: seen.append(k.get("timeout")) or send(*a, **k))
+    client.query("a", timeout_seconds=600)
+    client.query("b", timeout_seconds=0)          # 0: the server sets no limit
+    assert seen[0].read > 600 and seen[1].read is None
+
+
+def test_a_rate_limited_query_is_not_repeated(connect, monkeypatch):
+    """A repeat would spend model calls; only a full job queue is worth retrying."""
+    client = connect("viewer")
+    client.check_access()
+    seen = []
+
+    def limited(*_args, **_kwargs):
+        seen.append(1)
+        return httpx.Response(429, json={"detail": "model rate limit"},
+                              request=httpx.Request("POST", "https://x/query"))
+    monkeypatch.setattr(client._http, "request", limited)
+    with pytest.raises(ApiError, match="model rate limit"):
+        client.query("again?")
+    assert len(seen) == 1

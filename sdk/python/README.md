@@ -1,9 +1,27 @@
 # synthadoc-sdk
 
-A Python client for a [Synthadoc](https://github.com/axoviq-ai/synthadoc) server. It talks to
-the server over HTTPS with an API key, from the same machine or any other. It does not need the `synthadoc` package; its only dependency is `httpx`. Python 3.11 or later.
+A Python client for [Synthadoc](https://github.com/axoviq-ai/synthadoc), for programs that add
+sources to a wiki and ask it questions. It talks to a Synthadoc server over HTTPS with an API
+key, from the same machine or any other.
 
-This first version covers ingest, refresh, job status and the pages awaiting review.
+- One dependency, `httpx`. The `synthadoc` package is not needed.
+- Refuses connections that would not be protected: plain HTTP, or a server with sign-in off.
+- Errors say what to change.
+
+**Contents:** [Requirements](#requirements) · [Install](#install) ·
+[Prepare the server](#prepare-the-server) · [Configure](#configure) ·
+[Quick start](#quick-start) · [Ask questions](#ask-questions) · [Add sources](#add-sources) ·
+[Review](#review) · [Several wikis](#several-wikis) · [API reference](#api-reference) ·
+[Errors](#errors) · [Behaviour](#behaviour) · [Troubleshooting](#troubleshooting) ·
+[Not covered yet](#not-covered-yet)
+
+## Requirements
+
+| | |
+|---|---|
+| Python | 3.11 or later |
+| Synthadoc server | 1.6.0 or later; `refresh()` needs 1.6.1 or later |
+| Network | The client reaches the server over HTTPS. The server, not the client, fetches the URLs you ingest. |
 
 ## Install
 
@@ -13,27 +31,65 @@ To use a version that is not on PyPI, install from a tag or commit of the reposi
 
     pip install "synthadoc-sdk @ git+https://github.com/axoviq-ai/synthadoc.git@<tag>#subdirectory=sdk/python"
 
-## What the server needs
+The SDK has the same version number as the Synthadoc release it came with.
 
-Ask the wiki's administrator for:
+## Prepare the server
 
-- **Sign-in turned on** (`[auth] enforce = true`). The SDK refuses a server without it, because
-  such a server does not check keys or roles.
-- **HTTPS** (`[server] tls_cert` and `tls_key`). The SDK refuses `http://` addresses.
-- **An API key** with the least role that does the job:
+An administrator does this once, on the server's machine. The
+[authentication handbook](https://github.com/axoviq-ai/synthadoc/blob/main/docs/auth-handbook.md)
+explains each step.
 
-      synthadoc key create --name my-app --role contributor --expires 90d -w <wiki>
+1. Create the first admin, before turning sign-in on:
+
+       synthadoc user add --name <you> --role admin -w <wiki>
+
+2. Get a certificate. For a public host name, use one from a certificate authority. Otherwise
+   make a self-signed one that lists every name and address clients will use:
+
+       openssl req -x509 -newkey rsa:2048 -nodes -days 365 -keyout key.pem -out cert.pem \
+         -subj "/CN=<host name>" -addext "subjectAltName=DNS:<host name>,IP:<address>"
+       chmod 600 key.pem
+
+3. In `<wiki folder>/.synthadoc/config.toml`, set these in the sections that are already there:
+
+   - `[auth]`: `enforce = true`
+   - `[server]`: `tls_cert` and `tls_key` (absolute paths), and `host = "0.0.0.0"` if other
+     machines connect
+   - `[ingest]`: `staging_policy = "all"` if new pages should wait for review
+
+4. Restart the server, then create a key with the least role that does the job:
+
+       synthadoc key create --name my-app --role contributor --expires 90d -w <wiki>
+
+Give the client the key, and `cert.pem` if the certificate is self-signed. `key.pem` never
+leaves the server.
+
+### Which role
+
+| Role | Permissions | Enough for |
+|---|---|---|
+| `viewer` | `read` | `query()` |
+| `contributor` | `read`, `write` | also `ingest()`, `refresh()`, `pages_awaiting_review()` |
+| `operator` | `read`, `write`, `operate` | also `ingest(force=True)`, and seeing other keys' jobs |
+| `admin` | all | nothing more in this SDK; do not give it to an application |
 
 ## Configure
 
-| Variable | Needed | What it is |
+| Setting | Environment variable | Argument |
 |---|---|---|
-| `SYNTHADOC_API_KEY` | yes | The API key |
-| `SYNTHADOC_CA_CERT` | only for a self-signed or private certificate | Path to the server's `cert.pem`, or to the authority that signed it. Never `key.pem`. |
+| Server address | none | `url` |
+| API key (required) | `SYNTHADOC_API_KEY` | `key=` |
+| Certificate to trust (self-signed or private authority only) | `SYNTHADOC_CA_CERT` | `ca_cert=` |
+| Seconds allowed for each request (default 60) | none | `timeout=` |
 
-Keep the key out of your code and your repository.
+An argument overrides its variable. Keep the key out of your code and your repository.
 
-## Use
+```bash
+export SYNTHADOC_API_KEY="..."                  # from your secret store
+export SYNTHADOC_CA_CERT=/etc/my-app/cert.pem   # only if self-signed
+```
+
+## Quick start
 
 ```python
 from synthadoc_sdk import SynthadocClient, SynthadocError
@@ -43,7 +99,7 @@ with SynthadocClient("https://wiki.example.com:7443") as client:
         client.check_access(needs="write")          # fail early, with a clear reason
 
         job = client.ingest("https://example.com/policy")
-        job = client.wait(job.id, timeout=900)
+        job = client.wait(job.id)
 
         if job.succeeded:
             print("waiting for review:", job.pages_staged)
@@ -51,20 +107,76 @@ with SynthadocClient("https://wiki.example.com:7443") as client:
             print("cost in USD:", job.cost_usd)
         else:
             print(job.status, job.error)
-
-        # Later, when that page has changed (server 1.6.1 or later)
-        job = client.wait(client.refresh("https://example.com/policy").id)
-
-        for page in client.pages_awaiting_review():
-            print(page.slug, page.title, page.replaces_existing)
-
     except SynthadocError as exc:
         print(exc)
 ```
 
-The server fetches the URL itself, so it must be able to reach it.
+## Ask questions
 
-### Two wikis
+```python
+answer = client.query("What is the policy rate?")
+print(answer.answer)
+print("from:", answer.citations)            # slugs of the pages used
+if answer.knowledge_gap:
+    print("not well covered; try:", answer.suggested_searches)
+
+answer = client.query("Summarise the last decision", timeout_seconds=120, no_cache=True)
+```
+
+> **If your application passes on what its users type, give it a viewer key.** The server reads
+> some phrasings as commands. A question such as "ingest https://example.com/x" queues that
+> ingest when the key's role allows it, and `answer.answer` then reports what was done.
+
+## Add sources
+
+Ingesting is a job: the call returns at once and the server does the work.
+
+```python
+job = client.ingest("https://example.com/policy")       # queued
+job = client.wait(job.id, timeout=900, poll=5)          # finished, however it finished
+```
+
+To check on many jobs without blocking, call `client.job(job_id)` and read `job.done`.
+
+### Options
+
+Name each option you want; anything left out takes the server's own setting.
+
+```python
+client.ingest(url, max_source_chars=35_326)             # read at most this much
+client.ingest("search for: rate decisions", max_results=5)
+client.ingest(url, force=True, max_source_chars=35_326) # operator key; NO review
+```
+
+| Option | On | Meaning |
+|---|---|---|
+| `force` | `ingest` | Skip the duplicate check and write straight to the wiki, with no review. Needs `operate`. |
+| `max_results` | `ingest` | The most results a web search source may bring in |
+| `max_source_chars` | `ingest`, `refresh` | The most characters of the source that are read |
+
+### When a page changes
+
+Ingesting a URL again does not update its pages: the server skips an unchanged source and does
+not rewrite existing text. Use `refresh()`, which stages a new version for review.
+
+```python
+job = client.wait(client.refresh("https://example.com/policy").id)
+if job.skipped:
+    print(job.error)                        # for example: the source has not changed
+else:
+    print("review:", job.pages_staged)
+```
+
+## Review
+
+```python
+for page in client.pages_awaiting_review():
+    print(page.slug, page.title, page.replaces_existing)
+```
+
+An operator promotes or discards pages in Synthadoc's web UI or CLI.
+
+## Several wikis
 
 Each wiki is its own server with its own keys, so use one client for each, and pass `key=` so
 that neither picks up the other's:
@@ -74,43 +186,125 @@ import os
 
 retail = SynthadocClient("https://wiki.example.com:7443", key=os.environ["RETAIL_WIKI_KEY"])
 invest = SynthadocClient("https://wiki.example.com:7444", key=os.environ["INVEST_WIKI_KEY"])
+
+with retail, invest:
+    retail.ingest("https://example.com/banking/accounts")
+    invest.ingest("https://example.com/invest/funds")
 ```
 
-`ca_cert=` overrides `SYNTHADOC_CA_CERT` in the same way.
+## API reference
 
-## Reference
+Everything is imported from `synthadoc_sdk`. Options after `*` must be named.
 
-| Call | Permission | Returns |
+### SynthadocClient
+
+`SynthadocClient(url, *, key=None, ca_cert=None, timeout=60)`
+
+| Method | Permission | Returns |
 |---|---|---|
-| `check_access(needs=None)` | any key | `Access(name, role, scopes)` |
-| `ingest(source)` | `write` | `Job`, queued |
-| `refresh(url)` | `write` | `Job`, queued |
+| `check_access(needs=None)` | any key | `Access` |
+| `query(question, *, timeout_seconds=60, no_cache=False)` | `read` | `Answer` |
+| `ingest(source, *, force=False, max_results=None, max_source_chars=None)` | `write` (`operate` with `force`) | `Job` |
+| `refresh(url, *, max_source_chars=None)` | `write` | `Job` |
 | `job(job_id)` | `read` | `Job` |
-| `wait(job_id, timeout=900, poll=5)` | `read` | `Job`, finished |
-| `pages_awaiting_review()` | `write` | list of `ReviewPage` |
+| `wait(job_id, *, timeout=900, poll=5)` | `read` | `Job` |
+| `pages_awaiting_review()` | `write` | `list[ReviewPage]` |
+| `close()` | none | nothing |
 
-Roles hold these permissions: `viewer` has `read`; `contributor` adds `write`; `operator` adds
-`operate`; `admin` adds `admin`. A key sees only its own jobs unless it has `operate`.
+### Access
 
-A `Job` has `id`, `status`, `error`, `done`, `succeeded`, `skipped`, `pages_created`,
-`pages_updated`, `pages_staged`, `pages_written_live`, `cost_usd`, and `raw` for everything else
-the server sent. A job that failed or was skipped is returned, not raised. `skipped` covers, for
-example, a source that has not changed and a domain the server has blocked; `error` says which.
+| Field | Type | Meaning |
+|---|---|---|
+| `name` | `str` | The key's name |
+| `role` | `str` or `None` | The key's role |
+| `scopes` | `frozenset[str]` | The permissions it holds |
+
+### Answer
+
+| Field | Type | Meaning |
+|---|---|---|
+| `answer` | `str` | The answer |
+| `citations` | `list[str]` | Pages it rests on |
+| `knowledge_gap` | `bool` | The wiki does not cover the question well |
+| `suggested_searches` | `list[str]` | Searches that might fill the gap |
+| `routing_warning` | `str` | Set when the server searched beyond the expected pages |
+| `raw` | `dict` | Everything the server sent |
+
+### Job
+
+| Field | Type | Meaning |
+|---|---|---|
+| `id` | `str` | The job's id |
+| `status` | `str` | A `JobStatus` value |
+| `error` | `str` | Why it failed or was skipped |
+| `done` | `bool` | Finished, however it finished |
+| `succeeded` | `bool` | Completed |
+| `skipped` | `bool` | Not run on purpose: unchanged source, blocked domain and the like; see `error` |
+| `pages_created`, `pages_updated` | `list[str]` | Pages written, staged or live |
+| `pages_staged` | `list[str]` | Pages waiting for review |
+| `pages_written_live` | `list[str]` | Pages written without review |
+| `cost_usd` | `float` | Cost of the job's model calls |
+| `raw` | `dict` | Everything the server sent |
+
+`ingest()` and `refresh()` return a job that has only its `id` and a pending status.
+
+### JobStatus
+
+`PENDING`, `IN_PROGRESS`, `COMPLETED`, `FAILED`, `DEAD` (failed for good), `SKIPPED`,
+`CANCELLED`.
+
+### ReviewPage
+
+| Field | Type | Meaning |
+|---|---|---|
+| `slug` | `str` | The page's name |
+| `title` | `str` | Its title |
+| `confidence` | `str` | Recorded confidence |
+| `created` | `str` | When it was created |
+| `replaces_existing` | `bool` | Promoting it replaces a live page |
 
 ## Errors
 
-All are subclasses of `SynthadocError`. No message contains the key.
+Every error is a subclass of `SynthadocError`, and no message contains the key.
 
-| Error | Meaning |
+| Error | Meaning | What to do |
+|---|---|---|
+| `ConfigurationError` | No key, not `https://`, unreadable certificate file, or a bad argument | Fix the setting named in the message |
+| `ConnectionFailed` | The server cannot be reached, or its certificate is not trusted | Check the address; for a self-signed certificate set `SYNTHADOC_CA_CERT` |
+| `AuthNotEnabled` | The server has sign-in off | Ask the administrator to set `[auth] enforce = true` |
+| `KeyRejected` | The key is wrong, expired or revoked (the server does not say which) | Get a new key |
+| `PermissionDenied` | The role is too low, or the server refused the request | Read the message; use a key with the role it names |
+| `ServerTooOld` | The server lacks the feature | Upgrade the server |
+| `JobTimeout` | The job is still running (`job_id`) | Call `wait(exc.job_id)` again |
+| `ApiError` | Any other error answer (`status`) | Read the message |
+
+A job that fails is not an error: check `job.succeeded`.
+
+## Behaviour
+
+- **First call:** before anything else, the client asks `/auth/me` whether sign-in is on and
+  what the key may do. It remembers the answer; call `check_access()` to ask again.
+- **Permissions:** the client checks them to give a clear message. The server enforces them.
+- **Retries:** only `ingest()` and `refresh()` retry, up to five times, when the server's job
+  queue is full. A query is never repeated, because it would spend model calls again.
+- **Timeouts:** `query()` waits 30 seconds longer than `timeout_seconds` for the reply.
+- **Threads:** use one client for each thread. There is no `async` client yet.
+
+## Troubleshooting
+
+| Symptom | Likely cause |
 |---|---|
-| `ConfigurationError` | No key, an `http://` address, or an unreadable certificate file |
-| `ConnectionFailed` | The server cannot be reached, or its certificate is not trusted |
-| `AuthNotEnabled` | The server has sign-in turned off |
-| `KeyRejected` | The key is wrong, expired or revoked (the server does not say which) |
-| `PermissionDenied` | The key's role is too low, or the server refused this request |
-| `ServerTooOld` | `refresh()` needs a newer server |
-| `JobTimeout` | The job is still running; call `wait(exc.job_id)` again |
-| `ApiError` | Any other error answer; `status` holds the HTTP status |
+| `CERTIFICATE_VERIFY_FAILED` | Self-signed certificate not given to the client, or the address is not one the certificate lists |
+| Cannot connect from another machine | The server listens on `127.0.0.1` only; see `[server] host` |
+| `KeyRejected` with a key that worked before | It expired or was revoked, or belongs to another wiki |
+| A job stays `pending` | The server is busy with earlier jobs, or is not running its worker |
+| A job is `skipped` | Unchanged source or blocked domain; read `job.error` |
+
+## Not covered yet
+
+Promoting or discarding pages, lint and scaffold, streaming answers, conversation sessions,
+queries across wikis, and an `async` client. Use Synthadoc's web UI, CLI or
+[HTTP API](https://github.com/axoviq-ai/synthadoc/blob/main/docs/design.md) for these.
 
 ## Licence
 

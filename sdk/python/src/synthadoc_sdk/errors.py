@@ -32,7 +32,7 @@ class ServerTooOld(SynthadocError):
 
 
 class ApiError(SynthadocError):
-    """The server answered with an error not covered above."""
+    """The server answered with an error not covered above. ``status`` is the HTTP status."""
 
     def __init__(self, message: str, status: int):
         super().__init__(message)
@@ -40,7 +40,7 @@ class ApiError(SynthadocError):
 
 
 class JobTimeout(SynthadocError):
-    """The job had not finished in time. It is still running; wait for it again."""
+    """The job had not finished in time. It is still running; wait for ``job_id`` again."""
 
     def __init__(self, message: str, job_id: str):
         super().__init__(message)

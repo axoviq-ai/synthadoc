@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import ast
+import inspect
 import re
 import subprocess
 import sys
@@ -14,6 +15,7 @@ import synthadoc_sdk
 from synthadoc.auth import keys
 from synthadoc.auth.scope_map import ROUTE_SCOPES
 from synthadoc.core.queue import JobStatus as ServerJobStatus
+from synthadoc.integration.http_server import IngestRequest, QueryRequest
 from synthadoc_sdk import client as sdk_client
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -62,3 +64,50 @@ def test_it_loads_without_the_server_package():
     code = ("import sys; sys.path.insert(0, sys.argv[1]); import synthadoc_sdk; "
             "assert 'synthadoc' not in sys.modules, sorted(sys.modules)")
     subprocess.run([sys.executable, "-c", code, str(SDK / "src")], check=True)
+
+
+def _parameters(method):
+    return set(inspect.signature(method).parameters) - {"self"}
+
+
+def test_ingest_offers_everything_the_server_accepts():
+    # refresh has its own method, so it cannot be combined with force.
+    assert _parameters(synthadoc_sdk.SynthadocClient.ingest) == set(IngestRequest.model_fields) - {"refresh"}
+
+
+def test_query_offers_everything_the_server_acts_on():
+    # "save" is accepted but never read by the server, so offering it would promise nothing.
+    assert _parameters(synthadoc_sdk.SynthadocClient.query) == set(QueryRequest.model_fields) - {"save"}
+
+
+def _public():
+    """(name, object) for every public class, method and property."""
+    for name in synthadoc_sdk.__all__:
+        cls = getattr(synthadoc_sdk, name)
+        yield name, cls
+        for member, value in vars(cls).items():
+            if not member.startswith("_") and (inspect.isfunction(value)
+                                               or isinstance(value, (property, classmethod))):
+                yield f"{name}.{member}", value
+
+
+def test_everything_public_is_documented_in_the_code():
+    """The API reference is generated from these docstrings."""
+    missing = [name for name, value in _public()
+               if not (getattr(value, "__func__", value).__doc__ or "").strip()
+               # dataclass writes "Name(field, ...)" when there is no docstring
+               or getattr(value, "__doc__", "").startswith(f"{name}(")]
+    assert missing == []
+
+
+def test_the_readme_covers_every_call_option_and_error():
+    readme = (SDK / "README.md").read_text(encoding="utf-8")
+    client = synthadoc_sdk.SynthadocClient
+    for name, method in vars(client).items():
+        if name.startswith("_"):
+            continue
+        assert f"`{name}(" in readme, name
+        for parameter in _parameters(method):
+            assert parameter in readme, (name, parameter)
+    for name in synthadoc_sdk.__all__:
+        assert name in readme, name

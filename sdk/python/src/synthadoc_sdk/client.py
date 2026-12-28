@@ -13,7 +13,7 @@ import httpx
 
 from synthadoc_sdk.errors import (ApiError, AuthNotEnabled, ConfigurationError, ConnectionFailed,
                                   JobTimeout, KeyRejected, PermissionDenied, ServerTooOld)
-from synthadoc_sdk.models import Access, Job, JobStatus, ReviewPage
+from synthadoc_sdk.models import Access, Answer, Job, JobStatus, ReviewPage
 
 KEY_VARIABLE = "SYNTHADOC_API_KEY"
 CA_VARIABLE = "SYNTHADOC_CA_CERT"
@@ -24,16 +24,30 @@ CALL_SCOPES = {
     ("GET", "/jobs/{job_id}"): "read",
     ("GET", "/candidates"): "write",
     ("POST", "/jobs/ingest"): "write",
+    ("POST", "/query"): "read",
 }
 _REFRESH_SINCE = (1, 6, 1)
 _QUEUE_FULL_TRIES = 5
+_ANSWER_MARGIN = 30        # seconds to allow beyond the server's own query limit
 
 
 class SynthadocClient:
-    """Connects to one wiki's server.
+    """A connection to one wiki's Synthadoc server.
 
-    *key* defaults to ``SYNTHADOC_API_KEY`` and *ca_cert* (needed only for a certificate no
-    public authority signed) to ``SYNTHADOC_CA_CERT``.
+    Use one client for each wiki, ideally as a context manager so that its connections are
+    closed. Nothing is sent until the first call, which first checks that the server has
+    sign-in turned on and that the key is accepted. Errors are subclasses of SynthadocError.
+
+    Args:
+        url: The server's address. It must start with ``https://``.
+        key: The API key. Default: the ``SYNTHADOC_API_KEY`` environment variable.
+        ca_cert: Certificate to trust, for a server whose certificate no public authority
+            signed. Default: the ``SYNTHADOC_CA_CERT`` environment variable.
+        timeout: Seconds to allow for each request.
+
+    Raises:
+        ConfigurationError: The address is not https, there is no key, the key is malformed,
+            or the certificate file cannot be read.
     """
 
     def __init__(self, url: str, *, key: str | None = None, ca_cert: str | Path | None = None,
@@ -54,11 +68,13 @@ class SynthadocClient:
             verify = ssl.create_default_context(cafile=str(ca_cert)) if ca_cert else True
         except (OSError, ssl.SSLError) as exc:
             raise ConfigurationError(f"Cannot load the certificate {ca_cert}: {exc}") from exc
+        self._timeout = timeout
         self._http = httpx.Client(base_url=address, verify=verify, timeout=timeout,
                                   headers={"Authorization": f"Bearer {key}"})
         self._access: Access | None = None
 
     def close(self) -> None:
+        """Close the connections. Leaving a ``with`` block does this."""
         self._http.close()
 
     def __enter__(self) -> "SynthadocClient":
@@ -70,7 +86,23 @@ class SynthadocClient:
     # ── calls ─────────────────────────────────────────────────────────────────
 
     def check_access(self, needs: str | None = None) -> Access:
-        """Ask the server who this key is. With *needs*, require that permission."""
+        """Ask the server who this key is.
+
+        Call it at start-up to fail early. Every call asks the server again.
+
+        Args:
+            needs: A permission the key must hold: ``read``, ``write``, ``operate`` or
+                ``admin``.
+
+        Returns:
+            The key's name, role and permissions.
+
+        Raises:
+            AuthNotEnabled: The server has sign-in turned off.
+            KeyRejected: The key is wrong, expired or revoked.
+            PermissionDenied: The key does not hold *needs*.
+            ConnectionFailed: The server cannot be reached or trusted.
+        """
         if needs is not None and needs not in ROLE_FOR_SCOPE:
             raise ConfigurationError(f"No permission is called '{needs}'. "
                                      f"Choose from {', '.join(ROLE_FOR_SCOPE)}.")
@@ -85,12 +117,54 @@ class SynthadocClient:
             self._require(needs, "This")
         return self._access
 
-    def ingest(self, source: str) -> Job:
-        """Queue a source (normally a URL). Returns at once; use wait() for the outcome."""
-        return self._enqueue({"source": source})
+    def ingest(self, source: str, *, force: bool = False, max_results: int | None = None,
+               max_source_chars: int | None = None) -> Job:
+        """Queue a source for the server to read and write into the wiki.
 
-    def refresh(self, url: str) -> Job:
-        """Queue a re-read of a URL that changed. Its pages are staged for review."""
+        Needs ``write``. The server fetches a URL itself, so it must be able to reach it.
+        Whether new pages wait for review depends on the server's staging policy.
+
+        Args:
+            source: Normally a URL. A web search phrase such as ``search for: ...``, or a
+                path inside the wiki on the server, also works.
+            force: Skip the duplicate check and publish **without review**. Needs
+                ``operate``. For a page that changed, use refresh() instead.
+            max_results: The most results a web search source may bring in.
+            max_source_chars: Read at most this many characters of the source.
+
+        Returns:
+            The queued job. Pass its ``id`` to wait() for the outcome.
+
+        Raises:
+            PermissionDenied: The key may not ingest, or may not force.
+            ApiError: The server refused the request, for example because its queue stayed
+                full after several tries (status 429).
+        """
+        if force:
+            if self._access is None:
+                self.check_access()
+            self._require("operate", "ingest(force=True)")
+        return self._enqueue({"source": source, "force": force or None,
+                              "max_results": max_results, "max_source_chars": max_source_chars})
+
+    def refresh(self, url: str, *, max_source_chars: int | None = None) -> Job:
+        """Queue a new reading of a URL that changed, for review.
+
+        Needs ``write`` and Synthadoc 1.6.1 or later. New versions of the URL's pages are
+        staged; the live pages stay as they are until someone promotes them.
+
+        Args:
+            url: An ``http://`` or ``https://`` address that was ingested before.
+            max_source_chars: Read at most this many characters of the source.
+
+        Returns:
+            The queued job.
+
+        Raises:
+            ConfigurationError: *url* is not a URL.
+            ServerTooOld: The server is older than 1.6.1 and would ignore the request.
+            PermissionDenied: The key may not ingest.
+        """
         if not url.startswith(("http://", "https://")):
             raise ConfigurationError("refresh() takes a URL")
         version = str(self._call("GET", "/status").get("version", ""))
@@ -100,13 +174,63 @@ class SynthadocClient:
             needed = ".".join(map(str, _REFRESH_SINCE))
             raise ServerTooOld(f"refresh() needs Synthadoc {needed} or later; "
                                f"this server is {version or 'unknown'}")
-        return self._enqueue({"source": url, "refresh": True})
+        return self._enqueue({"source": url, "refresh": True,
+                              "max_source_chars": max_source_chars})
+
+    def query(self, question: str, *, timeout_seconds: int = 60, no_cache: bool = False) -> Answer:
+        """Ask the wiki a question. Needs ``read``.
+
+        The server reads some phrasings as commands, such as ``ingest https://...``, and
+        carries them out if the key's role allows it. Use a viewer key when passing on what
+        other people type.
+
+        Args:
+            question: The question, in plain language.
+            timeout_seconds: The server's time limit; 0 for none.
+            no_cache: Ask for a new answer instead of a cached one.
+
+        Returns:
+            The answer, the pages it cites, and whether the wiki covers the question.
+
+        Raises:
+            ApiError: The server could not answer: ``status`` is 429 (model rate limit),
+                502 or 503 (model unavailable) or 504 (time limit). It is not retried.
+            ConnectionFailed: No reply arrived.
+        """
+        read = timeout_seconds + _ANSWER_MARGIN if timeout_seconds > 0 else None
+        return Answer.from_json(self._call(
+            "POST", "/query", timeout=httpx.Timeout(self._timeout, read=read),
+            json={"question": question, "timeout_seconds": timeout_seconds, "no_cache": no_cache}))
 
     def job(self, job_id: str) -> Job:
+        """Read a job's state once. Needs ``read``.
+
+        A key without ``operate`` sees only the jobs it submitted.
+
+        Args:
+            job_id: The ``id`` returned by ingest() or refresh().
+
+        Raises:
+            ApiError: There is no such job for this key (status 404).
+        """
         return Job.from_json(self._call("GET", "/jobs/{job_id}", job_id=job_id))
 
     def wait(self, job_id: str, *, timeout: float = 900, poll: float = 5) -> Job:
-        """Wait until the job has finished, however it finished."""
+        """Poll until the job has finished, however it finished. Needs ``read``.
+
+        A failed or skipped job is returned, not raised.
+
+        Args:
+            job_id: The ``id`` returned by ingest() or refresh().
+            timeout: Seconds to wait before giving up.
+            poll: Seconds between checks.
+
+        Returns:
+            The finished job.
+
+        Raises:
+            JobTimeout: The job has not finished. It keeps running; call wait() again.
+        """
         deadline = time.monotonic() + timeout
         while True:
             job = self.job(job_id)
@@ -118,6 +242,10 @@ class SynthadocClient:
             time.sleep(poll)
 
     def pages_awaiting_review(self) -> list[ReviewPage]:
+        """List the staged pages nobody has decided on yet. Needs ``write``.
+
+        Promoting and discarding them is done in Synthadoc by an operator.
+        """
         return [ReviewPage(p["slug"], p.get("title", ""), p.get("confidence", ""),
                            p.get("created", ""), bool(p.get("replaces_existing")))
                 for p in self._call("GET", "/candidates")]
@@ -125,7 +253,8 @@ class SynthadocClient:
     # ── internals ─────────────────────────────────────────────────────────────
 
     def _enqueue(self, body: dict) -> Job:
-        data = self._call("POST", "/jobs/ingest", json=body)
+        body = {name: value for name, value in body.items() if value is not None}
+        data = self._call("POST", "/jobs/ingest", json=body, retry_busy=True)
         return Job(data["job_id"], JobStatus.PENDING, raw=data)
 
     def _require(self, scope: str, what: str) -> None:
@@ -135,16 +264,20 @@ class SynthadocClient:
             raise PermissionDenied(f"{what} needs the '{scope}' permission; this key has {has}. "
                                    f"Use a key with the {ROLE_FOR_SCOPE[scope]} role or higher.")
 
-    def _call(self, method: str, route: str, *, json: dict | None = None, **path):
+    def _call(self, method: str, route: str, *, json: dict | None = None,
+              timeout: httpx.Timeout | None = None, retry_busy: bool = False, **path):
         # Before anything else is sent: is sign-in on, and may this key make the call?
         if self._access is None:
             self.check_access()
         self._require(CALL_SCOPES[method, route], f"{method} {route}")
         url = route.format(**{k: httpx.QueryParams({k: v})[k].replace("/", "%2F")
                               for k, v in path.items()})
-        for attempt in range(1, _QUEUE_FULL_TRIES + 1):
-            response = self._send(method, url, json=json)
-            if response.status_code != 429 or attempt == _QUEUE_FULL_TRIES:
+        options = {"json": json} if timeout is None else {"json": json, "timeout": timeout}
+        # Only a full job queue is worth a retry: a rate-limited query would spend model calls.
+        tries = _QUEUE_FULL_TRIES if retry_busy else 1
+        for attempt in range(1, tries + 1):
+            response = self._send(method, url, **options)
+            if response.status_code != 429 or attempt == tries:
                 return self._json(response)
             time.sleep(attempt)
 
