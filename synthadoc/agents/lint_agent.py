@@ -291,7 +291,12 @@ def _fix_dangling_wikilinks(content: str, existing_slugs: set[str]) -> str:
             parts = inner.split("|", 1)
             slug_key = parts[0].strip().lower().replace(" ", "-")
             display = parts[1].strip() if len(parts) > 1 else parts[0].strip()
-            return display if slug_key not in existing_slugs else match.group(0)
+            if slug_key in existing_slugs:
+                return match.group(0)
+            if len(parts) == 1:
+                # A bare slug reads badly in prose; keep the hyphen in a range such as 2007-09.
+                display = re.sub(r"(?<!\d)-|-(?!\d)", " ", display)
+            return display
 
         line = _WIKILINK_RE.sub(_unlink, line)
         result.append(line)

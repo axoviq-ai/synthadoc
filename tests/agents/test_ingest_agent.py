@@ -3213,3 +3213,10 @@ async def test_a_single_staged_source_is_unchanged(tmp_wiki, cache):
     result = await agent.run(str(a))
     assert result.pages_staged == ["fees"] and result.pages_created == ["fees"]
     assert "FACT-ONE" in _candidate(tmp_wiki, "fees").content
+
+
+def test_decision_prompt_asks_for_titled_links():
+    """A removed link leaves its title behind, so the prose still reads as words."""
+    from synthadoc.agents.ingest_agent import _DECISION_PROMPT
+    assert "[[slug|Title]]" in _DECISION_PROMPT
+    assert "[[bletchley-park|Bletchley Park]]" in _DECISION_PROMPT
