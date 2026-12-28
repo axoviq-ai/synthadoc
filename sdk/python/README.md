@@ -50,6 +50,22 @@ explains each step.
          -subj "/CN=<host name>" -addext "subjectAltName=DNS:<host name>,IP:<address>"
        chmod 600 key.pem
 
+   Replace `<host name>` and `<address>` with real values; `openssl` rejects them as written.
+
+   | Clients connect from | `<host name>` | `<address>` | Client URL |
+   |---|---|---|---|
+   | The server's own machine | `localhost` | `127.0.0.1` | `https://localhost:7443` |
+   | Other machines | the server's DNS name, such as `wiki.example.com` (`hostname -f` often shows it) | the server's IP address on your network, such as `192.168.1.20` | `https://wiki.example.com:7443` |
+
+   For a test on one machine:
+
+       openssl req -x509 -newkey rsa:2048 -nodes -days 365 -keyout key.pem -out cert.pem \
+         -subj "/CN=localhost" -addext "subjectAltName=DNS:localhost,IP:127.0.0.1"
+
+   The address in the client's URL must be one the certificate lists. `DNS:` takes names and
+   `IP:` takes numeric addresses; list several by separating them with commas. Use your wiki's
+   port in the URL.
+
 3. In `<wiki folder>/.synthadoc/config.toml`, set these in the sections that are already there:
 
    - `[auth]`: `enforce = true`
