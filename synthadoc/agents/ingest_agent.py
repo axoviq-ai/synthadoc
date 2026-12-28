@@ -26,6 +26,7 @@ from synthadoc.agents.skill_agent import SkillAgent
 from synthadoc.core.cache import CACHE_VERSION, CacheManager, make_cache_key
 from synthadoc.agents.source_refresh import content_digest, refresh_listing_pages
 from synthadoc.core.source_names import claim_name
+from synthadoc.core.source_names import url_sidecar_name as _url_sidecar_name
 from synthadoc.core.source_guard import REFUSAL as _PROTECTED_REFUSAL, is_protected_source
 from synthadoc.core.url_policy import url_policy_from_config
 from synthadoc.providers.base import LLMProvider, Message
@@ -390,27 +391,6 @@ def _slugify(title: str) -> str:
     # Fallback: if title was entirely symbols with no slug-able chars, use a content hash.
     # Non-security use (filename collision avoidance only) — md5 is fine here.
     return slug or "page-" + hashlib.md5(title.encode()).hexdigest()[:8]  # security-scan: allow
-
-
-def _url_sidecar_name(url: str) -> str:
-    """Derive a collision-resistant sidecar name from a URL.
-
-    Uses the last two non-empty path segments joined with '-' so that URLs
-    sharing the same terminal segment (e.g. /profile/dennis-ritchie vs
-    /biography/dennis-ritchie) get distinct sidecar files and citation names.
-    Single-segment paths fall back to that segment alone.
-    """
-    bare = url.split("?")[0].rstrip("/")
-    parts = [seg for seg in bare.split("/") if seg]
-    # parts[0] = "https:", parts[1] = domain — skip both
-    segments = parts[2:] if len(parts) > 2 else parts[1:] if len(parts) > 1 else parts
-    if len(segments) >= 2:
-        name = f"{segments[-2]}-{segments[-1]}"
-    elif segments:
-        name = segments[-1]
-    else:
-        name = "url-source"
-    return re.sub(r"[^A-Za-z0-9.\-]", "-", name).strip("-")[:80] or "url-source"
 
 
 def _strip_leading_frontmatter(content: str) -> str:
