@@ -1,8 +1,7 @@
 # synthadoc-sdk
 
 A Python client for a [Synthadoc](https://github.com/axoviq-ai/synthadoc) server. It talks to
-the server over HTTPS with an API key, from the same machine or any other. It does not need the
-`synthadoc` package; its only dependency is `httpx`. Python 3.11 or later.
+the server over HTTPS with an API key, from the same machine or any other. It does not need the `synthadoc` package; its only dependency is `httpx`. Python 3.11 or later.
 
 This first version covers ingest, refresh, job status and the pages awaiting review.
 
