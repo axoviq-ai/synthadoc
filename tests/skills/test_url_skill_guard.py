@@ -85,8 +85,19 @@ async def test_skill_passes_its_headers_timeout_and_ssl_context_to_the_fetcher()
 
     await UrlSkill(fetch_timeout=7, fetcher=fetcher).extract("https://example.com/p")
     assert seen["timeout"] == 7
-    assert "Mozilla" in seen["headers"]["User-Agent"]
     assert seen["ssl_context"] is not None
+
+
+async def test_skill_says_who_it_is_rather_than_posing_as_a_browser():
+    seen = {}
+
+    async def fetcher(url, **kwargs):
+        seen.update(kwargs)
+        return httpx.Response(200, text=HTML, request=httpx.Request("GET", url))
+
+    await UrlSkill(fetcher=fetcher).extract("https://example.com/p")
+    agent = seen["headers"]["User-Agent"]
+    assert agent == "Mozilla/5.0 (compatible; Synthadoc; +https://github.com/axoviq-ai/synthadoc)"
 
 
 @respx.mock

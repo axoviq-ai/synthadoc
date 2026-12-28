@@ -15,12 +15,10 @@ from synthadoc.skills.net_guard import UrlPolicy, make_fetcher
 
 logger = logging.getLogger(__name__)
 
+# Say who is asking, in the usual form for well-behaved bots. Some sites refuse a client that
+# claims to be a browser and does not look like one.
 _HEADERS = {
-    "User-Agent": (
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-        "AppleWebKit/537.36 (KHTML, like Gecko) "
-        "Chrome/124.0.0.0 Safari/537.36"
-    ),
+    "User-Agent": "Mozilla/5.0 (compatible; Synthadoc; +https://github.com/axoviq-ai/synthadoc)",
 }
 
 # HTTP status codes that indicate bot/access blocking (not transient errors)

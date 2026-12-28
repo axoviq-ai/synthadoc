@@ -80,6 +80,9 @@ async def main():
 asyncio.run(main())
 ```
 
+Requests identify themselves as
+`Mozilla/5.0 (compatible; Synthadoc; +https://github.com/axoviq-ai/synthadoc)`.
+
 `DomainBlockedException` is raised when the site returns HTTP 401, 403, or
 429. Catch it to log and skip the domain:
 
