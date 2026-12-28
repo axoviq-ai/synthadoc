@@ -1553,6 +1553,7 @@ Every user-facing error carries a stable code in the format `[ERR-<CATEGORY>-<NN
 | `ERR-SKILL-004`  | `TAVILY_API_KEY` not set for web search                   |
 | `ERR-SKILL-005`  | TLS connection or certificate verification failed; the ingest job is skipped without retry, `/analyse` returns 502 |
 | `ERR-SKILL-006`  | No YouTube transcript (no captions, private or deleted video, no video ID); the ingest job is skipped, `/analyse` returns 422 |
+| `ERR-SKILL-007`  | The site answered 429; the ingest job waits and is retried, `/analyse` returns 429 |
 | `ERR-INGEST-001` | Source file or directory not found                        |
 | `ERR-INGEST-002` | Source file exists but is empty                           |
 | `ERR-INGEST-003` | `--batch` target is not a directory                       |
@@ -2134,7 +2135,7 @@ With the default base of 30 s: attempt 1 waits 30 s, attempt 2 waits 60 s, attem
 
 ### Auto-blocked domains
 
-When a URL fetch returns HTTP 401, 403, or 429, Synthadoc raises `DomainBlockedException` and immediately writes the offending hostname to `.synthadoc/blocked_domains.json` (a JSON array of domain strings). This file acts as a persistent skip-list that prevents wasted retries on domains that have consistently refused access.
+When a URL fetch returns HTTP 401 or 403, Synthadoc raises `DomainBlockedException` and immediately writes the offending hostname to `.synthadoc/blocked_domains.json` (a JSON array of domain strings). This file acts as a persistent skip-list that prevents wasted retries on domains that have consistently refused access.
 
 **What is guarded:**
 
@@ -2146,7 +2147,9 @@ When a URL fetch returns HTTP 401, 403, or 429, Synthadoc raises `DomainBlockedE
 
 **Shared implementation:** `synthadoc/core/domain_guard.py` exports `load_blocked_domains(root)` and `is_domain_blocked(url, root)`. All three paths above import from this single module so the logic stays in one place.
 
-**Re-enabling a domain:** The blocked list is append-only by design — Synthadoc never removes entries automatically. If a domain was blocked due to a transient error (e.g. a temporary 429 rate-limit that has since lifted), you can re-enable it by editing `.synthadoc/blocked_domains.json` and removing the domain string, then retrying the ingest.
+**Re-enabling a domain:** The blocked list is append-only by design — Synthadoc never removes entries automatically. If a site has lifted its refusal, or was blocked by an earlier version for a temporary 429, you can re-enable it by editing `.synthadoc/blocked_domains.json` and removing the domain string, then retrying the ingest.
+
+**Rate limits from a site:** HTTP 429 does not block the domain. The job goes back to the queue for the time the site's `Retry-After` asks (60 s without one, at most an hour), the attempt counts, and after the last retry the job is `dead` with `ERR-SKILL-007`. `POST /analyse` answers `429` with `Retry-After`. Other jobs keep running.
 
 ### Per-principal ownership and fairness
 

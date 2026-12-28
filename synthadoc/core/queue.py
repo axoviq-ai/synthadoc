@@ -286,7 +286,8 @@ class JobQueue:
             )
             await db.commit()
 
-    async def fail(self, job_id: str, error: str) -> None:
+    async def fail(self, job_id: str, error: str, *, min_delay: int = 0) -> None:
+        """Count a failed attempt; try again no sooner than *min_delay* seconds."""
         error = redact_text(error)
         async with aiosqlite.connect(self._path) as db:
             db.row_factory = aiosqlite.Row
@@ -295,7 +296,7 @@ class JobQueue:
             retries = (row["retries"] + 1) if row else 1
             new_status = JobStatus.DEAD if retries >= self._max_retries else JobStatus.PENDING
             if new_status == JobStatus.PENDING:
-                delay = self._backoff_delay(retries)
+                delay = max(self._backoff_delay(retries), min_delay)
                 if delay > 0:
                     await db.execute(
                         "UPDATE jobs SET status=?,retries=?,error=?,"

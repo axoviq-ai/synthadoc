@@ -4,11 +4,13 @@ import logging
 import os
 import ssl
 import tempfile
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 import httpx
 from bs4 import BeautifulSoup
 from urllib.parse import urlparse
 from synthadoc.skills.base import (
-    BaseSkill, DomainBlockedException, ExtractedContent, SkillMeta, TlsConnectionError,
+    BaseSkill, DomainBlockedException, SiteRateLimited, ExtractedContent, SkillMeta, TlsConnectionError,
     pdfminer_is_current,
 )
 from synthadoc.skills.net_guard import UrlPolicy, make_fetcher
@@ -22,7 +24,19 @@ _HEADERS = {
 }
 
 # HTTP status codes that indicate bot/access blocking (not transient errors)
-_BLOCKED_STATUSES = {403, 401, 429}
+# 429 is not among them: it asks us to slow down, see _retry_after.
+_BLOCKED_STATUSES = {403, 401}
+
+
+def _retry_after(value: str) -> float | None:
+    """Seconds asked for by a Retry-After header (a number or a date), or None."""
+    if value.strip().isdigit():
+        return float(value)
+    try:
+        when = parsedate_to_datetime(value)
+        return max(0.0, (when - datetime.now(timezone.utc)).total_seconds())
+    except (TypeError, ValueError):
+        return None
 
 def _build_ssl_context() -> ssl.SSLContext:
     """The default certificates (system store, or SSL_CERT_FILE / SSL_CERT_DIR) plus certifi.
@@ -82,6 +96,9 @@ class UrlSkill(BaseSkill):
             if "CERTIFICATE_VERIFY_FAILED" in err_str or "SSL" in err_str.upper():
                 raise TlsConnectionError(source, err_str) from exc
             raise  # non-SSL ConnectError — let orchestrator handle (retry with backoff)
+        if resp.status_code == 429:
+            raise SiteRateLimited(domain=urlparse(source).hostname or source, url=source,
+                                  retry_after=_retry_after(resp.headers.get("retry-after", "")))
         if resp.status_code in _BLOCKED_STATUSES:
             domain = urlparse(source).hostname or source
             raise DomainBlockedException(

@@ -83,8 +83,11 @@ asyncio.run(main())
 Requests identify themselves as
 `Mozilla/5.0 (compatible; Synthadoc; +https://github.com/axoviq-ai/synthadoc)`.
 
-`DomainBlockedException` is raised when the site returns HTTP 401, 403, or
-429. Catch it to log and skip the domain:
+`SiteRateLimited` is raised on HTTP 429; `retry_after` holds the seconds the
+site asked for, or `None`. Wait and try again.
+
+`DomainBlockedException` is raised when the site returns HTTP 401 or 403.
+Catch it to log and skip the domain:
 
 ```python
 from synthadoc.skills.base import DomainBlockedException
