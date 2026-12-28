@@ -1,14 +1,46 @@
 # synthadoc-sdk
 
-A Python client for [Synthadoc](https://github.com/axoviq-ai/synthadoc), for programs that add
-sources to a wiki and ask it questions. It talks to a Synthadoc server over HTTPS with an API
-key, from the same machine or any other.
+> **Beta, work in progress.** This documentation is being updated until the SDK is officially
+> announced in a Synthadoc release. Treat the API as beta until then: names and behaviour may
+> change.
 
-- One dependency, `httpx`. The `synthadoc` package is not needed.
-- Refuses connections that would not be protected: plain HTTP, or a server with sign-in off.
-- Errors say what to change.
+`synthadoc-sdk` connects other applications to
+[Synthadoc](https://github.com/axoviq-ai/synthadoc). Use it when your program needs to add
+sources to a wiki or ask it questions, from the same machine or any other. It has one
+dependency, `httpx`; the `synthadoc` package is not needed.
 
-**Contents:** [Requirements](#requirements) · [Install](#install) ·
+**The server must have both authentication and HTTPS turned on** before your application can
+connect with an API key. The SDK refuses the connection otherwise:
+
+| If the server | The SDK |
+|---|---|
+| has no TLS (the URL is `http://`) | raises `ConfigurationError` and sends nothing |
+| has sign-in off (`[auth] enforce = false`, the default) | raises `AuthNotEnabled` |
+
+[Prepare the server](#prepare-the-server) shows how to turn both on.
+
+## Use cases
+
+| Your application | What it calls | Key role |
+|---|---|---|
+| A help desk or chat assistant that answers staff questions from the wiki and shows which pages it used | `query()` | `viewer` |
+| A publisher that sends a website's pages into a wiki, such as a product or policy site | `ingest()`, `wait()` | `contributor` |
+| A nightly job that picks up changes to pages already in the wiki | `refresh()`, `wait()` | `contributor` |
+| A release pipeline that adds each published document to the team's wiki | `ingest()` | `contributor` |
+| A reminder that tells reviewers when pages are waiting | `pages_awaiting_review()` | `contributor` |
+
+For example, a nightly refresh:
+
+```python
+from synthadoc_sdk import SynthadocClient
+
+with SynthadocClient("https://wiki.example.com:7443") as client:
+    for url in ["https://example.com/policy", "https://example.com/rates"]:
+        job = client.wait(client.refresh(url).id)
+        print(url, job.status, job.pages_staged)
+```
+
+**Contents:** [Use cases](#use-cases) · [Requirements](#requirements) · [Install](#install) ·
 [Prepare the server](#prepare-the-server) · [Configure](#configure) ·
 [Quick start](#quick-start) · [Ask questions](#ask-questions) · [Add sources](#add-sources) ·
 [Review](#review) · [Several wikis](#several-wikis) · [API reference](#api-reference) ·
@@ -26,10 +58,6 @@ key, from the same machine or any other.
 ## Install
 
     pip install synthadoc-sdk
-
-To use a version that is not on PyPI, install from a tag or commit of the repository:
-
-    pip install "synthadoc-sdk @ git+https://github.com/axoviq-ai/synthadoc.git@<tag>#subdirectory=sdk/python"
 
 The SDK has the same version number as the Synthadoc release it came with.
 
@@ -50,7 +78,7 @@ explains each step.
          -subj "/CN=<host name>" -addext "subjectAltName=DNS:<host name>,IP:<address>"
        chmod 600 key.pem
 
-   Replace `<host name>` and `<address>` with real values; `openssl` rejects them as written.
+   Replace `<host name>` and `<address>` with real values.
 
    | Clients connect from | `<host name>` | `<address>` | Client URL |
    |---|---|---|---|
@@ -110,12 +138,12 @@ export SYNTHADOC_CA_CERT=/etc/my-app/cert.pem   # only if self-signed
 ```python
 from synthadoc_sdk import SynthadocClient, SynthadocError
 
-with SynthadocClient("https://wiki.example.com:7443") as client:
+with SynthadocClient("https://wiki.example.com:7443") as client:   # connect to the wiki domain server
     try:
-        client.check_access(needs="write")          # fail early, with a clear reason
+        client.check_access(needs="write")                  # fail early, with a clear reason
 
-        job = client.ingest("https://example.com/policy")
-        job = client.wait(job.id)
+        job = client.ingest("https://example.com/policy")   # ingest a URL
+        job = client.wait(job.id)                           # wait until the job is done
 
         if job.succeeded:
             print("waiting for review:", job.pages_staged)
