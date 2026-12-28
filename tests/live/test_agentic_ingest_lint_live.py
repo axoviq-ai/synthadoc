@@ -1280,13 +1280,18 @@ def test_find_page_source_tool_rejects_unknown_slug():
     assert done_events, "SSE stream ended without a done event"
 
     full_text = "".join(d.get("text", "") for t, d in events if t == "token")
+    # A model may write "isn’t" with a curly apostrophe.
+    said = full_text.lower().replace("\u2019", "'")
     assert any(
-        kw in full_text.lower()
+        kw in said
         for kw in (
             "not found",
             "not registered",
             "does not exist",
             "doesn't exist",
+            "isn't in",
+            "is not in",
+            "not in this wiki",
             "no page",
             "no wiki page",
             "no source path",
