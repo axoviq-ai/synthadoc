@@ -583,7 +583,7 @@ docker exec history-of-computing synthadoc user list
 docker exec history-of-computing synthadoc key list
 ```
 
-A program on another machine, such as a pipeline using the [Python SDK](../sdk/python/README.md) (beta, `pip install synthadoc-sdk`), connects to the published HTTPS port with one of these keys; the server must have sign-in and HTTPS on (Step 6), and the certificate must list the address the program uses.
+A program on another machine, such as a pipeline that uses the [Python SDK](../sdk/python/README.md) (beta, `pip install synthadoc-sdk`), connects to the published HTTPS port with one of these keys. The server needs sign-in and HTTPS on (Step 6), and the certificate must list the address the program uses.
 
 Turning enforcement on, where the keys live (`/state`) and the roles are in the [authentication handbook](auth-handbook.md#8-docker-and-host-differences); the same steps on a host are in [Step 28 of the quick start](user-quick-start-guide.md#step-28--share-the-wiki-sign-in-roles-and-https).
 

@@ -103,20 +103,20 @@ Start with the [authentication handbook](docs/auth-handbook.md) (concepts, roles
 
 ## Connect Your Own Application: Python SDK (beta)
 
-**New in v1.6.1, beta.** `synthadoc-sdk` is a small Python package that lets your own program ask a Synthadoc server questions and add sources to it, from the same machine or any other, without the CLI, the web UI or the `synthadoc` package. It talks to the server over HTTPS with an API key, so the server needs sign-in and HTTPS turned on ([sharing a wiki](#share-it-with-your-team)). The API may still change.
+**New in v1.6.1 (beta).** `synthadoc-sdk` is a small Python package for programs that want to ask a Synthadoc server a question or add a source to it, from the same machine or another one. You don't need the CLI, the web UI or the `synthadoc` package. It connects over HTTPS with an API key, so the server has to have sign-in and HTTPS turned on (see above). The API may still change.
 
-| Your application | What it does with the wiki |
-| --- | --- |
-| **A help desk or chat assistant** | Answers staff questions from the wiki and shows which pages it used (a *viewer* key) |
-| **A publisher or release pipeline** | Sends a website's pages or each published document into the wiki, and waits for the job (a *contributor* key) |
-| **A nightly job** | Picks up web pages that changed since they were ingested, and stages the new versions for review |
-| **A review reminder** | Tells reviewers when pages are waiting |
+People use it for things like these:
+
+- a help desk or chat assistant that answers staff questions from the wiki and shows which pages it used (a *viewer* key)
+- a publishing job that sends a website's pages, or each newly published document, into the wiki and waits for the result (a *contributor* key)
+- a nightly job that picks up web pages that changed since they were ingested and stages the new versions for review
+- a reminder that tells reviewers when pages are waiting
 
 ```bash
 pip install synthadoc-sdk
 ```
 
-The SDK has the same version number as the Synthadoc release it came with. It needs Python 3.11 or later and installs one dependency, `httpx`. See the [SDK guide](sdk/python/README.md) for setting up the server, the API key and certificate, and every call.
+It needs Python 3.11 or later and installs one dependency, `httpx`. Its version is always the version of the Synthadoc release it came with. See the [SDK guide](sdk/python/README.md) for the server setup, the key and certificate, and every call.
 
 
 ---
