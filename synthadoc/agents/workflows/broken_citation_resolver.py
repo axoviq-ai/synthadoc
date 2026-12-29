@@ -125,7 +125,8 @@ STEP 4 — Per-page fix loop
   For each page from STEP 1 (in the order returned):
 
   4a. Propose fixes for EACH issue on this page, using this strategy:
-      broken_ref: Use difflib.get_close_matches(citation_filename, page_sources, n=1, cutoff=$$FUZZY_CUTOFF$$).
+      broken_ref: If the issue has suggested_citation, use it as new_citation.
+                  Otherwise use difflib.get_close_matches(citation_filename, page_sources, n=1, cutoff=$$FUZZY_CUTOFF$$).
                   If a match is found: propose corrected marker with matched filename; keep same line range.
                   new_citation = "^[matched_filename:start-end]"
                   If no match: propose removal. new_citation = null.
@@ -272,6 +273,7 @@ class BrokenCitationResolverWorkflow(AgenticWorkflow):
         API-provider path.
 
         Fix algorithm (mirrors system prompt §STEP 4a):
+          suggested_citation, when an issue has one, is used as it is.
           broken_ref  → difflib.get_close_matches(filename, page_sources, n=1, cutoff=0.72)
                         Matched  : rename to matched filename, keep same line range.
                         No match : remove (new_citation=None).
@@ -308,7 +310,9 @@ class BrokenCitationResolverWorkflow(AgenticWorkflow):
                 citation: str = iss["citation"]   # e.g. "^[wrong.txt:1-5]"
                 reason: str = iss["reason"]
 
-                if reason == "broken_ref":
+                if iss.get("suggested_citation"):
+                    new_citation: str | None = iss["suggested_citation"]
+                elif reason == "broken_ref":
                     # Extract filename: "^[fname:start-end]" → "fname"
                     inner = citation.lstrip("^").lstrip("[").rstrip("]")
                     fname = inner.split(":")[0]
@@ -318,7 +322,7 @@ class BrokenCitationResolverWorkflow(AgenticWorkflow):
                         colon_idx = citation.index(":", len("^["))
                         bracket_end = citation.rindex("]")
                         line_range = citation[colon_idx + 1 : bracket_end]
-                        new_citation: str | None = f"^[{matches[0]}:{line_range}]"
+                        new_citation = f"^[{matches[0]}:{line_range}]"
                     else:
                         new_citation = None   # no close match → remove
                 else:

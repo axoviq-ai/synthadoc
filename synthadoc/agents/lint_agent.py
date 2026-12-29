@@ -19,7 +19,9 @@ try:
 except ImportError:
     _LOUVAIN_AVAILABLE = False
 
-from synthadoc.core.source_names import with_url_suffix
+from synthadoc.core.source_names import (
+    URL_NAME_MAX, url_digest, url_sidecar_name, with_url_suffix,
+)
 from synthadoc.agents._base import BaseAgent
 from synthadoc.agents.citations import CITATION_RE as _CITATION_BODY_RE
 from synthadoc.agents.citations import MALFORMED_CITE_RE as _MALFORMED_CITE_RE
@@ -139,12 +141,12 @@ _YOUTUBE_ID_RE = re.compile(
     r"(?:youtube\.com/(?:watch\?v=|shorts/|live/|embed/|v/)|youtu\.be/)([A-Za-z0-9_-]{11})"
 )
 
-# Same character set allowed in sidecar filenames as _url_sidecar_name in ingest_agent.py.
+# Same character set allowed in sidecar filenames as url_sidecar_name.
 _URL_NAME_SAFE_RE = re.compile(r"[^A-Za-z0-9.\-]+")
 
 
 def _url_name_normalize(raw: str) -> str:
-    """Apply the same character filter as _url_sidecar_name in ingest_agent.py."""
+    """The older form of url_sidecar_name, which also collapsed runs of other characters."""
     return _URL_NAME_SAFE_RE.sub("-", raw).strip("-") or "url-source"
 
 
@@ -169,17 +171,39 @@ def _citation_source_names(file: str) -> set[str]:
     if yt:
         slug = re.sub(r"[^a-z0-9]+", "-", f"youtube-{yt.group(1)}".lower()).strip("-")
         return {slug}
+    return _url_names(file, URL_NAME_MAX) | _with_suffixes({url_sidecar_name(file)}, file)
+
+
+def _with_suffixes(names: set[str], url: str) -> set[str]:
+    """A URL whose name was already taken cites it with a hash of its address."""
+    return names | {with_url_suffix(name, url) for name in names}
+
+
+def _url_names(file: str, limit: int | None) -> set[str]:
+    """Names built from a URL's path, cut to *limit* characters when one is given."""
     bare = file.split("?")[0].rstrip("/")
     parts = [seg for seg in bare.split("/") if seg]
     segments = parts[2:] if len(parts) > 2 else parts[1:] if len(parts) > 1 else parts
     names: set[str] = set()
     if segments:
-        names.add(_url_name_normalize(segments[-1]))                              # old 1-segment form
+        names.add(_url_name_normalize(segments[-1])[:limit])                      # old 1-segment form
         if len(segments) >= 2:
-            names.add(_url_name_normalize(f"{segments[-2]}-{segments[-1]}"))     # new 2-segment form
-    names = names or {"url-source"}
-    # A URL whose name was already taken cites it with a hash of its address.
-    return names | {with_url_suffix(name, file) for name in names}
+            names.add(_url_name_normalize(f"{segments[-2]}-{segments[-1]}")[:limit])
+    return _with_suffixes(names or {"url-source"}, file)
+
+
+def _saved_name_for(cited: str, file: str, extracted_dir: Path) -> str | None:
+    """The name *file*'s text is saved under, when *cited* is its name written out in full.
+
+    Earlier versions of lint expected the full name, and the citation resolver wrote it.
+    """
+    if "://" not in file or _YOUTUBE_ID_RE.search(file) or cited not in _url_names(file, None):
+        return None
+    name = url_sidecar_name(file)
+    owner = extracted_dir / f"{Path(name).stem}.owner"
+    if owner.exists() and owner.read_text(encoding="utf-8") != url_digest(file):
+        return with_url_suffix(name, file)
+    return name
 
 
 def _check_page_citations(
@@ -209,7 +233,13 @@ def _check_page_citations(
             continue
 
         if filename not in source_basenames:
-            issues.append({"slug": slug, "citation": citation, "reason": "broken_ref"})
+            issue = {"slug": slug, "citation": citation, "reason": "broken_ref"}
+            for s in (page.sources or []):
+                saved = _saved_name_for(filename, s.file, Path(extracted_dir))
+                if saved:
+                    issue["suggested_citation"] = f"^[{saved}:{line_start}-{line_end}]"
+                    break
+            issues.append(issue)
             continue
 
         # Check line range against extracted .txt. Sidecars are always written as
@@ -261,7 +291,12 @@ def _fix_dangling_wikilinks(content: str, existing_slugs: set[str]) -> str:
             parts = inner.split("|", 1)
             slug_key = parts[0].strip().lower().replace(" ", "-")
             display = parts[1].strip() if len(parts) > 1 else parts[0].strip()
-            return display if slug_key not in existing_slugs else match.group(0)
+            if slug_key in existing_slugs:
+                return match.group(0)
+            if len(parts) == 1:
+                # A bare slug reads badly in prose; keep the hyphen in a range such as 2007-09.
+                display = re.sub(r"(?<!\d)-|-(?!\d)", " ", display)
+            return display
 
         line = _WIKILINK_RE.sub(_unlink, line)
         result.append(line)
@@ -406,6 +441,7 @@ def find_broken_citation_refs(
     Each dict in the list has:
       "citation" — the raw marker text, e.g. "^[bio.txt:5-12]"
       "reason"   — "broken_ref" | "malformed" | "out_of_range"
+      "suggested_citation" — only when the right marker is known for certain
 
     When *slugs* is omitted, all non-system pages are scanned.  Archived pages
     are excluded by default (*exclude_archived=True*) because the broken-citation
@@ -423,7 +459,7 @@ def find_broken_citation_refs(
         issues = _check_page_citations(slug, page, extracted_dir)
         if issues:
             # Strip the "slug" key — callers get it from the dict key
-            result[slug] = [{"citation": i["citation"], "reason": i["reason"]} for i in issues]
+            result[slug] = [{k: v for k, v in i.items() if k != "slug"} for i in issues]
     return result
 
 

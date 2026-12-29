@@ -104,13 +104,14 @@ SKILL_URL_BLOCKED = "ERR-SKILL-003"  # URL returned 403 (bot/paywall protection)
 SKILL_WEB_NO_KEY  = "ERR-SKILL-004"  # TAVILY_API_KEY not set for web search
 SKILL_URL_TLS     = "ERR-SKILL-005"  # TLS connection or certificate verification failed
 SKILL_NO_TRANSCRIPT = "ERR-SKILL-006"  # YouTube video has no transcript to return
+SKILL_URL_RATE_LIMITED = "ERR-SKILL-007"  # URL returned 429; the job waits and tries again
 
 
 # DomainBlockedException is defined in skills/base.py so the url skill stays
 # decoupled from synthadoc core. Re-exported here so all existing callers
 # (orchestrator, tests) continue to work unchanged.
 from synthadoc.skills.base import (  # noqa: F401
-    DomainBlockedException, TlsConnectionError, TranscriptUnavailableError,
+    DomainBlockedException, SiteRateLimited, TlsConnectionError, TranscriptUnavailableError,
 )
 
 # ── Provider ──────────────────────────────────────────────────────────────────

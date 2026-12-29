@@ -63,6 +63,19 @@ class Message:
     content: Union[str, list]  # list for vision: [{"type": "image", ...}, ...]
 
 
+class SiteRateLimited(Exception):
+    """Raised by UrlSkill when a site answers 429: it is fine to try again later.
+
+    It deliberately has no ``status_code``: Synthadoc reads that as the model
+    provider's rate limit.
+    """
+    def __init__(self, domain: str, url: str, retry_after: float | None = None) -> None:
+        self.domain = domain
+        self.url = url
+        self.retry_after = retry_after
+        super().__init__(f"[ERR-SKILL-007] Site asked to slow down (429): {domain}")
+
+
 class DomainBlockedException(Exception):
     """Raised by UrlSkill when a site returns a bot-blocking HTTP status.
 

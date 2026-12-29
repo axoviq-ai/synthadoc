@@ -26,6 +26,7 @@ from synthadoc.agents.skill_agent import SkillAgent
 from synthadoc.core.cache import CACHE_VERSION, CacheManager, make_cache_key
 from synthadoc.agents.source_refresh import content_digest, refresh_listing_pages
 from synthadoc.core.source_names import claim_name
+from synthadoc.core.source_names import url_sidecar_name as _url_sidecar_name
 from synthadoc.core.source_guard import REFUSAL as _PROTECTED_REFUSAL, is_protected_source
 from synthadoc.core.url_policy import url_policy_from_config
 from synthadoc.providers.base import LLMProvider, Message
@@ -84,8 +85,9 @@ _DECISION_PROMPT = (
     "Return ONLY valid JSON - no markdown fences, no explanation.\n\n"
     "First write a 'reasoning' field explaining your decision, then set 'action'.\n\n"
     "WIKILINKS: Whenever you write page content (update_content or page_content), cross-reference\n"
-    "related topics using [[slug]] notation where slug matches a page listed below.\n"
-    "Example: 'Turing worked at [[bletchley-park]] on the [[enigma]] cipher.'\n"
+    "related topics using [[slug|Title]] notation: slug matches a page listed below, and Title is\n"
+    "the words the sentence should read with.\n"
+    "Example: 'Turing worked at [[bletchley-park|Bletchley Park]] on the [[enigma|Enigma]] cipher.'\n"
     "Only link to pages that actually exist in the wiki (slugs shown below).\n\n"
     "Decision rules (apply in this order):\n\n"
     "RULE 1 — FLAG: If the new source DISPUTES or ARGUES AGAINST a factual claim in an existing page,\n"
@@ -101,7 +103,7 @@ _DECISION_PROMPT = (
     "RULE 2 — UPDATE: If the source adds new information about a subject ALREADY covered by an existing page,\n"
     "and there is no factual dispute, use action='update'.\n"
     "-> action='update', target=slug of page to extend,\n"
-    "   update_content=new ## section(s) to append (use [[slug]] links to related pages)\n"
+    "   update_content=new ## section(s) to append (use [[slug|Title]] links to related pages)\n"
     "   HEADINGS: each page below lists its existing ## sections. If the new information belongs\n"
     "   to one of them, start that part with the SAME heading, copied exactly — it is merged into\n"
     "   the existing section. Only write a new heading for a sub-topic the page does not cover.\n"
@@ -117,7 +119,7 @@ _DECISION_PROMPT = (
     "-> action='create', new_slug='company-name', NOT action='update' on a market analysis page.\n\n"
     "RULE 3 — CREATE: ONLY if the source covers a subject not in any existing page.\n"
     "-> action='create', new_slug=meaningful_topic_slug (e.g. 'history-of-computing', NOT 'watch' or URL path segments),\n"
-    "   page_content=full synthesized Markdown body (# Title + paragraphs with [[slug]] links)\n\n"
+    "   page_content=full synthesized Markdown body (# Title + paragraphs with [[slug|Title]] links)\n\n"
     'Return: {{"reasoning":"...","action":"...","target":"","new_slug":"","update_content":"","page_content":""}}\n\n'
     "Existing wiki pages (top matches):\n{pages}\n\n"
     "New source:\n{source_text}\n\n"
@@ -390,27 +392,6 @@ def _slugify(title: str) -> str:
     # Fallback: if title was entirely symbols with no slug-able chars, use a content hash.
     # Non-security use (filename collision avoidance only) — md5 is fine here.
     return slug or "page-" + hashlib.md5(title.encode()).hexdigest()[:8]  # security-scan: allow
-
-
-def _url_sidecar_name(url: str) -> str:
-    """Derive a collision-resistant sidecar name from a URL.
-
-    Uses the last two non-empty path segments joined with '-' so that URLs
-    sharing the same terminal segment (e.g. /profile/dennis-ritchie vs
-    /biography/dennis-ritchie) get distinct sidecar files and citation names.
-    Single-segment paths fall back to that segment alone.
-    """
-    bare = url.split("?")[0].rstrip("/")
-    parts = [seg for seg in bare.split("/") if seg]
-    # parts[0] = "https:", parts[1] = domain — skip both
-    segments = parts[2:] if len(parts) > 2 else parts[1:] if len(parts) > 1 else parts
-    if len(segments) >= 2:
-        name = f"{segments[-2]}-{segments[-1]}"
-    elif segments:
-        name = segments[-1]
-    else:
-        name = "url-source"
-    return re.sub(r"[^A-Za-z0-9.\-]", "-", name).strip("-")[:80] or "url-source"
 
 
 def _strip_leading_frontmatter(content: str) -> str:

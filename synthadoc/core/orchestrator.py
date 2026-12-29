@@ -10,7 +10,7 @@ import logging
 
 from synthadoc.config import Config, load_config
 from synthadoc.utils import atomic_write_text
-from synthadoc.errors import DomainBlockedException
+from synthadoc.errors import DomainBlockedException, SiteRateLimited
 from synthadoc.security.redact import source_url_warnings
 from synthadoc.security.ssrf import ResponseTooLarge, SsrfBlocked
 from synthadoc.core.cache import CacheManager
@@ -99,6 +99,10 @@ def _make_query_provider(cfg: Config, timeout_seconds: int):
     min_timeout = timeout_seconds + 30 if timeout_seconds > 0 else None
     return make_provider("query", cfg, min_timeout=min_timeout)
 
+
+# A website's 429: the wait without a Retry-After, and the longest one honoured.
+_SITE_WAIT_SECONDS = 60
+_SITE_WAIT_LIMIT = 3600
 
 class Orchestrator:
     def __init__(self, wiki_root: Path, config: Optional[Config] = None) -> None:
@@ -272,7 +276,7 @@ class Orchestrator:
                 )
                 return
 
-        # Guard: skip URLs whose domain was previously auto-blocked (e.g. HTTP 401/403/429).
+        # Guard: skip URLs whose domain was previously auto-blocked (e.g. HTTP 401/403).
         # Covers every ingest entry point: CLI, WebUI, Obsidian, and resolver tool calls.
         # To re-enable a domain, remove it from .synthadoc/blocked_domains.json.
         if source.startswith(("http://", "https://")):
@@ -457,6 +461,11 @@ class Orchestrator:
                 await self._queue.fail_permanent(job_id, str(e))
                 # Do NOT raise: letting the worker continue drains the pending
                 # queue quickly rather than looping every 60 s.
+            elif isinstance(e, SiteRateLimited):
+                # The website, not the model: count the attempt and leave the queue moving.
+                wait = int(min(max(e.retry_after or _SITE_WAIT_SECONDS, 1), _SITE_WAIT_LIMIT))
+                logging.getLogger(__name__).warning("%s — job %s waits %ss", e, job_id, wait)
+                await self._queue.fail(job_id, str(e), min_delay=wait)
             elif _status == 429:
                 # Per-minute rate limit — requeue without burning a retry; worker will sleep
                 logging.getLogger(__name__).warning(

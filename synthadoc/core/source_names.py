@@ -8,7 +8,30 @@ first keeps it; another gets the name with a short hash of its address.
 from __future__ import annotations
 
 import hashlib
+import re
 from pathlib import Path
+
+# A saved name is cut to this length (before any suffix), to stay within filesystem limits.
+URL_NAME_MAX = 80
+
+
+def url_sidecar_name(url: str) -> str:
+    """The name a URL's extracted text is saved and cited under.
+
+    Built from the last two non-empty path segments, so that URLs sharing the same terminal
+    segment (/profile/dennis-ritchie and /biography/dennis-ritchie) stay apart.
+    """
+    bare = url.split("?")[0].rstrip("/")
+    parts = [seg for seg in bare.split("/") if seg]
+    # parts[0] = "https:", parts[1] = domain: skip both
+    segments = parts[2:] if len(parts) > 2 else parts[1:] if len(parts) > 1 else parts
+    if len(segments) >= 2:
+        name = f"{segments[-2]}-{segments[-1]}"
+    elif segments:
+        name = segments[-1]
+    else:
+        name = "url-source"
+    return re.sub(r"[^A-Za-z0-9.\-]", "-", name).strip("-")[:URL_NAME_MAX] or "url-source"
 
 
 def url_digest(url: str) -> str:

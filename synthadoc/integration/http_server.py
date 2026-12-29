@@ -2189,9 +2189,13 @@ def create_app(wiki_root: Path, max_body_bytes: int = _MAX_BODY_BYTES, enable_mc
             if is_protected_source(Path(real_p), wiki_root):
                 raise HTTPException(status_code=403, detail=PROTECTED_REFUSAL)
             source_arg = real_p
-        from synthadoc.errors import TlsConnectionError, TranscriptUnavailableError
+        from synthadoc.errors import (SiteRateLimited, TlsConnectionError,
+                                      TranscriptUnavailableError)
         try:
             extracted = await skill.extract(source_arg)
+        except SiteRateLimited as exc:
+            wait = str(int(exc.retry_after or 60))
+            raise HTTPException(status_code=429, detail=str(exc), headers={"Retry-After": wait})
         except TlsConnectionError as exc:
             raise HTTPException(status_code=502, detail=str(exc))
         except TranscriptUnavailableError as exc:

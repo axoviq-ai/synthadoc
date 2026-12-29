@@ -2185,3 +2185,18 @@ def test_retract_apply_masks_staged_candidate(tmp_wiki):
     assert secret not in (cand_dir / "staged.md").read_text(encoding="utf-8")
     assert secret in (wiki_dir / "staged.md").read_text(encoding="utf-8")
     assert bad.status_code == 404
+
+
+def test_analyse_endpoint_passes_on_a_sites_rate_limit(tmp_wiki):
+    from synthadoc.integration.http_server import create_app
+    from synthadoc.errors import SiteRateLimited
+
+    error = SiteRateLimited("busy.example", "https://busy.example/p", 90)
+    app = create_app(wiki_root=tmp_wiki)
+    with patch("synthadoc.agents.skill_agent.SkillAgent.extract", new=AsyncMock(side_effect=error)), \
+         patch("synthadoc.providers.make_provider", return_value=AsyncMock()):
+        with TestClient(app) as client:
+            resp = client.post("/analyse", json={"source": "https://busy.example/p"})
+
+    assert resp.status_code == 429
+    assert resp.headers["retry-after"] == "90" and "busy.example" in resp.json()["detail"]

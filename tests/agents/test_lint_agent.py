@@ -376,7 +376,8 @@ def test_fix_dangling_wikilinks_unlinks_inline():
     content = "As described in [[gone-page]], and also in [[real-page]]."
     result = _fix_dangling_wikilinks(content, existing)
     assert "[[gone-page]]" not in result
-    assert "gone-page" in result          # display text kept
+    assert "gone page" in result          # readable words, not the slug
+    assert "gone-page" not in result
     assert "[[real-page]]" in result      # existing link untouched
 
 
@@ -387,6 +388,12 @@ def test_fix_dangling_wikilinks_aliased_inline():
     result = _fix_dangling_wikilinks(content, existing)
     assert "[[deleted|Old Name]]" not in result
     assert "Old Name" in result
+
+
+def test_an_untitled_dangling_link_reads_as_words_and_keeps_number_ranges():
+    content = "The [[bank-of-canada]] acted in the [[2007-09-financial-crisis]]; see [[Alan Turing]]."
+    assert _fix_dangling_wikilinks(content, set()) == (
+        "The bank of canada acted in the 2007-09 financial crisis; see Alan Turing.")
 
 
 @pytest.mark.asyncio
@@ -1122,7 +1129,7 @@ async def test_cascade_archive_removes_inline_link(tmp_path):
     assert "cpu-design" in affected
     updated = store.read_page("cpu-design")
     assert "[[silicon-transistors]]" not in updated.content # type: ignore
-    assert "silicon-transistors" in updated.content  # type: ignore # display text preserved
+    assert "silicon transistors" in updated.content  # type: ignore # display text preserved
 
 
 @pytest.mark.asyncio

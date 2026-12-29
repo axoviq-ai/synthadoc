@@ -1,0 +1,43 @@
+# synthadoc-sdk, on its own so that a failure here does not stop the synthadoc or Docker release.
+# PyPI trusted publishing names this file: renaming it needs a change on PyPI too.
+name: Publish synthadoc-sdk to PyPI
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install build
+      - run: python -m build sdk/python --outdir dist
+      - name: Fail if the version is not the release tag
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          test -f "dist/synthadoc_sdk-${TAG#v}-py3-none-any.whl"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sdk-dist
+          path: dist/
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write   # required for OIDC trusted publishing
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: sdk-dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@release/v1
