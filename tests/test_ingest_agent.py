@@ -248,7 +248,7 @@ async def test_sanitizer_strips_injection_from_source(tmp_path, mock_provider, c
 async def test_sanitizer_warning_logged_at_warn_level(tmp_path, mock_provider, caplog):
     """Bidi override characters trigger a WARNING-level log entry."""
     source = tmp_path / "bidi.txt"
-    source.write_text("normal‮text", encoding="utf-8")
+    source.write_text("normal\u202etext", encoding="utf-8")
     agent = make_ingest_agent(tmp_path, mock_provider)
     with caplog.at_level("WARNING"):
         await agent.run(str(source))

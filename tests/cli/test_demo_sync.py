@@ -47,7 +47,7 @@ def test_extract_frontmatter_block_no_frontmatter():
 
 
 def test_strip_bom_removes_bom():
-    assert _strip_bom("﻿---\ntitle: T\n") == "---\ntitle: T\n"
+    assert _strip_bom("\ufeff---\ntitle: T\n") == "---\ntitle: T\n"
 
 
 def test_strip_bom_no_bom_unchanged():
@@ -55,16 +55,16 @@ def test_strip_bom_no_bom_unchanged():
 
 
 def test_extract_frontmatter_block_handles_bom():
-    text = "﻿---\ntitle: Test\nstatus: active\n---\n\n# Body\n"
+    text = "\ufeff---\ntitle: Test\nstatus: active\n---\n\n# Body\n"
     fm = _extract_frontmatter_block(text)
     assert fm == "\ntitle: Test\nstatus: active\n"
 
 
 def test_extract_body_handles_bom():
-    text = "﻿---\ntitle: Test\n---\n\n# Body\n"
+    text = "\ufeff---\ntitle: Test\n---\n\n# Body\n"
     body = _extract_body(text)
     assert "# Body" in body
-    assert "﻿" not in body
+    assert "\ufeff" not in body
 
 
 def test_inject_type_if_missing_handles_bom_in_template(tmp_path):
