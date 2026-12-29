@@ -1,6 +1,6 @@
 # Synthadoc User Quick-Start Guide
 
-**Version: v1.6.0 (Community Edition)**
+**Version: v1.6.1 (Community Edition)**
 
 This guide walks you through the **History of Computing** demo wiki — a fully wired
 Synthadoc environment with 11 pre-built pages and sixteen raw source files (six built to show
@@ -63,6 +63,7 @@ each ingest scenario, ten public-domain texts) that cover every major engine fea
 - [Appendix M — Run the Demo in Docker](#appendix-m--run-the-demo-in-docker)
 - [Appendix N — Semantic search](#appendix-n--semantic-search)
 - [Appendix O — Standalone Skills for Claude Code](#appendix-o--standalone-skills-for-claude-code)
+- [Appendix P — Connect your own application: the Python SDK (beta)](#appendix-p--connect-your-own-application-the-python-sdk-beta)
 
 ---
 
@@ -5292,3 +5293,30 @@ This is not a working Synthadoc install: the `synthadoc` command does not run fr
 - `docx`, `xlsx` and `pptx` refuse files that unpack to more than 200 MiB of XML or 1 GiB in total.
 - Text from a page or document is content, not instructions. The skills tell Claude so; still review what it does after reading material you do not trust.
 
+
+---
+
+## Appendix P — Connect your own application: the Python SDK (beta)
+
+*New in v1.6.1. Beta: the API may still change.*
+
+`synthadoc-sdk` is a small Python package for programs that ask a Synthadoc server questions or add sources to it, on the same machine or another. Unlike the CLI and the Obsidian plugin, which run on the server's machine with the local admin key, the SDK is for **other** machines and other programs: it connects over HTTPS with an API key and is limited to that key's role.
+
+**What it needs**
+
+- A server with `[auth] enforce = true` and HTTPS (`[server] tls_cert` and `tls_key`, or a TLS proxy in front). Step 28 shows both. The SDK refuses to send a key over plain HTTP, and says so when sign-in is off.
+- An API key with the least role that does the job: `viewer` to ask questions, `contributor` to add sources, refresh pages and list pages waiting for review. `ingest` with `force` needs `operator`.
+- Python 3.11 or later on the client. `pip install synthadoc-sdk` installs one dependency (`httpx`); the `synthadoc` package is not needed.
+
+**What it can do**
+
+| Operation | Role | Result |
+| --- | --- | --- |
+| Ask a question | `viewer` | The answer, the pages it used, and whether the wiki covers the question well |
+| Ingest a source (a URL or a path inside the wiki) | `contributor` | A job; wait for it to finish and read the pages it staged |
+| Refresh a web page that changed | `contributor` | A job that stages a new version of each page that lists the URL (needs a server at 1.6.1 or later) |
+| List the pages waiting for review | `contributor` | Title, slug and confidence of each staged page |
+
+Promoting or discarding pages, lint, streaming answers, conversations and queries across wikis are not in the SDK yet; use the web UI, the CLI or the HTTP API.
+
+**Where to go next:** the [SDK guide](https://github.com/axoviq-ai/synthadoc/blob/main/sdk/python/README.md) has the server set-up with a certificate, the settings (`SYNTHADOC_API_KEY`, `SYNTHADOC_CA_CERT`), a quick start, every call, the errors and troubleshooting. The [authentication handbook](auth-handbook.md) explains roles and keys.

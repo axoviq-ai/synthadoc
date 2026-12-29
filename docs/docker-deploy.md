@@ -583,6 +583,8 @@ docker exec history-of-computing synthadoc user list
 docker exec history-of-computing synthadoc key list
 ```
 
+A program on another machine, such as a pipeline using the [Python SDK](../sdk/python/README.md) (beta, `pip install synthadoc-sdk`), connects to the published HTTPS port with one of these keys; the server must have sign-in and HTTPS on (Step 6), and the certificate must list the address the program uses.
+
 Turning enforcement on, where the keys live (`/state`) and the roles are in the [authentication handbook](auth-handbook.md#8-docker-and-host-differences); the same steps on a host are in [Step 28 of the quick start](user-quick-start-guide.md#step-28--share-the-wiki-sign-in-roles-and-https).
 
 ### Monitoring and audit
@@ -757,19 +759,19 @@ ignores it with a warning).
 
 **Windows:**
 ```bat
-docker pull chenp/synthadoc:1.6.0
-docker run -d --name history-of-computing -v "%USERPROFILE%\wikis\history-of-computing:/wiki" -p 127.0.0.1:7070:7070 --env-file "%USERPROFILE%\wikis\.env" chenp/synthadoc:1.6.0
+docker pull chenp/synthadoc:1.6.1
+docker run -d --name history-of-computing -v "%USERPROFILE%\wikis\history-of-computing:/wiki" -p 127.0.0.1:7070:7070 --env-file "%USERPROFILE%\wikis\.env" chenp/synthadoc:1.6.1
 ```
 
 **Linux / macOS:**
 ```bash
-docker pull chenp/synthadoc:1.6.0
+docker pull chenp/synthadoc:1.6.1
 docker run -d \
   --name history-of-computing \
   -v ~/wikis/history-of-computing:/wiki \
   -p 127.0.0.1:7070:7070 \
   --env-file ~/wikis/.env \
-  chenp/synthadoc:1.6.0
+  chenp/synthadoc:1.6.1
 ```
 
 ### Viewing logs

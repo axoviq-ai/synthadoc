@@ -14,7 +14,7 @@
       '-+###############+-'
 
        S Y N T H A D O C
-    Community Edition  v1.6.0
+    Community Edition  v1.6.1
   ────────────────────────────────
   Domain-agnostic LLM wiki engine
 ```
@@ -33,10 +33,10 @@
 <a href="https://github.com/axoviq-ai/synthadoc/blob/main/docs/user-quick-start-guide.md#agentic-workflows"><img src="https://img.shields.io/badge/Maintenance%20workflows-9-green" alt="Maintenance workflows"/></a>
 <a href="https://hub.docker.com/r/chenp/synthadoc"><img src="https://img.shields.io/docker/pulls/chenp/synthadoc?label=Docker+pulls" alt="Docker pulls"/></a>
 <a href="https://pepy.tech/projects/synthadoc"><img src="https://static.pepy.tech/personalized-badge/synthadoc?period=total&units=INTERNATIONAL_SYSTEM&left_color=BLACK&right_color=GREEN&left_text=PyPI+downloads" alt="PyPI downloads"/></a>
-<a href="https://github.com/axoviq-ai/synthadoc"><img src="https://img.shields.io/badge/Community%20Edition-v1.6.0-brightgreen.svg" alt="Version"/></a>
+<a href="https://github.com/axoviq-ai/synthadoc"><img src="https://img.shields.io/badge/Community%20Edition-v1.6.1-brightgreen.svg" alt="Version"/></a>
 </p>
 
-**Document version: v1.6.0**
+**Document version: v1.6.1**
 
 **An LLM wiki you can trust and operate: compiled at ingest, cited to the source line, governed by an audit trail and spend limits, and kept accurate by agentic maintenance. Built for solo users and enterprises alike.**
 
@@ -99,6 +99,25 @@ synthadoc key create --name ci-ingest --role contributor --expires 90d -w my-wik
 
 Start with the [authentication handbook](https://github.com/axoviq-ai/synthadoc/blob/main/docs/auth-handbook.md) (concepts, roles, setup in order, TLS, Docker, operating it, upgrading from 1.5.x), then the [threat model](https://github.com/axoviq-ai/synthadoc/blob/main/docs/auth-threat-model.md) for what it protects against and the limits we accept. For containers, see [Docker deployment](https://github.com/axoviq-ai/synthadoc/blob/main/docs/docker-deploy.md).
 
+<a name="python-sdk"></a>
+
+## Connect Your Own Application: Python SDK (beta)
+
+**New in v1.6.1, beta.** `synthadoc-sdk` is a small Python package that lets your own program ask a Synthadoc server questions and add sources to it, from the same machine or any other, without the CLI, the web UI or the `synthadoc` package. It talks to the server over HTTPS with an API key, so the server needs sign-in and HTTPS turned on ([sharing a wiki](#share-it-with-your-team)). The API may still change.
+
+| Your application | What it does with the wiki |
+| --- | --- |
+| **A help desk or chat assistant** | Answers staff questions from the wiki and shows which pages it used (a *viewer* key) |
+| **A publisher or release pipeline** | Sends a website's pages or each published document into the wiki, and waits for the job (a *contributor* key) |
+| **A nightly job** | Picks up web pages that changed since they were ingested, and stages the new versions for review |
+| **A review reminder** | Tells reviewers when pages are waiting |
+
+```bash
+pip install synthadoc-sdk
+```
+
+The SDK has the same version number as the Synthadoc release it came with. It needs Python 3.11 or later and installs one dependency, `httpx`. See the [SDK guide](https://github.com/axoviq-ai/synthadoc/blob/main/sdk/python/README.md) for setting up the server, the API key and certificate, and every call.
+
 ---
 
 <table>
@@ -132,6 +151,7 @@ Start with the [authentication handbook](https://github.com/axoviq-ai/synthadoc/
 ## Table of Contents
 
 - [Share It with Your Team](#share-it-with-your-team)
+- [Connect Your Own Application: Python SDK (beta)](#python-sdk)
 - [Who Is It For?](#who-is-it-for)
 - [Inspiration and Vision](#inspiration-and-vision)
 - [Problems Addressed](#problems-addressed)
@@ -602,7 +622,7 @@ The guide covers:
 27. Scan and retract sensitive data — dry-run to surface API keys, emails, SSNs, credit cards, and custom patterns; apply redactions with a single confirmation; incremental `--changed-only` mode for recurring runs; audit trail records pattern names only (never the values)
 28. Share the wiki — sign-in with four roles, API keys, review before publication, and HTTPS, for a team or a hosted wiki; leave it off and a solo wiki stays local-first
 
-The appendices cover backup and restore (J), switching LLM providers (C), connecting Claude through MCP (I), cross-wiki queries (L), running the demo in Docker (M), semantic search (N) and the standalone skills (O).
+The appendices cover backup and restore (J), switching LLM providers (C), connecting Claude through MCP (I), cross-wiki queries (L), running the demo in Docker (M), semantic search (N), the standalone skills (O) and the Python SDK (P).
 
 ---
 
