@@ -2032,7 +2032,7 @@ A promoted candidate stays a `draft` page — excluded from queries and the know
 
 ### Refresh a source that changed
 
-When a web page you ingested changes, refresh it instead of forcing it:
+Suppose you ingested `https://example.com/rates` and the site has since changed its rates. Ingesting the URL again would add the new text and keep the old, so the page would hold both. Refresh rebuilds the pages that came from the URL instead, and puts the new versions in the Review tab. The old pages stay live until someone promotes the update:
 
 ```bash
 synthadoc ingest https://example.com/rates --refresh
