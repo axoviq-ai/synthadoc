@@ -62,6 +62,23 @@ def test_every_requirement_has_a_version_bound(name):
         assert re.search(r"(>=|==|~=|<=|<|>)", line), f"{name}: `{line}` has no version bound"
 
 
+def test_youtube_floor_has_the_instance_fetch_call():
+    """The skill calls `YouTubeTranscriptApi().fetch(...)`, which first appeared in 1.0.
+    0.6.x only has the class method `get_transcript`, so a lower floor lets pip install a
+    version on which the skill stops with an AttributeError."""
+    pyproject = (SKILLS.parents[1] / "pyproject.toml").read_text(encoding="utf-8")
+    sources = {
+        "requirements.txt": "\n".join(_requirement_lines("youtube")),
+        "pyproject.toml": "\n".join(re.findall(r'"(youtube-transcript-api[^"]*)"', pyproject)),
+        "SKILL.md": (SKILLS / "youtube" / "SKILL.md").read_text(encoding="utf-8"),
+    }
+    for where, text in sources.items():
+        floors = re.findall(r"youtube-transcript-api>=([\d.]+)", text)
+        assert floors, f"{where}: no floor for youtube-transcript-api"
+        assert all(tuple(int(x) for x in f.split(".")) >= (1, 0) for f in floors), \
+            f"{where}: floor {floors} is below 1.0, which has no `fetch`"
+
+
 @pytest.mark.parametrize("name", NAMES)
 def test_the_install_line_in_skill_md_matches_requirements_txt(name):
     body = (SKILLS / name / "SKILL.md").read_text(encoding="utf-8")
