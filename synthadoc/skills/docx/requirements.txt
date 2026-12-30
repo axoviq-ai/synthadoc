@@ -1,1 +1,1 @@
-python-docx
+python-docx>=1.1

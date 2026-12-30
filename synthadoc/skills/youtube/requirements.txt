@@ -1,2 +1,2 @@
-youtube-transcript-api
+youtube-transcript-api>=1.0
 # httpx is optional — used only for video title lookup; skill works without it

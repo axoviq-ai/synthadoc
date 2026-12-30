@@ -13,6 +13,7 @@ triggers:
   intents: []
 requires:
   - youtube-transcript-api
+compatibility: "Python 3.11 or later. Needs network access to youtube.com, for the transcript and for the video title. Needs youtube-transcript-api; httpx is optional."
 author: axoviq.com
 license: AGPL-3.0-or-later
 ---
@@ -39,7 +40,7 @@ Only on `ModuleNotFoundError`, install and run it again:
 
 ```bash
 python -m pip install --no-deps synthadoc
-python -m pip install youtube-transcript-api
+python -m pip install "youtube-transcript-api>=1.0"
 ```
 
 If it still fails, say why, and do not extract it another way unless the user asks.

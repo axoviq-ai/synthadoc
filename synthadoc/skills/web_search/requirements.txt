@@ -1,1 +1,1 @@
-tavily-python
+tavily-python>=0.5
