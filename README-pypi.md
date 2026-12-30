@@ -116,7 +116,7 @@ People use it for things like these:
 pip install synthadoc-sdk
 ```
 
-It needs Python 3.11 or later and installs one dependency, `httpx`. Its version is always the version of the Synthadoc release it came with. See the [SDK guide](https://github.com/axoviq-ai/synthadoc/blob/main/sdk/python/README.md) for the server setup, the key and certificate, and every call.
+It is not a replacement for the MCP server. MCP is for an AI assistant that chooses tools and writes its own answer; the SDK is for your own code, which calls the wiki directly, waits for jobs, and gets a finished answer with its citations. It needs Python 3.11 or later and installs one dependency, `httpx`. Its version is always the version of the Synthadoc release it came with. See the [SDK guide](https://github.com/axoviq-ai/synthadoc/blob/main/sdk/python/README.md) for the server setup, the key and certificate, and every call.
 
 ---
 
@@ -150,8 +150,6 @@ It needs Python 3.11 or later and installs one dependency, `httpx`. Its version 
 
 ## Table of Contents
 
-- [Share It with Your Team](#share-it-with-your-team)
-- [Connect Your Own Application: Python SDK (beta)](#python-sdk)
 - [Who Is It For?](#who-is-it-for)
 - [Inspiration and Vision](#inspiration-and-vision)
 - [Problems Addressed](#problems-addressed)

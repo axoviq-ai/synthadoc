@@ -2032,7 +2032,7 @@ A promoted candidate stays a `draft` page — excluded from queries and the know
 
 ### Refresh a source that changed
 
-When a web page you ingested changes, refresh it instead of forcing it:
+Suppose you ingested `https://example.com/rates` and the site has since changed its rates. Ingesting the URL again would add the new text and keep the old, so the page would hold both. Refresh rebuilds the pages that came from the URL instead, and puts the new versions in the Review tab. The old pages stay live until someone promotes the update:
 
 ```bash
 synthadoc ingest https://example.com/rates --refresh
@@ -5301,6 +5301,8 @@ This is not a working Synthadoc install: the `synthadoc` command does not run fr
 *New in v1.6.1. This is a beta, so the API may still change.*
 
 `synthadoc-sdk` is a small Python package for programs that ask a Synthadoc server questions or add sources to it. The CLI and the Obsidian plugin run on the server's own machine and use the local admin key. The SDK is for other machines and other programs: it connects over HTTPS with an API key and can do only what that key's role allows.
+
+**SDK or MCP?** MCP ([Appendix I](#appendix-i--connect-claude-via-mcp)) is for an AI assistant that picks tools and writes its own answer from what they return. The SDK is for your own code. `query` gives back a finished answer from the wiki's model, with the pages it used. `ingest` and `refresh` return a job you can wait for. MCP has no refresh option and can't list pages awaiting review.
 
 **What you need**
 
