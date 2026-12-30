@@ -7,7 +7,7 @@ from synthadoc_sdk.errors import (ApiError, AuthNotEnabled, ConfigurationError, 
                                   ServerTooOld, SynthadocError)
 from synthadoc_sdk.models import Access, Answer, Job, JobStatus, ReviewPage
 
-__version__ = "1.6.0"
+__version__ = "1.6.1"
 
 __all__ = ["Access", "Answer", "ApiError", "AuthNotEnabled", "ConfigurationError", "ConnectionFailed",
            "Job", "JobStatus", "JobTimeout", "KeyRejected", "PermissionDenied", "ReviewPage",

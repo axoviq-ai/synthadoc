@@ -1,6 +1,6 @@
 # Synthadoc — Design Document
 
-**Version:** 1.6.0
+**Version:** 1.6.1
 **Audience:** Product users who want to understand how the system works; developers adding features, skills, and plugins.
 
 **Document owners:** Paul Chen, William Johnason
@@ -1202,11 +1202,26 @@ The HTTP server runs a background task that polls `jobs.db` every 2 seconds and 
 
 ---
 
+### Client SDK (v1.6.1, beta)
+
+`synthadoc-sdk` (`sdk/python/`) is a separate PyPI package that is versioned with the release. It is for programs on other machines. It depends only on `httpx` (Python 3.11 or later) and does not import the `synthadoc` package; CI installs it alone to check that. It is a thin client over the public HTTP API with an API key. It has no CLI, no admin listener and no local admin key.
+
+- **Transport.** HTTPS only. An address that isn't `https://` raises `ConfigurationError` before anything is sent, so a key can't cross the network in the clear. A self-signed or private-authority certificate is trusted explicitly with `ca_cert` or `SYNTHADOC_CA_CERT`. The client never turns verification off.
+- **First call.** The client asks `GET /auth/me` whether sign-in is on and what the key may do, keeps the answer, and checks the scope before each call so the error message is clear. If sign-in is off it raises `AuthNotEnabled`. The server enforces everything regardless.
+- **Calls.** `query` is `POST /query` (scope `read`). `ingest` and `refresh` are `POST /jobs/ingest` (scope `write`; `force` needs `operate`). `job` and `wait` read `GET /jobs/{id}`, and `wait` polls it. `pages_awaiting_review` is `GET /candidates`. `ingest` and `refresh` retry up to five times when the job queue is full. A query is never retried, because that would spend model calls again.
+- **Server version.** `refresh` needs a server that understands the `refresh` flag, which is 1.6.1. The client reads the version once from `GET /status` and raises `ServerTooOld` if it is older.
+- **Threads.** Use one client per thread and one per wiki server. There is no `async` client yet.
+- **Release.** `.github/workflows/publish-client.yml` builds the package and publishes it to PyPI with trusted publishing when a GitHub release is published. It is a separate workflow so that a failure there doesn't stop the `synthadoc` or Docker release, and it fails the build if the wheel's version isn't the release tag.
+
+Not in the SDK yet: promote and discard, lint and scaffold, streaming answers, sessions, cross-wiki queries and an `async` client.
+
+---
+
 ## 8. Obsidian Plugin
 
 **Package:** `synthadoc-obsidian` (TypeScript)
 **Location:** `obsidian-plugin/` in the repo
-**Version:** 1.6.0 (tracks the main project version)
+**Version:** 1.6.1 (tracks the main project version)
 
 Each vault configures its server URL in plugin settings (default `http://localhost:7070`).
 
@@ -5200,6 +5215,20 @@ Pull the new image and re-create the container; wiki data lives on the host (for
 ---
 
 ## Appendix A — Release Feature Index
+
+### v1.6.1
+
+**Main features: a Python client SDK (beta), and refreshing web pages that changed.** The rest is fixes to ingest, routing, lint and URL fetching.
+
+- **`synthadoc-sdk` (beta)** — a separate PyPI package, versioned with the release, for programs on other machines. It has `query`, `ingest`, `refresh`, `job`/`wait` and `pages_awaiting_review`, connects over HTTPS with an API key, and needs sign-in and HTTPS on the server. Its only dependency is `httpx`. A GitHub release publishes it to PyPI from its own workflow. See [Client SDK](#client-sdk-v161-beta).
+- **Refresh a changed URL** — `synthadoc ingest <url> --refresh`, `{"refresh": true}` on `POST /jobs/ingest`, and `refresh <url>` in chat stage a new version of every page that lists the URL, whatever the staging policy. Unchanged content is skipped, and the job result lists the sentences each new version no longer has. It needs scope `write` and can't be combined with `--force`.
+- **`--force` needs `operate`** — a forced ingest and `synthadoc_write_page` over MCP publish without review, so they now need the scope that promoting needs. Ordinary ingest and `synthadoc_ingest` are unchanged.
+- **Ingest** — a second source staged under the same slug joins the waiting candidate instead of replacing it. Two URLs with the same path keep separate source text. `retract` finds the saved text of URL sources, and held text paths stay inside their folder.
+- **Routing** — pages promoted from review get a `ROUTING.md` branch, as ingested pages do. The branch is read from a longer model reply, and `routing validate` reports new pages that have none.
+- **Lint and citations** — a link to a missing page leaves readable words instead of a slug. Long URL source names are checked the way ingest writes them, so correct citations are no longer reported broken.
+- **URL fetch** — the fetcher identifies itself as Synthadoc, and waits for a site's `Retry-After` on a 429 instead of re-queuing the job without counting the attempt.
+- **Chat** — yes/no options from the model are read by what they say, so `"force": "false"` no longer forces.
+- **Docker** — the image doesn't change. Pin `chenp/synthadoc:1.6.1`. A restored wiki that had sign-in on needs its state volume and the same HTTPS or plain-HTTP setting to start, which the Docker guide now says.
 
 ### v1.6.0
 

@@ -11,6 +11,9 @@ Updates:
     obsidian-plugin/package.json
     README.md                            ← ASCII art header, version badge, document version
     sdk/python/src/synthadoc_sdk/__init__.py  ← synthadoc-sdk version
+    obsidian-plugin/package-lock.json    ← the plugin's own two version fields
+    docs/design.md                       ← the plugin section's version line as well
+    docs/docker-deploy.md                ← the pinned image tag in the update examples
 
 The Python package version (synthadoc/__init__.py) reads VERSION at runtime,
 so no edit is needed there. pyproject.toml uses dynamic versioning from __init__.py.
@@ -110,8 +113,36 @@ def main() -> None:
         f'__version__ = "{new_version}"',
     )
 
+    # 7. The plugin's lock file carries its version twice (root and the package entry)
+    lock = ROOT / "obsidian-plugin" / "package-lock.json"
+    text = lock.read_text(encoding="utf-8")
+    patched = text.replace(f'"version": "{old_version}"', f'"version": "{new_version}"', 2)
+    if patched == text:
+        print(f"  WARNING: no version fields changed in {lock.relative_to(ROOT)}")
+    else:
+        lock.write_text(patched, encoding="utf-8")
+        print(f"  updated {lock.relative_to(ROOT)}")
+
+    # 8. Design document, plugin section: "Version: x (tracks the main project version)"
+    _patch_text(
+        ROOT / "docs" / "design.md",
+        f"**Version:** {old_version} (tracks the main project version)",
+        f"**Version:** {new_version} (tracks the main project version)",
+    )
+
+    # 9. Docker guide: pinned image tag in the update examples (every occurrence)
+    guide = ROOT / "docs" / "docker-deploy.md"
+    text = guide.read_text(encoding="utf-8")
+    patched = text.replace(f"chenp/synthadoc:{old_version}", f"chenp/synthadoc:{new_version}")
+    if patched == text:
+        print(f"  WARNING: no pinned image tag {old_version} in {guide.relative_to(ROOT)}")
+    else:
+        guide.write_text(patched, encoding="utf-8")
+        print(f"  updated {guide.relative_to(ROOT)}")
+
     print("Done. Remember to:")
-    print("  git add VERSION obsidian-plugin/manifest.json obsidian-plugin/package.json synthadoc/data/obsidian-plugin/manifest.json README.md docs/user-quick-start-guide.md docs/design.md sdk/python/src/synthadoc_sdk/__init__.py")
+    print("  git add VERSION obsidian-plugin/manifest.json obsidian-plugin/package.json synthadoc/data/obsidian-plugin/manifest.json README.md docs/user-quick-start-guide.md docs/design.md sdk/python/src/synthadoc_sdk/__init__.py obsidian-plugin/package-lock.json docs/docker-deploy.md")
+    print("  python scripts/prepare_pypi_readme.py   # then add README-pypi.md")
     print(f"  git commit -m 'chore: bump version to {new_version}'")
     print("  git tag v" + new_version)
 

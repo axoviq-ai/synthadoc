@@ -38,7 +38,7 @@ needs.
 | Credential | Who uses it | Where it works |
 |---|---|---|
 | **Password** (a user account) | People, in the web UI | Sign-in page; the browser keeps a session cookie |
-| **API key** (`sd_<12 hex>_<64 hex>`) | Scripts, CI, REST clients, MCP clients and other programs that call the server over the network | `Authorization: Bearer <key>` |
+| **API key** (`sd_<12 hex>_<64 hex>`) | Scripts, CI, REST clients, MCP clients, the [Python SDK](../sdk/python/README.md) (beta) and other programs that call the server over the network | `Authorization: Bearer <key>` |
 | **Local admin key** (`sda_…`) | The CLI and the Obsidian plugin **on the machine that runs the server** (Obsidian is the server administrator's tool; teammates use the web UI) | Only the server's second, loopback-only *admin listener* |
 
 Each user and each key has a **role** (section 3). Passwords and keys are never stored in plain

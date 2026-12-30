@@ -1,8 +1,7 @@
 # synthadoc-sdk
 
-> **Beta, work in progress.** This documentation is being updated until the SDK is officially
-> announced in a Synthadoc release. Treat the API as beta until then: names and behaviour may
-> change.
+> **Beta.** Introduced in Synthadoc 1.6.1. Names and behaviour may still change before a stable
+> release; pin the version you test against.
 
 `synthadoc-sdk` connects other applications to
 [Synthadoc](https://github.com/axoviq-ai/synthadoc). Use it when your program needs to add
