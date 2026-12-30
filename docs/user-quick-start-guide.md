@@ -5302,6 +5302,8 @@ This is not a working Synthadoc install: the `synthadoc` command does not run fr
 
 `synthadoc-sdk` is a small Python package for programs that ask a Synthadoc server questions or add sources to it. The CLI and the Obsidian plugin run on the server's own machine and use the local admin key. The SDK is for other machines and other programs: it connects over HTTPS with an API key and can do only what that key's role allows.
 
+**SDK or MCP?** MCP ([Appendix I](#appendix-i--connect-claude-via-mcp)) is for an AI assistant that picks tools and writes its own answer from what they return. The SDK is for your own code. `query` gives back a finished answer from the wiki's model, with the pages it used. `ingest` and `refresh` return a job you can wait for. MCP has no refresh option and can't list pages awaiting review.
+
 **What you need**
 
 - A server with `[auth] enforce = true` and HTTPS, either built in (`tls_cert` and `tls_key`) or through a proxy. Step 28 covers both. The SDK won't send a key over plain HTTP, and it reports it when sign-in is off.
