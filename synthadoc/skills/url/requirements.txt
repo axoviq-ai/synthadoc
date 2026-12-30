@@ -1,5 +1,5 @@
-httpx
-beautifulsoup4
+httpx>=0.27
+beautifulsoup4>=4.12
 # Optional — only needed for PDF URL ingestion:
 pypdf>=7.0.0
 pdfminer.six>=20251230

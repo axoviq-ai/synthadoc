@@ -1,2 +1,2 @@
-openpyxl
+openpyxl>=3.1
 # csv is Python stdlib — no install needed

@@ -38,7 +38,7 @@ Only on `ModuleNotFoundError`, install and run it again:
 
 ```bash
 python -m pip install --no-deps synthadoc
-python -m pip install python-pptx
+python -m pip install "python-pptx>=1.0"
 ```
 
 If it still fails, say why, and do not extract it another way unless the user asks.

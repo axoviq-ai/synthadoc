@@ -21,6 +21,7 @@ triggers:
     - "查一下"
 requires:
   - tavily-python
+compatibility: "Python 3.11 or later. Needs network access to the Tavily search API (api.tavily.com) and a TAVILY_API_KEY environment variable. Needs tavily-python."
 author: axoviq.com
 license: AGPL-3.0-or-later
 ---
@@ -50,7 +51,7 @@ Only on `ModuleNotFoundError`, install and run it again:
 
 ```bash
 python -m pip install --no-deps synthadoc
-python -m pip install tavily-python
+python -m pip install "tavily-python>=0.5"
 ```
 
 If it still fails, say why, and do not extract it another way unless the user asks.

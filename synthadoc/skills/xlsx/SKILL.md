@@ -39,7 +39,7 @@ Only on `ModuleNotFoundError`, install and run it again:
 
 ```bash
 python -m pip install --no-deps synthadoc
-python -m pip install openpyxl
+python -m pip install "openpyxl>=3.1"
 ```
 
 If it still fails, say why, and do not extract it another way unless the user asks.

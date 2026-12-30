@@ -16,6 +16,7 @@ triggers:
 requires:
   - httpx
   - beautifulsoup4
+compatibility: "Python 3.11 or later. Needs network access: it fetches the web page you give it over HTTP or HTTPS (public addresses only unless SYNTHADOC_ALLOW_PRIVATE_URLS=1). Needs httpx and beautifulsoup4."
 author: axoviq.com
 license: AGPL-3.0-or-later
 ---
@@ -41,7 +42,7 @@ Only on `ModuleNotFoundError`, install and run it again:
 
 ```bash
 python -m pip install --no-deps synthadoc
-python -m pip install httpx beautifulsoup4 "pypdf>=7.0.0" "pdfminer.six>=20251230"
+python -m pip install "httpx>=0.27" "beautifulsoup4>=4.12" "pypdf>=7.0.0" "pdfminer.six>=20251230"
 ```
 
 If it still fails, say why, and do not extract it another way unless the user asks.
