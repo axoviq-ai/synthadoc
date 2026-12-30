@@ -150,8 +150,6 @@ It is not a replacement for the MCP server. MCP is for an AI assistant that choo
 
 ## Table of Contents
 
-- [Share It with Your Team](#share-it-with-your-team)
-- [Connect Your Own Application: Python SDK (beta)](#python-sdk)
 - [Who Is It For?](#who-is-it-for)
 - [Inspiration and Vision](#inspiration-and-vision)
 - [Problems Addressed](#problems-addressed)
