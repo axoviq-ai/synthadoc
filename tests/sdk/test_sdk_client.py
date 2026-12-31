@@ -45,7 +45,8 @@ async def _fake_worker(orch, session_state, audit_db):
 @pytest.fixture(autouse=True)
 def environment(tmp_path_factory, monkeypatch):
     monkeypatch.setenv("SYNTHADOC_HOME", str(tmp_path_factory.mktemp("sdk-home") / "home"))
-    for name in ("SYNTHADOC_API_KEY", "SYNTHADOC_CA_CERT"):
+    for name in ("SYNTHADOC_API_KEY", "SYNTHADOC_CA_CERT", "HTTPS_PROXY", "https_proxy",
+                 "ALL_PROXY", "all_proxy", "NO_PROXY", "no_proxy"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr("synthadoc.integration.http_server._worker_loop", _fake_worker)
     monkeypatch.setattr(synthadoc, "__version__", "1.6.1")
@@ -205,6 +206,46 @@ async def _jobs(wiki):
 def test_an_untrusted_certificate_is_a_connection_failure(connect):
     with pytest.raises(ConnectionFailed, match="SYNTHADOC_CA_CERT"):
         connect(ca_cert=None).check_access()
+
+
+def test_a_certificate_that_was_given_is_not_asked_for_again(tmp_wiki, tmp_path, monkeypatch):
+    # The certificate lists "localhost" only, and the client connects by an IP address.
+    cert, key = make_tls_pair(tmp_path / "narrow", names=("localhost",))
+    _config(tmp_wiki, "\n[auth]\nenforce = true\n")
+    with serve_in_thread(create_app(wiki_root=tmp_wiki), cert=cert, key=key) as port:
+        with SynthadocClient(f"https://127.0.0.1:{port}", key="any", ca_cert=cert) as client:
+            with pytest.raises(ConnectionFailed) as caught:
+                client.check_access()
+    message = str(caught.value)
+    assert "address in the URL must be one the certificate lists" in message
+    assert "pass ca_cert=" not in message
+
+
+def test_a_mismatched_address_is_explained_even_without_a_certificate(tmp_wiki, tmp_path):
+    cert, key = make_tls_pair(tmp_path / "narrow", names=("localhost",))
+    with serve_in_thread(create_app(wiki_root=tmp_wiki), cert=cert, key=key) as port:
+        with SynthadocClient(f"https://127.0.0.1:{port}", key="any") as client:
+            with pytest.raises(ConnectionFailed, match="SYNTHADOC_CA_CERT"):
+                client.check_access()
+
+
+def test_a_proxy_variable_is_named_when_the_connection_fails(monkeypatch):
+    monkeypatch.setenv("HTTPS_PROXY", f"http://user:secret@127.0.0.1:{free_port()}")
+    with SynthadocClient(f"https://127.0.0.1:{free_port()}", key="any") as client:
+        with pytest.raises(ConnectionFailed) as caught:
+            client.check_access()
+    message = str(caught.value)
+    assert "HTTPS_PROXY" in message and "NO_PROXY" in message
+    assert "secret" not in message
+
+
+def test_no_proxy_hint_when_the_host_is_excluded_from_the_proxy(monkeypatch):
+    monkeypatch.setenv("HTTPS_PROXY", f"http://127.0.0.1:{free_port()}")
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+    with SynthadocClient(f"https://127.0.0.1:{free_port()}", key="any") as client:
+        with pytest.raises(ConnectionFailed) as caught:
+            client.check_access()
+    assert "proxy" not in str(caught.value).lower()
 
 
 def test_no_server_is_a_connection_failure():
