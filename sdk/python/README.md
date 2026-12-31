@@ -322,7 +322,7 @@ Every error is a subclass of `SynthadocError`, and no message contains the key.
 | Error | Meaning | What to do |
 |---|---|---|
 | `ConfigurationError` | No key, not `https://`, unreadable certificate file, or a bad argument | Fix the setting named in the message |
-| `ConnectionFailed` | The server cannot be reached, or its certificate is not trusted | Check the address; for a self-signed certificate set `SYNTHADOC_CA_CERT` |
+| `ConnectionFailed` | The server cannot be reached, or its certificate is not trusted | Check the address; for a self-signed certificate set `SYNTHADOC_CA_CERT`; behind a proxy, see Troubleshooting |
 | `ResponseTimeout` | The server did not answer in time; it may still act on the request | Raise `timeout=`, or `timeout_seconds=` for a query. Check before sending an ingest again |
 | `AuthNotEnabled` | The server has sign-in off | Ask the administrator to set `[auth] enforce = true` |
 | `KeyRejected` | The key is wrong, expired or revoked (the server does not say which) | Get a new key |
@@ -349,7 +349,8 @@ A job that fails is not an error: check `job.succeeded`.
 
 | Symptom | Likely cause |
 |---|---|
-| `CERTIFICATE_VERIFY_FAILED` | Self-signed certificate not given to the client, or the address is not one the certificate lists |
+| `CERTIFICATE_VERIFY_FAILED` | Self-signed certificate not given to the client, or the address is not one the certificate lists. With `ca_cert=` already set, the address is the cause: use a DNS name or IP address the certificate lists |
+| Cannot connect, `Connection reset by peer`, and `HTTPS_PROXY` is set | The client follows the proxy variables, so the call went to the proxy. Add the wiki's host to `NO_PROXY` |
 | Cannot connect from another machine | The server listens on `127.0.0.1` only; see `[server] host` |
 | `KeyRejected` with a key that worked before | It expired or was revoked, or belongs to another wiki |
 | A job stays `pending` | The server is busy with earlier jobs, or is not running its worker |

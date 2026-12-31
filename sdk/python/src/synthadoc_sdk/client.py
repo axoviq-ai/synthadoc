@@ -9,6 +9,7 @@ import ssl
 import time
 from pathlib import Path
 from urllib.parse import quote
+from urllib.request import getproxies_environment, proxy_bypass_environment
 
 import httpx
 
@@ -71,6 +72,8 @@ class SynthadocClient:
         except (OSError, ssl.SSLError) as exc:
             raise ConfigurationError(f"Cannot load the certificate {ca_cert}: {exc}") from exc
         self._timeout = timeout
+        self._host = address.host
+        self._certificate_given = bool(ca_cert)
         self._http = httpx.Client(base_url=address, verify=verify, timeout=timeout,
                                   headers={"Authorization": f"Bearer {key}"})
         self._access: Access | None = None
@@ -296,9 +299,25 @@ class SynthadocClient:
             raise ResponseTimeout("The server did not answer in time. It may still act on the "
                                   "request. Allow more with timeout= on the client.") from exc
         except httpx.HTTPError as exc:
-            hint = (f" For a self-signed certificate set {CA_VARIABLE} or pass ca_cert=."
-                    if "CERTIFICATE_VERIFY_FAILED" in str(exc) else "")
-            raise ConnectionFailed(f"Cannot reach the server: {exc}.{hint}") from exc
+            raise ConnectionFailed(f"Cannot reach the server: {exc}.{self._hint(exc)}") from exc
+
+    def _hint(self, exc: Exception) -> str:
+        """What to try next, chosen from what actually went wrong and what was configured."""
+        text = str(exc)
+        if "CERTIFICATE_VERIFY_FAILED" in text:
+            if "mismatch" in text.lower():
+                return (" The address in the URL must be one the certificate lists "
+                        "(a DNS name or an IP address in its subject alternative names).")
+            if not self._certificate_given:
+                return f" For a self-signed certificate set {CA_VARIABLE} or pass ca_cert=."
+            return " The certificate given does not match this server's. Check ca_cert=."
+        proxies = getproxies_environment()
+        proxy = next((name for name in ("https", "all") if name in proxies), None)
+        if proxy and not proxy_bypass_environment(self._host):
+            variable = "HTTPS_PROXY" if proxy == "https" else "ALL_PROXY"
+            return (f" {variable} is set, so the call went to the proxy, not to the wiki. If the "
+                    f"wiki is reached directly, add its host ({self._host}) to NO_PROXY.")
+        return ""
 
     def _json(self, response: httpx.Response):
         status = response.status_code
