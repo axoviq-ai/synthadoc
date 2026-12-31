@@ -30,6 +30,9 @@ def _uses_network(name: str) -> bool:
     return any(re.search(rf"^\s*(import|from) {re.escape(m)}\b", code, re.M) for m in NETWORK_MODULES)
 
 
+NETWORK_NAMES = [n for n in NAMES if _uses_network(n)]
+
+
 def _requirement_lines(name: str) -> list[str]:
     path = SKILLS / name / "requirements.txt"
     if not path.exists():
@@ -42,11 +45,9 @@ def test_the_skills_are_found():
     assert {"url", "youtube", "web_search"} <= set(NAMES)
 
 
-@pytest.mark.parametrize("name", NAMES)
+@pytest.mark.parametrize("name", NETWORK_NAMES)
 def test_a_network_skill_declares_it_in_compatibility(name):
     declared = _manifest(name).get("compatibility")
-    if not _uses_network(name):
-        pytest.skip(f"{name} does not use the network")
     assert isinstance(declared, str) and declared.strip(), f"{name}: add a `compatibility` line"
     assert len(declared) <= 500, f"{name}: `compatibility` is limited to 500 characters"
     assert "network" in declared.lower(), f"{name}: `compatibility` must say the skill needs network access"
