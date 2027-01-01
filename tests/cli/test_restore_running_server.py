@@ -199,3 +199,52 @@ def test_a_wiki_registered_in_another_folder_is_still_refused_with_force(tmp_pat
         result = runner.invoke(app, ["restore", str(zip_path), "--target", str(tmp_path),
                                      "--name", "my-wiki", "--port", "7071", "--force"])
     assert result.exit_code != 0
+
+
+# ── warnings and the Obsidian plugin ─────────────────────────────────────────
+
+def _restore_with_warnings(tmp_path, count):
+    from synthadoc.core.backup_engine import extract_backup as real_extract
+    wiki = _wiki_on_a_free_port(tmp_path)
+    zip_path = _make_backup_zip(wiki, tmp_path / "zips")
+    out = tmp_path / "elsewhere"
+
+    def extract_with_warnings(zp, target, name, on_warning=None):
+        root = real_extract(zp, target, name)
+        for i in range(count):
+            on_warning(f"Could not set the mode of file{i}.md to 600: Operation not permitted.")
+        return root
+    with _patch_registry_for_restore(), _patch_write_registry(), _patch_reserved_ports(), \
+            _patch_schedule_apply(), patch("synthadoc.cli.backup.extract_backup", extract_with_warnings):
+        return runner.invoke(app, ["restore", str(zip_path), "--target", str(out), "--port", "7071"])
+
+
+def test_many_mode_warnings_print_as_one_summary_line(tmp_path):
+    result = _restore_with_warnings(tmp_path, 37)
+    assert result.exit_code == 0, result.output
+    warning_lines = [ln for ln in result.output.splitlines() if "Warning" in ln]
+    assert len(warning_lines) == 1, warning_lines
+    assert "37 files" in warning_lines[0]
+
+
+def test_a_failing_plugin_install_is_a_warning_not_a_crash(tmp_path):
+    wiki = _wiki_on_a_free_port(tmp_path)
+    (wiki / ".obsidian" / "plugins" / "synthadoc").mkdir(parents=True)
+    (wiki / ".obsidian" / "plugins" / "synthadoc" / "main.js").write_text("x", encoding="utf-8")
+    zip_path = _make_backup_zip(wiki, tmp_path / "zips")
+    with _patch_registry_for_restore(), _patch_write_registry(), _patch_reserved_ports(), \
+            _patch_schedule_apply(), \
+            patch("synthadoc.cli.plugin._install_plugin_into", side_effect=PermissionError(1, "no")):
+        result = runner.invoke(app, ["restore", str(zip_path), "--target", str(tmp_path / "o"),
+                                     "--port", "7071"])
+    assert result.exit_code == 0, result.output
+    assert "plugin" in result.output.lower() and "synthadoc plugin install" in result.output
+
+
+def test_the_hint_for_the_port_check_says_how_to_keep_the_port(tmp_path):
+    wiki, listener, port = _listening_wiki(tmp_path)
+    try:
+        result = _force(tmp_path, wiki)
+    finally:
+        listener.close()
+    assert "--port" in " ".join(result.output.split())

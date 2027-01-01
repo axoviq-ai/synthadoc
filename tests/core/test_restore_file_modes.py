@@ -186,3 +186,43 @@ def test_restored_folders_come_back_755_under_umask_zero(tmp_path):
             assert stat.S_IMODE(os.stat(d).st_mode) == 0o755, d
     else:
         assert (root / "wiki" / "sub").is_dir()
+
+
+# ── a file that is read-only where it is restored ────────────────────────────
+
+def _read_only(path):
+    os.chmod(path, stat.S_IREAD)         # 400 on POSIX; the read-only attribute on Windows
+
+
+def test_a_restore_over_a_file_that_is_still_read_only_replaces_it(tmp_path):
+    """--force onto the wiki the backup came from, where the file is still 400."""
+    target = tmp_path / "out" / "w" / "wiki"
+    target.mkdir(parents=True)
+    (target / "ro.md").write_text("old", encoding="utf-8")
+    (target / "also.md").write_text("old", encoding="utf-8")
+    _read_only(target / "ro.md")
+    z = _zip(tmp_path / "b.zip", {"wiki/ro.md": (b"new", 0o400), "wiki/also.md": (b"new", 0o644)})
+    extract_backup(z, tmp_path / "out", "w")            # must not raise, or stop half way
+    assert (target / "ro.md").read_bytes() == b"new"
+    assert (target / "also.md").read_bytes() == b"new"
+
+
+def test_a_read_only_file_that_cannot_be_chmoded_is_replaced_instead(monkeypatch, tmp_path):
+    """A read-only file of another account: its mode cannot be changed, but the folder is ours."""
+    target = tmp_path / "out" / "w" / "wiki"
+    target.mkdir(parents=True)
+    (target / "ro.md").write_text("old", encoding="utf-8")
+    _read_only(target / "ro.md")
+    real_chmod, real_unlink = os.chmod, backup_engine.Path.unlink
+
+    def refuse(path, mode):
+        raise PermissionError(1, "Operation not permitted")
+
+    def unlink_readonly(self, *a, **kw):                 # Windows refuses to delete a read-only file
+        real_chmod(self, stat.S_IWRITE | stat.S_IREAD)
+        return real_unlink(self, *a, **kw)
+    monkeypatch.setattr(backup_engine.os, "chmod", refuse)
+    monkeypatch.setattr(backup_engine.Path, "unlink", unlink_readonly)
+    z = _zip(tmp_path / "b.zip", {"wiki/ro.md": (b"new", 0o644)})
+    extract_backup(z, tmp_path / "out", "w")
+    assert (target / "ro.md").read_bytes() == b"new"

@@ -248,10 +248,26 @@ def extract_backup(zip_path: Path, target_dir: Path, wiki_name: str,
             if not dest.is_relative_to(wiki_root.resolve()):  # pragma: no cover
                 continue  # skip any member that would escape the target directory
             mkdir_restored(dest.parent)
+            _clear_read_only(dest)
             dest.write_bytes(zf.read(member))
             _narrow_to_backed_up_mode(dest, zf.getinfo(member), on_warning)
 
     return wiki_root
+
+
+def _clear_read_only(dest: Path) -> None:
+    """Make an existing file writable before it is replaced. A file left at 400 (by an earlier
+    restore, or by its owner) would stop the restore half way. When its mode cannot be changed (it
+    belongs to another account) the file is removed instead; the folder is what decides that."""
+    if not dest.exists() or os.access(dest, os.W_OK):
+        return
+    try:
+        os.chmod(dest, stat.S_IMODE(dest.stat().st_mode) | stat.S_IWUSR)
+    except OSError:
+        try:
+            dest.unlink()
+        except OSError:
+            pass                  # the write that follows reports what is wrong
 
 
 def _has_posix_modes() -> bool:
@@ -289,7 +305,7 @@ def _narrow_to_backed_up_mode(dest: Path, info: zipfile.ZipInfo,
     except OSError as exc:      # a file of another account: writable through its group, not ours
         if on_warning is not None:
             on_warning(f"Could not set the mode of {dest.name} to {mode:o}: "
-                       f"{exc.strerror or exc}. The file was restored; check who can read it.")
+                       f"{exc.strerror or exc}.")
 
 
 def rewrite_config(config_path: Path, new_port: int, new_domain: Optional[str] = None) -> None:

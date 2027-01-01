@@ -201,7 +201,8 @@ def _install_plugin_into(wiki_path: Path) -> list[str]:
     for filename in _PLUGIN_FILES:
         src = _PLUGIN_SRC / filename
         if src.exists():
-            shutil.copy2(src, dest_dir / filename)
+            # Content only: copy2 also sets the file times, which a file of another account refuses
+            shutil.copyfile(src, dest_dir / filename)
             copied.append(filename)
     if copied:
         _write_plugin_data(wiki_path, dest_dir)

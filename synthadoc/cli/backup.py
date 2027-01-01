@@ -200,7 +200,8 @@ def restore_cmd(
                     "restore again.")
             if kind != "held":
                 hint += (" If you know no server is serving this wiki, add --skip-server-check "
-                         "to restore anyway.")
+                         "to restore anyway (the wiki gets another port if this one is taken: "
+                         "pass --port N to keep it).")
             E.cli_error(E.WIKI_ALREADY_EXISTS, f"Cannot restore over {existing}: {in_use}.", hint)
     if not force and (existing / ".synthadoc" / "config.toml").exists():
         E.cli_error(
@@ -232,8 +233,12 @@ def restore_cmd(
 
     # Extract
     typer.echo(f"\nRestoring '{wiki_name}' to {target_dir / wiki_name} ...")
-    wiki_root = extract_backup(zip_path, target_dir, wiki_name,
-                               on_warning=lambda m: typer.echo(f"  Warning: {m}", err=True))
+    mode_warnings: list[str] = []
+    wiki_root = extract_backup(zip_path, target_dir, wiki_name, on_warning=mode_warnings.append)
+    if mode_warnings:
+        what = (mode_warnings[0] if len(mode_warnings) == 1 else
+                f"The access of {len(mode_warnings)} files could not be set (first: {mode_warnings[0]})")
+        typer.echo(f"  Warning: {what} The files were restored; check who can read them.", err=True)
 
     # Rewrite config.toml
     config_path = wiki_root / ".synthadoc" / "config.toml"
@@ -257,8 +262,12 @@ def restore_cmd(
     if manifest.get("obsidian_plugin"):
         from synthadoc.cli.plugin import _install_plugin_into, _update_community_plugins, _PLUGIN_SRC, _DATAVIEW_ID, _PLUGIN_ID
         if _PLUGIN_SRC.exists():
-            _install_plugin_into(wiki_root)
-            _update_community_plugins(wiki_root, _DATAVIEW_ID, _PLUGIN_ID)
+            try:
+                _install_plugin_into(wiki_root)
+                _update_community_plugins(wiki_root, _DATAVIEW_ID, _PLUGIN_ID)
+            except OSError as exc:      # files of another account: the wiki itself is restored
+                typer.echo(f"  Warning: could not reinstall the Obsidian plugin ({exc.strerror or exc}). "
+                           f"Run: synthadoc plugin install -w {wiki_name}", err=True)
 
     typer.echo(f"\nOK Restored '{wiki_name}' on port {effective_port}")
     typer.echo(f"  Path: {wiki_root}")

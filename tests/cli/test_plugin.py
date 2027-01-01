@@ -183,3 +183,19 @@ def test_patch_workspace_malformed_json(tmp_path):
     result = _patch_workspace_reading_view(wiki)
     assert result is False
     assert ws_json.read_text(encoding="utf-8") == "{ not valid }"
+
+
+def test_installing_the_plugin_does_not_need_to_copy_file_times(monkeypatch, tmp_path):
+    """shutil.copy2 sets the file times, which another account's file refuses (PermissionError)."""
+    import shutil
+    from synthadoc.cli import plugin
+    src = tmp_path / "src"; src.mkdir()
+    for name in plugin._PLUGIN_FILES:
+        (src / name).write_text("x", encoding="utf-8")
+    monkeypatch.setattr(plugin, "_PLUGIN_SRC", src)
+
+    def refuse(*a, **kw):
+        raise PermissionError(1, "Operation not permitted")
+    monkeypatch.setattr(shutil, "copy2", refuse)
+    wiki = tmp_path / "wiki"; wiki.mkdir()
+    assert sorted(plugin._install_plugin_into(wiki)) == sorted(plugin._PLUGIN_FILES)
