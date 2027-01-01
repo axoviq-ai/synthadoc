@@ -238,18 +238,33 @@ def extract_backup(zip_path: Path, target_dir: Path, wiki_name: str) -> Path:
     return wiki_root
 
 
-def _narrow_to_backed_up_mode(dest: Path, info: zipfile.ZipInfo) -> None:
-    """Take away the access the backed-up file did not have, so an owner-only file (config.toml at
-    mode 600) does not come back readable by other accounts. A file is never given more than a new
-    file gets (the umask decides that), and the setuid, setgid and sticky bits are never restored.
-    A zip with no mode in it (made on Windows) leaves the file as it is."""
-    if sys.platform == "win32" or info.create_system != 3:
-        return
+def _has_posix_modes() -> bool:
+    """Windows has no owner, group and other access bits to restore."""
+    return sys.platform != "win32"
+
+
+def narrowed_mode(current: int, info: zipfile.ZipInfo) -> Optional[int]:
+    """The mode a restored file should have, or None to leave it as it is.
+
+    It takes away the access the backed-up file did not have, so an owner-only file (config.toml at
+    mode 600) does not come back readable by other accounts. A file is never given more than
+    *current* (what a new file gets from the umask, or what the file already had), and the setuid,
+    setgid and sticky bits are never restored. A zip that holds no mode (made on Windows) gives
+    None."""
+    if info.create_system != 3:
+        return None
     stored = (info.external_attr >> 16) & 0o777
     if not stored:
+        return None
+    return (current & 0o777) & stored
+
+
+def _narrow_to_backed_up_mode(dest: Path, info: zipfile.ZipInfo) -> None:
+    if not _has_posix_modes():
         return
-    current = stat.S_IMODE(dest.stat().st_mode)
-    os.chmod(dest, current & stored)
+    mode = narrowed_mode(stat.S_IMODE(dest.stat().st_mode), info)
+    if mode is not None:
+        os.chmod(dest, mode)
 
 
 def rewrite_config(config_path: Path, new_port: int, new_domain: Optional[str] = None) -> None:
