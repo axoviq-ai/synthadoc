@@ -232,7 +232,7 @@ def test_each_plugin_file_is_chmoded_to_644_after_the_copy(monkeypatch, tmp_path
     calls = []
     monkeypatch.setattr(plugin.os, "chmod", lambda p, m: calls.append((os.path.basename(p), m)))
     plugin._install_plugin_into(tmp_path / "wiki")
-    assert sorted(calls) == sorted((n, 0o644) for n in plugin._PLUGIN_FILES)
+    assert set(calls) == {(n, 0o644) for n in (*plugin._PLUGIN_FILES, "data.json")}
 
 
 def test_a_chmod_the_system_refuses_does_not_fail_the_plugin_install(monkeypatch, tmp_path):
@@ -246,3 +246,56 @@ def test_a_chmod_the_system_refuses_does_not_fail_the_plugin_install(monkeypatch
         raise PermissionError(1, "Operation not permitted")
     monkeypatch.setattr(plugin.os, "chmod", refuse)
     assert sorted(plugin._install_plugin_into(tmp_path / "wiki")) == sorted(plugin._PLUGIN_FILES)
+
+
+# ── every file the plugin commands write is 644, not 666, under umask 0000 ──
+
+def _spy_plugin_chmod(monkeypatch):
+    import os
+    from synthadoc.cli import plugin
+    calls = []
+    monkeypatch.setattr(plugin.os, "chmod", lambda p, m: calls.append((os.path.basename(p), m)))
+    return calls
+
+
+def test_data_json_is_set_to_644(monkeypatch, tmp_path):
+    from synthadoc.cli import plugin
+    calls = _spy_plugin_chmod(monkeypatch)
+    wiki = tmp_path / "w"; (wiki / ".synthadoc").mkdir(parents=True)
+    pdir = wiki / ".obsidian" / "plugins" / "synthadoc"; pdir.mkdir(parents=True)
+    plugin._write_plugin_data(wiki, pdir)
+    assert ("data.json", 0o644) in calls
+
+
+def test_community_plugins_json_is_set_to_644(monkeypatch, tmp_path):
+    from synthadoc.cli import plugin
+    calls = _spy_plugin_chmod(monkeypatch)
+    plugin._update_community_plugins(tmp_path, "dataview", "synthadoc")
+    assert ("community-plugins.json", 0o644) in calls
+
+
+def test_the_downloaded_dataview_files_are_set_to_644(monkeypatch, tmp_path):
+    from synthadoc.cli import plugin
+
+    class Reply:
+        status_code = 200
+        content = b"x"
+        def raise_for_status(self): pass
+    monkeypatch.setattr(plugin.httpx, "get", lambda *a, **kw: Reply())
+    calls = _spy_plugin_chmod(monkeypatch)
+    assert plugin._install_dataview(tmp_path) == "installed"
+    assert sorted(calls) == sorted((n, 0o644) for n in ("main.js", "manifest.json", "styles.css"))
+
+
+def test_the_obsidian_settings_files_are_set_to_644(monkeypatch, tmp_path):
+    import json
+    from synthadoc.cli import plugin
+    calls = _spy_plugin_chmod(monkeypatch)
+    (tmp_path / ".obsidian").mkdir()
+    (tmp_path / ".obsidian" / "workspace.json").write_text(
+        json.dumps({"main": {"type": "leaf", "state": {"type": "markdown", "state": {"mode": "source"}}}}),
+        encoding="utf-8")
+    plugin._set_reading_view_default(tmp_path)
+    plugin._patch_workspace_reading_view(tmp_path)
+    names = {n for n, m in calls if m == 0o644}
+    assert "app.json" in names and "workspace.json" in names

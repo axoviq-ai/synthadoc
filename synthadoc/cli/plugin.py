@@ -29,6 +29,16 @@ _LOOPBACK_ADDRS = frozenset({"127.0.0.1", "::1", "localhost"})
 _ANY_IFACE_ADDRS = frozenset({"0.0.0.0", "::"})
 
 
+def _share_readable(path: Path) -> None:
+    """Set a file the commands wrote to 644. A plain write follows the umask, and under umask 0000
+    (``docker exec``) that leaves plugin code and settings writable by every local account. A chmod
+    the system refuses (a file of another account) is ignored: the file keeps the mode it has."""
+    try:
+        os.chmod(path, 0o644)
+    except OSError:
+        pass
+
+
 def _write_plugin_data(wiki_path: Path, plugin_dir: Path) -> None:
     """Write (or update) data.json with the wiki's server URL.
 
@@ -66,6 +76,7 @@ def _write_plugin_data(wiki_path: Path, plugin_dir: Path) -> None:
 
     existing["serverUrl"] = server_url
     data_json.write_text(json.dumps(existing, indent=2), encoding="utf-8", newline="\n")
+    _share_readable(data_json)
 
 
 def _update_community_plugins(wiki_path: Path, *plugin_ids: str) -> None:
@@ -88,6 +99,7 @@ def _update_community_plugins(wiki_path: Path, *plugin_ids: str) -> None:
             changed = True
     if changed:
         cp_file.write_text(json.dumps(enabled, indent=2), encoding="utf-8", newline="\n")
+        _share_readable(cp_file)
 
 
 def _install_dataview(wiki_path: Path) -> str:
@@ -104,10 +116,12 @@ def _install_dataview(wiki_path: Path) -> str:
             r = httpx.get(f"{_DATAVIEW_RELEASE_URL}/{fname}", follow_redirects=True, timeout=30)
             r.raise_for_status()
             (dest_dir / fname).write_bytes(r.content)
+            _share_readable(dest_dir / fname)
         try:
             r = httpx.get(f"{_DATAVIEW_RELEASE_URL}/styles.css", follow_redirects=True, timeout=30)
             if r.status_code == 200:
                 (dest_dir / "styles.css").write_bytes(r.content)
+                _share_readable(dest_dir / "styles.css")
         except Exception:
             pass
         return "installed"
@@ -145,6 +159,7 @@ def _set_reading_view_default(wiki_path: Path) -> bool:
     config["newFileLocation"] = _OBSIDIAN_NEW_FILE_LOCATION
     config["newFileFolderPath"] = _OBSIDIAN_NEW_FILE_FOLDER
     app_json.write_text(json.dumps(config, indent=2), encoding="utf-8", newline="\n")
+    _share_readable(app_json)
     return True
 
 
@@ -191,6 +206,7 @@ def _patch_workspace_reading_view(wiki_path: Path) -> bool:
     _patch(workspace)
     if changed:
         ws_json.write_text(json.dumps(workspace, indent=2), encoding="utf-8", newline="\n")
+        _share_readable(ws_json)
     return changed
 
 
@@ -204,10 +220,7 @@ def _install_plugin_into(wiki_path: Path) -> list[str]:
         if src.exists():
             # Content only: copy2 also sets the file times, which a file of another account refuses
             shutil.copyfile(src, dest_dir / filename)
-            try:            # a plain copy follows the umask: 666 under umask 0000 (docker exec)
-                os.chmod(dest_dir / filename, 0o644)
-            except OSError:
-                pass        # a file of another account; it keeps the mode it has
+            _share_readable(dest_dir / filename)
             copied.append(filename)
     if copied:
         _write_plugin_data(wiki_path, dest_dir)
