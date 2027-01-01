@@ -229,8 +229,7 @@ def test_each_plugin_file_is_chmoded_to_644_after_the_copy(monkeypatch, tmp_path
     for name in plugin._PLUGIN_FILES:
         (src / name).write_text("x", encoding="utf-8")
     monkeypatch.setattr(plugin, "_PLUGIN_SRC", src)
-    calls = []
-    monkeypatch.setattr(plugin.os, "chmod", lambda p, m: calls.append((os.path.basename(p), m)))
+    calls = _spy_plugin_chmod(monkeypatch)
     plugin._install_plugin_into(tmp_path / "wiki")
     assert set(calls) == {(n, 0o644) for n in (*plugin._PLUGIN_FILES, "data.json")}
 
@@ -250,10 +249,13 @@ def test_a_chmod_the_system_refuses_does_not_fail_the_plugin_install(monkeypatch
 
 # ── every file the plugin commands write is 644, not 666, under umask 0000 ──
 
-def _spy_plugin_chmod(monkeypatch):
+def _spy_plugin_chmod(monkeypatch, current=0o666):
+    """Record chmod calls. *current* is the mode every file appears to have (666 is what umask 0000
+    gives), so the test does not depend on the umask of the machine or on the operating system."""
     import os
     from synthadoc.cli import plugin
     calls = []
+    monkeypatch.setattr(plugin, "_mode_of", lambda path: current)
     monkeypatch.setattr(plugin.os, "chmod", lambda p, m: calls.append((os.path.basename(p), m)))
     return calls
 
@@ -296,29 +298,45 @@ def test_a_new_app_json_is_set_to_644(monkeypatch, tmp_path):
     assert ("app.json", 0o644) in calls
 
 
-# ── a file that already exists keeps the mode its owner gave it ─────────────
+# ── a file we rewrite is never left group- or world-writable, never loosened ─
 
-def test_an_existing_data_json_keeps_its_mode(monkeypatch, tmp_path):
+def test_a_tighter_mode_is_left_alone(monkeypatch, tmp_path):
     from synthadoc.cli import plugin
     wiki = tmp_path / "w"; (wiki / ".synthadoc").mkdir(parents=True)
     pdir = wiki / ".obsidian" / "plugins" / "synthadoc"; pdir.mkdir(parents=True)
     (pdir / "data.json").write_text('{"mine": 1}', encoding="utf-8")
-    calls = _spy_plugin_chmod(monkeypatch)
+    calls = _spy_plugin_chmod(monkeypatch, current=0o600)
     plugin._write_plugin_data(wiki, pdir)
-    assert "data.json" not in [n for n, m in calls]
+    assert calls == []
     assert '"mine": 1' in (pdir / "data.json").read_text(encoding="utf-8")     # still updated
 
 
-def test_an_existing_community_plugins_json_keeps_its_mode(monkeypatch, tmp_path):
+@pytest.mark.parametrize("current, expected", [
+    (0o666, 0o644),      # what umask 0000 gives, or a template copied under it
+    (0o664, 0o644),
+    (0o646, 0o644),
+    (0o777, 0o755),
+])
+def test_a_rewritten_file_loses_group_and_other_write(monkeypatch, tmp_path, current, expected):
+    from synthadoc.cli import plugin
+    (tmp_path / ".obsidian").mkdir()
+    (tmp_path / ".obsidian" / "app.json").write_text("{}", encoding="utf-8")     # as a template leaves it
+    calls = _spy_plugin_chmod(monkeypatch, current=current)
+    plugin._set_reading_view_default(tmp_path)
+    assert calls == [("app.json", expected)]
+
+
+@pytest.mark.parametrize("current", [0o644, 0o640, 0o600, 0o400, 0o755])
+def test_a_mode_with_no_group_or_other_write_is_not_touched(monkeypatch, tmp_path, current):
     from synthadoc.cli import plugin
     (tmp_path / ".obsidian").mkdir()
     (tmp_path / ".obsidian" / "community-plugins.json").write_text("[]", encoding="utf-8")
-    calls = _spy_plugin_chmod(monkeypatch)
+    calls = _spy_plugin_chmod(monkeypatch, current=current)
     plugin._update_community_plugins(tmp_path, "dataview")
     assert calls == []
 
 
-def test_existing_dataview_files_keep_their_mode_and_new_ones_get_644(monkeypatch, tmp_path):
+def test_dataview_files_already_there_are_limited_too(monkeypatch, tmp_path):
     from synthadoc.cli import plugin
 
     class Reply:
@@ -330,25 +348,10 @@ def test_existing_dataview_files_keep_their_mode_and_new_ones_get_644(monkeypatc
     (dv / "manifest.json").write_text("old", encoding="utf-8")
     calls = _spy_plugin_chmod(monkeypatch)
     plugin._install_dataview(tmp_path)
-    assert sorted(calls) == [("main.js", 0o644), ("styles.css", 0o644)]
+    assert sorted(calls) == [("main.js", 0o644), ("manifest.json", 0o644), ("styles.css", 0o644)]
 
 
-def test_existing_obsidian_settings_files_keep_their_mode(monkeypatch, tmp_path):
-    import json
-    from synthadoc.cli import plugin
-    (tmp_path / ".obsidian").mkdir()
-    (tmp_path / ".obsidian" / "app.json").write_text("{}", encoding="utf-8")
-    (tmp_path / ".obsidian" / "workspace.json").write_text(
-        json.dumps({"main": {"type": "leaf", "state": {"type": "markdown", "state": {"mode": "source"}}}}),
-        encoding="utf-8")
-    calls = _spy_plugin_chmod(monkeypatch)
-    plugin._set_reading_view_default(tmp_path)
-    plugin._patch_workspace_reading_view(tmp_path)
-    assert calls == []
-
-
-def test_a_reinstall_leaves_a_tighter_plugin_file_mode_alone(monkeypatch, tmp_path):
-    import os, stat
+def test_a_reinstall_limits_a_wide_plugin_file_and_leaves_a_tight_one(monkeypatch, tmp_path):
     from synthadoc.cli import plugin
     src = tmp_path / "src"; src.mkdir()
     for name in plugin._PLUGIN_FILES:
@@ -356,13 +359,67 @@ def test_a_reinstall_leaves_a_tighter_plugin_file_mode_alone(monkeypatch, tmp_pa
     monkeypatch.setattr(plugin, "_PLUGIN_SRC", src)
     wiki = tmp_path / "wiki"; wiki.mkdir()
     plugin._install_plugin_into(wiki)
-    dest = wiki / ".obsidian" / "plugins" / plugin._PLUGIN_ID
-    if os.name == "posix":
-        os.chmod(dest / "data.json", 0o600)
-        os.chmod(dest / "main.js", 0o600)
-    calls = _spy_plugin_chmod(monkeypatch)
-    plugin._install_plugin_into(wiki)                    # upgrade: every file already exists
+    calls = _spy_plugin_chmod(monkeypatch, current=0o600)
+    plugin._install_plugin_into(wiki)
     assert calls == []
+    calls = _spy_plugin_chmod(monkeypatch, current=0o666)
+    plugin._install_plugin_into(wiki)
+    assert set(calls) == {(n, 0o644) for n in (*plugin._PLUGIN_FILES, "data.json")}
+
+
+# ── the folders the plugin commands make ─────────────────────────────────────
+
+def _spy_mkdir(monkeypatch):
+    from pathlib import Path
+    modes = []
+    real = Path.mkdir
+
+    def spy(self, mode=0o777, parents=False, exist_ok=False):
+        modes.append(mode)
+        return real(self, mode=mode, parents=parents, exist_ok=exist_ok)
+    monkeypatch.setattr(Path, "mkdir", spy)
+    return modes
+
+
+def test_the_plugin_folders_are_made_755_not_by_the_umask(monkeypatch, tmp_path):
+    """Under umask 0000 a plain mkdir gives 777, and another account can then replace main.js."""
+    from synthadoc.cli import plugin
+    src = tmp_path / "src"; src.mkdir()
+    for name in plugin._PLUGIN_FILES:
+        (src / name).write_text("x", encoding="utf-8")
+    monkeypatch.setattr(plugin, "_PLUGIN_SRC", src)
+
+    class Reply:
+        status_code = 200
+        content = b"x"
+        def raise_for_status(self): pass
+    monkeypatch.setattr(plugin.httpx, "get", lambda *a, **kw: Reply())
+    wiki = tmp_path / "wiki"; wiki.mkdir()
+    modes = _spy_mkdir(monkeypatch)
+    plugin._install_plugin_into(wiki)
+    plugin._install_dataview(wiki)
+    plugin._update_community_plugins(wiki, "dataview")
+    plugin._set_reading_view_default(wiki)
+    assert modes and all(m == 0o755 for m in modes), modes
+
+
+def test_real_plugin_folders_are_755_under_umask_zero(tmp_path):
+    import os, stat
+    from synthadoc.cli import plugin
+    src = tmp_path / "src"; src.mkdir()
+    for name in plugin._PLUGIN_FILES:
+        (src / name).write_text("x", encoding="utf-8")
+    wiki = tmp_path / "wiki"; wiki.mkdir()
+    old = os.umask(0)
+    try:
+        orig, plugin._PLUGIN_SRC = plugin._PLUGIN_SRC, src
+        try:
+            plugin._install_plugin_into(wiki)
+        finally:
+            plugin._PLUGIN_SRC = orig
+    finally:
+        os.umask(old)
+    folders = [wiki / ".obsidian", wiki / ".obsidian" / "plugins", wiki / ".obsidian" / "plugins" / plugin._PLUGIN_ID]
+    assert all(f.is_dir() for f in folders)
     if os.name == "posix":
-        assert stat.S_IMODE(os.stat(dest / "data.json").st_mode) == 0o600
-        assert stat.S_IMODE(os.stat(dest / "main.js").st_mode) == 0o600
+        assert [stat.S_IMODE(os.stat(f).st_mode) for f in folders] == [0o755] * 3
