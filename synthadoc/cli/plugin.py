@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 from pathlib import Path
 from typing import Optional
@@ -203,6 +204,10 @@ def _install_plugin_into(wiki_path: Path) -> list[str]:
         if src.exists():
             # Content only: copy2 also sets the file times, which a file of another account refuses
             shutil.copyfile(src, dest_dir / filename)
+            try:            # a plain copy follows the umask: 666 under umask 0000 (docker exec)
+                os.chmod(dest_dir / filename, 0o644)
+            except OSError:
+                pass        # a file of another account; it keeps the mode it has
             copied.append(filename)
     if copied:
         _write_plugin_data(wiki_path, dest_dir)

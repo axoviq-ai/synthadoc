@@ -248,3 +248,32 @@ def test_the_hint_for_the_port_check_says_how_to_keep_the_port(tmp_path):
     finally:
         listener.close()
     assert "--port" in " ".join(result.output.split())
+
+
+def _restore_a_wiki_with_the_plugin(tmp_path, install):
+    wiki = _wiki_on_a_free_port(tmp_path)
+    (wiki / ".obsidian" / "plugins" / "synthadoc").mkdir(parents=True)
+    (wiki / ".obsidian" / "plugins" / "synthadoc" / "main.js").write_text("x", encoding="utf-8")
+    zip_path = _make_backup_zip(wiki, tmp_path / "zips")
+    with _patch_registry_for_restore(), _patch_write_registry(), _patch_reserved_ports(), \
+            _patch_schedule_apply(), patch("synthadoc.cli.plugin._install_plugin_into", install), \
+            patch("synthadoc.cli.plugin._update_community_plugins"):
+        return runner.invoke(app, ["restore", str(zip_path), "--target", str(tmp_path / "o"),
+                                   "--port", "7071"])
+
+
+def test_the_plugin_success_lines_print_when_the_reinstall_worked(tmp_path):
+    result = _restore_a_wiki_with_the_plugin(tmp_path, lambda root: ["main.js"])
+    assert result.exit_code == 0, result.output
+    assert "OK Obsidian plugin reinstalled" in result.output
+    assert "plugin is ready" in result.output
+
+
+def test_the_plugin_success_lines_do_not_print_when_the_reinstall_failed(tmp_path):
+    def fail(root):
+        raise PermissionError(1, "Operation not permitted")
+    result = _restore_a_wiki_with_the_plugin(tmp_path, fail)
+    assert result.exit_code == 0, result.output
+    assert "could not reinstall the Obsidian plugin" in result.output
+    assert "OK Obsidian plugin reinstalled" not in result.output
+    assert "plugin is ready" not in result.output

@@ -199,3 +199,50 @@ def test_installing_the_plugin_does_not_need_to_copy_file_times(monkeypatch, tmp
     monkeypatch.setattr(shutil, "copy2", refuse)
     wiki = tmp_path / "wiki"; wiki.mkdir()
     assert sorted(plugin._install_plugin_into(wiki)) == sorted(plugin._PLUGIN_FILES)
+
+
+def test_the_plugin_files_are_not_writable_by_other_accounts(monkeypatch, tmp_path):
+    """Under umask 0000 (docker exec) a plain copy gives 666: another account could change main.js."""
+    import os, stat
+    from synthadoc.cli import plugin
+    src = tmp_path / "src"; src.mkdir()
+    for name in plugin._PLUGIN_FILES:
+        (src / name).write_text("x", encoding="utf-8")
+    monkeypatch.setattr(plugin, "_PLUGIN_SRC", src)
+    wiki = tmp_path / "wiki"; wiki.mkdir()
+    old = os.umask(0)
+    try:
+        copied = plugin._install_plugin_into(wiki)
+    finally:
+        os.umask(old)
+    dest = wiki / ".obsidian" / "plugins" / plugin._PLUGIN_ID
+    assert sorted(copied) == sorted(plugin._PLUGIN_FILES)
+    if os.name == "posix":
+        for name in copied:
+            assert stat.S_IMODE(os.stat(dest / name).st_mode) == 0o644, name
+
+
+def test_each_plugin_file_is_chmoded_to_644_after_the_copy(monkeypatch, tmp_path):
+    import os
+    from synthadoc.cli import plugin
+    src = tmp_path / "src"; src.mkdir()
+    for name in plugin._PLUGIN_FILES:
+        (src / name).write_text("x", encoding="utf-8")
+    monkeypatch.setattr(plugin, "_PLUGIN_SRC", src)
+    calls = []
+    monkeypatch.setattr(plugin.os, "chmod", lambda p, m: calls.append((os.path.basename(p), m)))
+    plugin._install_plugin_into(tmp_path / "wiki")
+    assert sorted(calls) == sorted((n, 0o644) for n in plugin._PLUGIN_FILES)
+
+
+def test_a_chmod_the_system_refuses_does_not_fail_the_plugin_install(monkeypatch, tmp_path):
+    from synthadoc.cli import plugin
+    src = tmp_path / "src"; src.mkdir()
+    for name in plugin._PLUGIN_FILES:
+        (src / name).write_text("x", encoding="utf-8")
+    monkeypatch.setattr(plugin, "_PLUGIN_SRC", src)
+
+    def refuse(p, m):
+        raise PermissionError(1, "Operation not permitted")
+    monkeypatch.setattr(plugin.os, "chmod", refuse)
+    assert sorted(plugin._install_plugin_into(tmp_path / "wiki")) == sorted(plugin._PLUGIN_FILES)
