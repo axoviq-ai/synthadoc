@@ -3690,7 +3690,7 @@ synthadoc backup -w <wiki> [--output <dir>] [--no-sources] [--no-exports] [--no-
 synthadoc restore <backup.zip> [--name <new-name>] [--target <dir>] [--port <port>] [--force]
 ```
 
-`backup` creates a timestamped `ZIP_DEFLATED` archive in `--output` (default: current directory). `restore` extracts the archive to `--target/<wiki-name>/` (default: same directory as the zip; it refuses a folder that already holds a wiki unless `--force` is given, which extracts over it and leaves files that are not in the backup), rewrites host-specific config values (port, domain name), updates the global registry, re-applies scheduled jobs, and auto-reinstalls the Obsidian plugin if `obsidian_plugin` is `true` in the manifest. Both commands print a summary on completion.
+`backup` creates a timestamped `ZIP_DEFLATED` archive in `--output` (default: current directory). `restore` extracts the archive to `--target/<wiki-name>/` (default: same directory as the zip; it refuses a folder that already holds a wiki unless `--force` is given, which extracts over it and leaves files that are not in the backup, and then refuses while a server is using the folder: a serving process holds an OS lock on `.synthadoc/server.lock`, dropped by the kernel when it ends, and restore also probes the wiki's port; a restored file is never given more access than the backup had), rewrites host-specific config values (port, domain name), updates the global registry, re-applies scheduled jobs, and auto-reinstalls the Obsidian plugin if `obsidian_plugin` is `true` in the manifest. Both commands print a summary on completion.
 
 ---
 

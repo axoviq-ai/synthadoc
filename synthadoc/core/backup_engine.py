@@ -9,6 +9,8 @@ import os
 import re
 import socket
 import sqlite3
+import stat
+import sys
 import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
@@ -231,8 +233,23 @@ def extract_backup(zip_path: Path, target_dir: Path, wiki_name: str) -> Path:
                 continue  # skip any member that would escape the target directory
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_bytes(zf.read(member))
+            _narrow_to_backed_up_mode(dest, zf.getinfo(member))
 
     return wiki_root
+
+
+def _narrow_to_backed_up_mode(dest: Path, info: zipfile.ZipInfo) -> None:
+    """Take away the access the backed-up file did not have, so an owner-only file (config.toml at
+    mode 600) does not come back readable by other accounts. A file is never given more than a new
+    file gets (the umask decides that), and the setuid, setgid and sticky bits are never restored.
+    A zip with no mode in it (made on Windows) leaves the file as it is."""
+    if sys.platform == "win32" or info.create_system != 3:
+        return
+    stored = (info.external_attr >> 16) & 0o777
+    if not stored:
+        return
+    current = stat.S_IMODE(dest.stat().st_mode)
+    os.chmod(dest, current & stored)
 
 
 def rewrite_config(config_path: Path, new_port: int, new_domain: Optional[str] = None) -> None:

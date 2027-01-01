@@ -175,6 +175,16 @@ def restore_cmd(
     # Extracting over a wiki would mix old and new files, and overwrite audit.db under a running
     # server. Stop unless the person asks for it.
     existing = target_dir / wiki_name
+    if force and (existing / ".synthadoc" / "config.toml").exists():
+        in_use = _server_using(existing)
+        if in_use:
+            E.cli_error(
+                E.WIKI_ALREADY_EXISTS,
+                f"{existing} is in use: {in_use}. Extracting over it now would overwrite "
+                f"audit.db and pages under the running server.",
+                "Stop the server (synthadoc stop, or Ctrl+C where it runs), then run the "
+                "restore again.",
+            )
     if not force and (existing / ".synthadoc" / "config.toml").exists():
         E.cli_error(
             E.WIKI_ALREADY_EXISTS,
@@ -241,6 +251,38 @@ def restore_cmd(
     typer.echo(f"  - Start the server:   synthadoc serve -w {wiki_name}")
     if manifest.get("obsidian_plugin"):
         typer.echo(f"  - Open the vault in Obsidian - plugin is ready")
+
+
+def _server_using(wiki_root: Path) -> str | None:
+    """Why a server looks to be using *wiki_root*, or None. The lock a server holds is certain
+    evidence. An answer on the wiki's own port also catches a server from before that lock existed
+    that runs on this machine. Neither reaches a server the lock cannot be seen from (see
+    synthadoc.core.server_lock), so a wiki can still be in use when this finds nothing."""
+    from synthadoc.core.server_lock import server_lock_is_held
+    if server_lock_is_held(wiki_root):
+        return "a running server holds its lock"
+    port = _configured_port(wiki_root / ".synthadoc" / "config.toml")
+    if port is not None and _port_answers(port):
+        return f"something is answering on its port {port}"
+    return None
+
+
+def _configured_port(config_path: Path) -> int | None:
+    import tomllib
+    try:
+        with open(config_path, "rb") as fh:
+            return int(tomllib.load(fh).get("server", {}).get("port"))
+    except (OSError, ValueError, TypeError, tomllib.TOMLDecodeError):
+        return None
+
+
+def _port_answers(port: int) -> bool:
+    import socket
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=0.5):
+            return True
+    except OSError:
+        return False
 
 
 def _read_backed_up_port(zip_path: Path) -> int:

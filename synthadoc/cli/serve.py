@@ -988,6 +988,10 @@ def serve_cmd(
         from synthadoc.cli.logo import print_banner
         print_banner(**_banner_kwargs) # type: ignore
 
+    # Lets `restore --force` see that this wiki is in use; the lock ends with the process.
+    from synthadoc.core.server_lock import hold_server_lock
+    hold_server_lock(root)
+
     if not mcp_only:
         from synthadoc.integration.http_server import create_app
         http_app = create_app(wiki_root=root, enable_mcp=not http_only,
