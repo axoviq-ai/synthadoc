@@ -287,15 +287,82 @@ def test_the_downloaded_dataview_files_are_set_to_644(monkeypatch, tmp_path):
     assert sorted(calls) == sorted((n, 0o644) for n in ("main.js", "manifest.json", "styles.css"))
 
 
-def test_the_obsidian_settings_files_are_set_to_644(monkeypatch, tmp_path):
-    import json
+def test_a_new_app_json_is_set_to_644(monkeypatch, tmp_path):
+    """workspace.json is only ever rewritten where it exists, so it keeps its mode (tested below)."""
     from synthadoc.cli import plugin
     calls = _spy_plugin_chmod(monkeypatch)
     (tmp_path / ".obsidian").mkdir()
+    plugin._set_reading_view_default(tmp_path)
+    assert ("app.json", 0o644) in calls
+
+
+# ── a file that already exists keeps the mode its owner gave it ─────────────
+
+def test_an_existing_data_json_keeps_its_mode(monkeypatch, tmp_path):
+    from synthadoc.cli import plugin
+    wiki = tmp_path / "w"; (wiki / ".synthadoc").mkdir(parents=True)
+    pdir = wiki / ".obsidian" / "plugins" / "synthadoc"; pdir.mkdir(parents=True)
+    (pdir / "data.json").write_text('{"mine": 1}', encoding="utf-8")
+    calls = _spy_plugin_chmod(monkeypatch)
+    plugin._write_plugin_data(wiki, pdir)
+    assert "data.json" not in [n for n, m in calls]
+    assert '"mine": 1' in (pdir / "data.json").read_text(encoding="utf-8")     # still updated
+
+
+def test_an_existing_community_plugins_json_keeps_its_mode(monkeypatch, tmp_path):
+    from synthadoc.cli import plugin
+    (tmp_path / ".obsidian").mkdir()
+    (tmp_path / ".obsidian" / "community-plugins.json").write_text("[]", encoding="utf-8")
+    calls = _spy_plugin_chmod(monkeypatch)
+    plugin._update_community_plugins(tmp_path, "dataview")
+    assert calls == []
+
+
+def test_existing_dataview_files_keep_their_mode_and_new_ones_get_644(monkeypatch, tmp_path):
+    from synthadoc.cli import plugin
+
+    class Reply:
+        status_code = 200
+        content = b"x"
+        def raise_for_status(self): pass
+    monkeypatch.setattr(plugin.httpx, "get", lambda *a, **kw: Reply())
+    dv = tmp_path / ".obsidian" / "plugins" / plugin._DATAVIEW_ID; dv.mkdir(parents=True)
+    (dv / "manifest.json").write_text("old", encoding="utf-8")
+    calls = _spy_plugin_chmod(monkeypatch)
+    plugin._install_dataview(tmp_path)
+    assert sorted(calls) == [("main.js", 0o644), ("styles.css", 0o644)]
+
+
+def test_existing_obsidian_settings_files_keep_their_mode(monkeypatch, tmp_path):
+    import json
+    from synthadoc.cli import plugin
+    (tmp_path / ".obsidian").mkdir()
+    (tmp_path / ".obsidian" / "app.json").write_text("{}", encoding="utf-8")
     (tmp_path / ".obsidian" / "workspace.json").write_text(
         json.dumps({"main": {"type": "leaf", "state": {"type": "markdown", "state": {"mode": "source"}}}}),
         encoding="utf-8")
+    calls = _spy_plugin_chmod(monkeypatch)
     plugin._set_reading_view_default(tmp_path)
     plugin._patch_workspace_reading_view(tmp_path)
-    names = {n for n, m in calls if m == 0o644}
-    assert "app.json" in names and "workspace.json" in names
+    assert calls == []
+
+
+def test_a_reinstall_leaves_a_tighter_plugin_file_mode_alone(monkeypatch, tmp_path):
+    import os, stat
+    from synthadoc.cli import plugin
+    src = tmp_path / "src"; src.mkdir()
+    for name in plugin._PLUGIN_FILES:
+        (src / name).write_text("x", encoding="utf-8")
+    monkeypatch.setattr(plugin, "_PLUGIN_SRC", src)
+    wiki = tmp_path / "wiki"; wiki.mkdir()
+    plugin._install_plugin_into(wiki)
+    dest = wiki / ".obsidian" / "plugins" / plugin._PLUGIN_ID
+    if os.name == "posix":
+        os.chmod(dest / "data.json", 0o600)
+        os.chmod(dest / "main.js", 0o600)
+    calls = _spy_plugin_chmod(monkeypatch)
+    plugin._install_plugin_into(wiki)                    # upgrade: every file already exists
+    assert calls == []
+    if os.name == "posix":
+        assert stat.S_IMODE(os.stat(dest / "data.json").st_mode) == 0o600
+        assert stat.S_IMODE(os.stat(dest / "main.js").st_mode) == 0o600

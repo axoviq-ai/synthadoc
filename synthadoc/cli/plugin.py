@@ -30,13 +30,29 @@ _ANY_IFACE_ADDRS = frozenset({"0.0.0.0", "::"})
 
 
 def _share_readable(path: Path) -> None:
-    """Set a file the commands wrote to 644. A plain write follows the umask, and under umask 0000
-    (``docker exec``) that leaves plugin code and settings writable by every local account. A chmod
-    the system refuses (a file of another account) is ignored: the file keeps the mode it has."""
+    """Set a file the commands created to 644. A plain write follows the umask, and under umask
+    0000 (``docker exec``) that leaves plugin code and settings writable by every local account.
+    A chmod the system refuses is ignored: the file keeps the mode it has."""
     try:
         os.chmod(path, 0o644)
     except OSError:
         pass
+
+
+def _write_text(path: Path, text: str) -> None:
+    """Write *path*. A file that is new gets 644; one that exists keeps the mode its owner gave
+    it, so a tighter mode survives a reinstall."""
+    new = not path.exists()
+    path.write_text(text, encoding="utf-8", newline="\n")
+    if new:
+        _share_readable(path)
+
+
+def _write_bytes(path: Path, data: bytes) -> None:
+    new = not path.exists()
+    path.write_bytes(data)
+    if new:
+        _share_readable(path)
 
 
 def _write_plugin_data(wiki_path: Path, plugin_dir: Path) -> None:
@@ -75,8 +91,7 @@ def _write_plugin_data(wiki_path: Path, plugin_dir: Path) -> None:
             pass
 
     existing["serverUrl"] = server_url
-    data_json.write_text(json.dumps(existing, indent=2), encoding="utf-8", newline="\n")
-    _share_readable(data_json)
+    _write_text(data_json, json.dumps(existing, indent=2))
 
 
 def _update_community_plugins(wiki_path: Path, *plugin_ids: str) -> None:
@@ -98,8 +113,7 @@ def _update_community_plugins(wiki_path: Path, *plugin_ids: str) -> None:
             enabled.append(pid)
             changed = True
     if changed:
-        cp_file.write_text(json.dumps(enabled, indent=2), encoding="utf-8", newline="\n")
-        _share_readable(cp_file)
+        _write_text(cp_file, json.dumps(enabled, indent=2))
 
 
 def _install_dataview(wiki_path: Path) -> str:
@@ -115,13 +129,11 @@ def _install_dataview(wiki_path: Path) -> str:
         for fname in ("main.js", "manifest.json"):
             r = httpx.get(f"{_DATAVIEW_RELEASE_URL}/{fname}", follow_redirects=True, timeout=30)
             r.raise_for_status()
-            (dest_dir / fname).write_bytes(r.content)
-            _share_readable(dest_dir / fname)
+            _write_bytes(dest_dir / fname, r.content)
         try:
             r = httpx.get(f"{_DATAVIEW_RELEASE_URL}/styles.css", follow_redirects=True, timeout=30)
             if r.status_code == 200:
-                (dest_dir / "styles.css").write_bytes(r.content)
-                _share_readable(dest_dir / "styles.css")
+                _write_bytes(dest_dir / "styles.css", r.content)
         except Exception:
             pass
         return "installed"
@@ -158,8 +170,7 @@ def _set_reading_view_default(wiki_path: Path) -> bool:
     config[_OBSIDIAN_APP_JSON_KEY] = _OBSIDIAN_READING_VIEW
     config["newFileLocation"] = _OBSIDIAN_NEW_FILE_LOCATION
     config["newFileFolderPath"] = _OBSIDIAN_NEW_FILE_FOLDER
-    app_json.write_text(json.dumps(config, indent=2), encoding="utf-8", newline="\n")
-    _share_readable(app_json)
+    _write_text(app_json, json.dumps(config, indent=2))
     return True
 
 
@@ -205,8 +216,7 @@ def _patch_workspace_reading_view(wiki_path: Path) -> bool:
 
     _patch(workspace)
     if changed:
-        ws_json.write_text(json.dumps(workspace, indent=2), encoding="utf-8", newline="\n")
-        _share_readable(ws_json)
+        _write_text(ws_json, json.dumps(workspace, indent=2))
     return changed
 
 
@@ -219,8 +229,10 @@ def _install_plugin_into(wiki_path: Path) -> list[str]:
         src = _PLUGIN_SRC / filename
         if src.exists():
             # Content only: copy2 also sets the file times, which a file of another account refuses
+            new = not (dest_dir / filename).exists()
             shutil.copyfile(src, dest_dir / filename)
-            _share_readable(dest_dir / filename)
+            if new:
+                _share_readable(dest_dir / filename)
             copied.append(filename)
     if copied:
         _write_plugin_data(wiki_path, dest_dir)
