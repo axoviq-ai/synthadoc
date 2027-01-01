@@ -14,7 +14,7 @@ import sys
 import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Optional
+from typing import Callable, Optional
 
 
 def _iter_wiki_files(
@@ -218,10 +218,26 @@ def verify_checksum(zip_path: Path, expected: str) -> bool:
     return _compute_content_checksum(zip_path) == expected
 
 
-def extract_backup(zip_path: Path, target_dir: Path, wiki_name: str) -> Path:
-    """Extract backup to target_dir/<wiki_name>/ and return the wiki root path."""
+def mkdir_restored(path: Path) -> None:
+    """Create *path* and any missing parents as 755. A plain mkdir follows the umask, and a
+    process run with umask 0000 (``docker exec``) would make every restored folder 777."""
+    missing = []
+    for folder in (path, *path.parents):
+        if folder.exists():
+            break
+        missing.append(folder)
+    for folder in reversed(missing):
+        folder.mkdir(mode=0o755, exist_ok=True)
+
+
+def extract_backup(zip_path: Path, target_dir: Path, wiki_name: str,
+                   on_warning: Optional[Callable[[str], None]] = None) -> Path:
+    """Extract backup to target_dir/<wiki_name>/ and return the wiki root path.
+
+    A mode that cannot be applied to a file (it belongs to another account) is reported to
+    *on_warning* and the restore goes on."""
     wiki_root = Path(target_dir) / wiki_name
-    wiki_root.mkdir(parents=True, exist_ok=True)
+    mkdir_restored(wiki_root)
 
     with zipfile.ZipFile(zip_path, "r") as zf:
         for member in zf.namelist():
@@ -231,9 +247,9 @@ def extract_backup(zip_path: Path, target_dir: Path, wiki_name: str) -> Path:
             dest = dest.resolve()
             if not dest.is_relative_to(wiki_root.resolve()):  # pragma: no cover
                 continue  # skip any member that would escape the target directory
-            dest.parent.mkdir(parents=True, exist_ok=True)
+            mkdir_restored(dest.parent)
             dest.write_bytes(zf.read(member))
-            _narrow_to_backed_up_mode(dest, zf.getinfo(member))
+            _narrow_to_backed_up_mode(dest, zf.getinfo(member), on_warning)
 
     return wiki_root
 
@@ -248,23 +264,32 @@ def narrowed_mode(current: int, info: zipfile.ZipInfo) -> Optional[int]:
 
     It takes away the access the backed-up file did not have, so an owner-only file (config.toml at
     mode 600) does not come back readable by other accounts. A file is never given more than
-    *current* (what a new file gets from the umask, or what the file already had), and the setuid,
-    setgid and sticky bits are never restored. A zip that holds no mode (made on Windows) gives
-    None."""
+    *current* (what a new file gets from the umask, or what the file already had) apart from the
+    owner's read and write bits, which it always has: a read-only file would make the next restore
+    over it fail. The setuid, setgid and sticky bits are never restored. A zip that holds no mode
+    (made on Windows) gives None."""
     if info.create_system != 3:
         return None
     stored = (info.external_attr >> 16) & 0o777
     if not stored:
         return None
-    return (current & 0o777) & stored
+    return ((current & 0o777) & stored) | 0o600
 
 
-def _narrow_to_backed_up_mode(dest: Path, info: zipfile.ZipInfo) -> None:
+def _narrow_to_backed_up_mode(dest: Path, info: zipfile.ZipInfo,
+                              on_warning: Optional[Callable[[str], None]] = None) -> None:
     if not _has_posix_modes():
         return
-    mode = narrowed_mode(stat.S_IMODE(dest.stat().st_mode), info)
-    if mode is not None:
+    current = stat.S_IMODE(dest.stat().st_mode)
+    mode = narrowed_mode(current, info)
+    if mode is None or mode == current:
+        return
+    try:
         os.chmod(dest, mode)
+    except OSError as exc:      # a file of another account: writable through its group, not ours
+        if on_warning is not None:
+            on_warning(f"Could not set the mode of {dest.name} to {mode:o}: "
+                       f"{exc.strerror or exc}. The file was restored; check who can read it.")
 
 
 def rewrite_config(config_path: Path, new_port: int, new_domain: Optional[str] = None) -> None:

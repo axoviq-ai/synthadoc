@@ -4720,6 +4720,9 @@ Restore refuses a folder that already holds a wiki, because extracting over it w
 new files; restore into a new folder, or add `--force` to extract over it (files that are not in the backup stay).
 With `--force`, restore also refuses while a server is using that folder: a server holds a lock on
 `.synthadoc/server.lock`, and restore checks it and the wiki's port. Stop the server, then restore.
+If the only sign is a program answering on the wiki's port, or a lock file your account cannot read,
+add `--skip-server-check` once you know no server is serving the wiki; a held lock is never skipped.
+`--force` also restores over the folder the wiki is already registered at.
 A server from before this check holds no lock, and the lock may not be visible across the file share of
 Docker Desktop, so stop the server yourself first. A restored file is never given more access than the backup
 had, so an owner-only `config.toml` stays owner-only.

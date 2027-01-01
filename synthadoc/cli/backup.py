@@ -23,6 +23,7 @@ from synthadoc.cli._wiki import resolve_wiki, _raise_wiki_not_registered
 from synthadoc.core.backup_engine import (
     create_backup,
     mkdir_private,
+    mkdir_restored,
     short_wiki_name,
     read_manifest,
     validate_manifest,
@@ -90,6 +91,11 @@ def restore_cmd(
     target: Optional[str] = typer.Option(None, "--target", "-t", help="Parent directory for the restored wiki (default: same folder as the zip)"),
     port: Optional[int] = typer.Option(None, "--port", help="Override server port"),
     force: bool = typer.Option(False, "--force", help="Extract over a folder that already holds a wiki (files not in the backup stay)"),
+    skip_server_check: bool = typer.Option(
+        False, "--skip-server-check",
+        help="With --force: go ahead when the only sign of a server is a program answering on the "
+             "wiki's port, or a lock file this account cannot read. A server that holds the wiki's "
+             "lock is never skipped: stop it."),
 ) -> None:
     """Restore a wiki domain from a backup zip.
 
@@ -124,18 +130,30 @@ def restore_cmd(
     original_name: str = short_wiki_name(manifest["wiki_name"])
     wiki_name: str = name or original_name
 
+    # Where the wiki will be restored to (the folder is made further down)
+    planned_root = (Path(target.strip()).resolve() if target is not None
+                    else zip_path.parent) / wiki_name
+
     # Name conflict check
     registry = _read_registry()
     stale_port: int | None = None
     if wiki_name in registry:
         existing_path = registry[wiki_name]["path"]
         if Path(existing_path).exists():
-            E.cli_error(
-                E.WIKI_ALREADY_EXISTS,
-                f"Wiki '{wiki_name}' is already registered at {existing_path}.",
-                f"Use --name to choose a different name, or uninstall first:\n"
-                f"  synthadoc uninstall {wiki_name}",
-            )
+            if force and Path(existing_path).resolve() == planned_root.resolve():
+                # The wiki's own folder: this is what --force is for. Its port is its own.
+                raw_port = registry[wiki_name].get("port")
+                if raw_port:
+                    stale_port = int(raw_port)
+            else:
+                E.cli_error(
+                    E.WIKI_ALREADY_EXISTS,
+                    f"Wiki '{wiki_name}' is already registered at {existing_path}.",
+                    (f"To restore over that folder, add --force (stop its server first).\n"
+                     if Path(existing_path).resolve() == planned_root.resolve() else "")
+                    + f"Use --name to choose a different name, or uninstall first (this deletes "
+                      f"the wiki):\n  synthadoc uninstall {wiki_name}",
+                )
         else:
             raw_port = registry[wiki_name].get("port")
             if raw_port:
@@ -164,7 +182,7 @@ def restore_cmd(
     else:
         target_dir = Path(target.strip()).resolve()
     try:
-        target_dir.mkdir(parents=True, exist_ok=True)
+        mkdir_restored(target_dir)
     except OSError as exc:
         E.cli_error(
             E.WIKI_INVALID,
@@ -176,15 +194,14 @@ def restore_cmd(
     # server. Stop unless the person asks for it.
     existing = target_dir / wiki_name
     if force and (existing / ".synthadoc" / "config.toml").exists():
-        in_use = _server_using(existing)
-        if in_use:
-            E.cli_error(
-                E.WIKI_ALREADY_EXISTS,
-                f"{existing} is in use: {in_use}. Extracting over it now would overwrite "
-                f"audit.db and pages under the running server.",
-                "Stop the server (synthadoc stop, or Ctrl+C where it runs), then run the "
-                "restore again.",
-            )
+        kind, in_use = _server_using(existing)
+        if kind == "held" or (kind and not skip_server_check):
+            hint = ("Stop the server (synthadoc stop, or Ctrl+C where it runs), then run the "
+                    "restore again.")
+            if kind != "held":
+                hint += (" If you know no server is serving this wiki, add --skip-server-check "
+                         "to restore anyway.")
+            E.cli_error(E.WIKI_ALREADY_EXISTS, f"Cannot restore over {existing}: {in_use}.", hint)
     if not force and (existing / ".synthadoc" / "config.toml").exists():
         E.cli_error(
             E.WIKI_ALREADY_EXISTS,
@@ -215,7 +232,8 @@ def restore_cmd(
 
     # Extract
     typer.echo(f"\nRestoring '{wiki_name}' to {target_dir / wiki_name} ...")
-    wiki_root = extract_backup(zip_path, target_dir, wiki_name)
+    wiki_root = extract_backup(zip_path, target_dir, wiki_name,
+                               on_warning=lambda m: typer.echo(f"  Warning: {m}", err=True))
 
     # Rewrite config.toml
     config_path = wiki_root / ".synthadoc" / "config.toml"
@@ -253,18 +271,25 @@ def restore_cmd(
         typer.echo(f"  - Open the vault in Obsidian - plugin is ready")
 
 
-def _server_using(wiki_root: Path) -> str | None:
-    """Why a server looks to be using *wiki_root*, or None. The lock a server holds is certain
-    evidence. An answer on the wiki's own port also catches a server from before that lock existed
-    that runs on this machine. Neither reaches a server the lock cannot be seen from (see
-    synthadoc.core.server_lock), so a wiki can still be in use when this finds nothing."""
-    from synthadoc.core.server_lock import server_lock_is_held
-    if server_lock_is_held(wiki_root):
-        return "a running server holds its lock"
+def _server_using(wiki_root: Path) -> tuple[str | None, str]:
+    """(kind, why) for a server that looks to be using *wiki_root*; (None, "") when nothing does.
+    kind is "held" (its lock is held: certain), "unknown" (the lock file cannot be opened, so
+    nobody can tell) or "port" (something answers on the wiki's port: it may be another program).
+    The port also catches a server from before the lock existed that runs on this machine. None of
+    this reaches a server the lock cannot be seen from (see synthadoc.core.server_lock), so a wiki
+    can still be in use when this finds nothing."""
+    from synthadoc.core.server_lock import server_lock_status
+    status = server_lock_status(wiki_root)
+    if status == "held":
+        return "held", "a server is running on this wiki (it holds .synthadoc/server.lock)"
+    if status == "unknown":
+        return "unknown", ("cannot tell whether a server is running: .synthadoc/server.lock "
+                           "exists and this account cannot open it")
     port = _configured_port(wiki_root / ".synthadoc" / "config.toml")
     if port is not None and _port_answers(port):
-        return f"something is answering on its port {port}"
-    return None
+        return "port", (f"something is answering on port {port}, this wiki's port. It may be the "
+                        f"wiki's server or another program")
+    return None, ""
 
 
 def _configured_port(config_path: Path) -> int | None:

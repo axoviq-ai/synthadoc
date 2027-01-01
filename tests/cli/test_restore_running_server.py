@@ -95,3 +95,107 @@ def test_a_restore_into_a_new_folder_does_not_look_for_a_server(tmp_path):
         result = runner.invoke(app, ["restore", str(zip_path), "--target", str(out),
                                      "--port", "7071"])
     assert result.exit_code == 0, result.output
+
+
+# ── the port check and the lock that cannot be read ──────────────────────────
+
+def _listening_wiki(tmp_path):
+    wiki = _make_wiki(tmp_path)
+    listener = socket.socket()
+    listener.bind(("127.0.0.1", 0)); listener.listen()
+    port = listener.getsockname()[1]
+    (wiki / ".synthadoc" / "config.toml").write_text(
+        f'[wiki]\ndomain = "my-wiki"\n[server]\nport = {port}\n', encoding="utf-8")
+    return wiki, listener, port
+
+
+def _force(tmp_path, wiki, *extra):
+    zip_path = _make_backup_zip(wiki, tmp_path / "zips")
+    with _patch_registry_for_restore(), _patch_write_registry(), _patch_reserved_ports(), \
+            _patch_schedule_apply():
+        return runner.invoke(app, ["restore", str(zip_path), "--target", str(tmp_path),
+                                   "--name", "my-wiki", "--port", "7071", "--force", *extra])
+
+
+def test_the_port_message_does_not_claim_a_server_is_running(tmp_path):
+    wiki, listener, port = _listening_wiki(tmp_path)
+    try:
+        result = _force(tmp_path, wiki)
+    finally:
+        listener.close()
+    assert result.exit_code != 0
+    out = " ".join(result.output.split())
+    assert f"something is answering on port {port}" in out
+    assert "--skip-server-check" in out
+    assert "running server holds" not in out
+
+
+def test_skip_server_check_goes_past_an_unrelated_program_on_the_port(tmp_path):
+    wiki, listener, port = _listening_wiki(tmp_path)
+    try:
+        result = _force(tmp_path, wiki, "--skip-server-check")
+    finally:
+        listener.close()
+    assert result.exit_code == 0, result.output
+
+
+def test_skip_server_check_never_goes_past_a_held_lock(tmp_path):
+    wiki = _wiki_on_a_free_port(tmp_path)
+    assert hold_server_lock(wiki)
+    result = _force(tmp_path, wiki, "--skip-server-check")
+    assert result.exit_code != 0
+    assert "holds" in " ".join(result.output.split())
+
+
+def test_a_lock_file_that_cannot_be_read_refuses_and_says_so(tmp_path):
+    wiki = _wiki_on_a_free_port(tmp_path)
+    with patch("synthadoc.core.server_lock.server_lock_status", return_value="unknown"):
+        result = _force(tmp_path, wiki)
+    out = " ".join(result.output.split())
+    assert result.exit_code != 0
+    assert "server.lock" in out and "cannot tell" in out and "--skip-server-check" in out
+
+
+def test_skip_server_check_goes_past_a_lock_file_that_cannot_be_read(tmp_path):
+    wiki = _wiki_on_a_free_port(tmp_path)
+    with patch("synthadoc.core.server_lock.server_lock_status", return_value="unknown"):
+        result = _force(tmp_path, wiki, "--skip-server-check")
+    assert result.exit_code == 0, result.output
+
+
+# ── restoring into the wiki's own registered folder ──────────────────────────
+
+def _restore_registered(tmp_path, *extra):
+    wiki = _wiki_on_a_free_port(tmp_path)
+    zip_path = _make_backup_zip(wiki, tmp_path / "zips")
+    (wiki / "wiki" / "added-later.md").write_text("# later", encoding="utf-8")
+    registry = {"my-wiki": {"path": str(wiki), "port": 7055}}
+    with patch("synthadoc.cli.backup._read_registry", return_value=registry), \
+            _patch_write_registry(), _patch_reserved_ports(), _patch_schedule_apply():
+        return wiki, runner.invoke(app, ["restore", str(zip_path), "--target", str(tmp_path),
+                                         "--name", "my-wiki", "--port", "7071", *extra])
+
+
+def test_force_restores_into_the_folder_the_wiki_is_already_registered_at(tmp_path):
+    wiki, result = _restore_registered(tmp_path, "--force")
+    assert result.exit_code == 0, result.output
+    assert (wiki / "wiki" / "page1.md").exists()
+
+
+def test_without_force_the_hint_names_force_not_only_uninstall(tmp_path):
+    wiki, result = _restore_registered(tmp_path)
+    out = " ".join(result.output.split())
+    assert result.exit_code != 0
+    assert "--force" in out
+
+
+def test_a_wiki_registered_in_another_folder_is_still_refused_with_force(tmp_path):
+    wiki = _wiki_on_a_free_port(tmp_path)
+    zip_path = _make_backup_zip(wiki, tmp_path / "zips")
+    other = tmp_path / "elsewhere"; other.mkdir()
+    registry = {"my-wiki": {"path": str(other), "port": 7055}}
+    with patch("synthadoc.cli.backup._read_registry", return_value=registry), \
+            _patch_write_registry(), _patch_reserved_ports(), _patch_schedule_apply():
+        result = runner.invoke(app, ["restore", str(zip_path), "--target", str(tmp_path),
+                                     "--name", "my-wiki", "--port", "7071", "--force"])
+    assert result.exit_code != 0

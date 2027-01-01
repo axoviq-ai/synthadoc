@@ -42,6 +42,9 @@ def _zip(path, entries):
 
 @pytest.mark.parametrize("current, stored, expected", [
     (0o644, 0o600, 0o600),     # an owner-only file comes back owner-only
+    (0o644, 0o400, 0o600),     # never read-only: the next restore has to write it again
+    (0o644, 0o444, 0o644),
+    (0o400, 0o644, 0o600),     # a read-only file on disk becomes writable for its owner
     (0o600, 0o644, 0o600),     # a file is never made wider than it is
     (0o644, 0o666, 0o644),     # a loose stored mode does not widen a new file
     (0o644, 0o777, 0o644),
@@ -113,3 +116,73 @@ def test_a_real_restore_over_a_wider_file_narrows_it(tmp_path):
     assert (target / "config.toml").read_bytes() == b"port = 1\n"
     if backup_engine._has_posix_modes():
         assert stat.S_IMODE(os.stat(target / "config.toml").st_mode) == 0o600
+
+
+# ── a restore must not fail or leave a file read-only ────────────────────────
+
+def test_a_read_only_backed_up_file_can_be_restored_twice(tmp_path):
+    z = _zip(tmp_path / "b.zip", {"wiki/ro.md": (b"# one", 0o400), "wiki/b.md": (b"# b", 0o444)})
+    root = extract_backup(z, tmp_path / "out", "w")
+    z2 = _zip(tmp_path / "b2.zip", {"wiki/ro.md": (b"# two", 0o400), "wiki/b.md": (b"# b2", 0o444)})
+    extract_backup(z2, tmp_path / "out", "w")          # must not raise PermissionError
+    assert (root / "wiki" / "ro.md").read_bytes() == b"# two"
+    if backup_engine._has_posix_modes():
+        assert stat.S_IMODE(os.stat(root / "wiki" / "ro.md").st_mode) & 0o200, "owner can write"
+
+
+def test_no_chmod_is_made_when_the_mode_would_not_change(monkeypatch, tmp_path):
+    monkeypatch.setattr(backup_engine, "_has_posix_modes", lambda: True)
+    calls = _spy_chmod(monkeypatch)
+    z = _zip(tmp_path / "b.zip", {"wiki/a.md": (b"# a", 0o644)})
+    root = extract_backup(z, tmp_path / "out", "w")
+    current = stat.S_IMODE(os.stat(root / "wiki" / "a.md").st_mode)
+    calls.clear()
+    z2 = _zip(tmp_path / "b2.zip", {"wiki/a.md": (b"# a2", current | 0o600)})
+    extract_backup(z2, tmp_path / "out", "w")
+    assert calls == [] or calls[0][1] != current        # unchanged mode: nothing to do
+
+
+def test_a_refused_chmod_warns_and_the_restore_goes_on(monkeypatch, tmp_path):
+    """A file owned by another account can be written (group access) but not chmod-ed."""
+    monkeypatch.setattr(backup_engine, "_has_posix_modes", lambda: True)
+
+    def refuse(path, mode):
+        raise PermissionError(1, "Operation not permitted")
+    monkeypatch.setattr(backup_engine.os, "chmod", refuse)
+    z = _zip(tmp_path / "b.zip", {"wiki/a.md": (b"# a", 0o600), "wiki/b.md": (b"# b", 0o600)})
+    warnings: list[str] = []
+    root = extract_backup(z, tmp_path / "out", "w", on_warning=warnings.append)
+    assert (root / "wiki" / "a.md").read_bytes() == b"# a"
+    assert (root / "wiki" / "b.md").read_bytes() == b"# b"     # both files restored
+    assert len(warnings) == 2 and "a.md" in warnings[0] and "mode" in warnings[0].lower()
+
+
+# ── folders ──────────────────────────────────────────────────────────────────
+
+def test_restored_folders_are_made_without_write_access_for_others(monkeypatch, tmp_path):
+    """Under umask 0000 (docker exec) a plain mkdir gives 777. The mode is asked for explicitly."""
+    modes = []
+    real_mkdir = backup_engine.Path.mkdir
+
+    def spy(self, mode=0o777, parents=False, exist_ok=False):
+        modes.append(mode)
+        return real_mkdir(self, mode=mode, parents=parents, exist_ok=exist_ok)
+    monkeypatch.setattr(backup_engine.Path, "mkdir", spy)
+    z = _zip(tmp_path / "b.zip", {".synthadoc/extracted/deep/a.txt": (b"x", 0o644)})
+    root = extract_backup(z, tmp_path / "out" / "nested", "w")
+    assert modes and all(m == 0o755 for m in modes), modes
+    assert (root / ".synthadoc" / "extracted" / "deep" / "a.txt").exists()
+
+
+def test_restored_folders_come_back_755_under_umask_zero(tmp_path):
+    z = _zip(tmp_path / "b.zip", {"wiki/sub/a.md": (b"x", 0o644)})
+    old = os.umask(0)
+    try:
+        root = extract_backup(z, tmp_path / "out", "w")
+    finally:
+        os.umask(old)
+    if backup_engine._has_posix_modes():
+        for d in (root, root / "wiki", root / "wiki" / "sub"):
+            assert stat.S_IMODE(os.stat(d).st_mode) == 0o755, d
+    else:
+        assert (root / "wiki" / "sub").is_dir()
