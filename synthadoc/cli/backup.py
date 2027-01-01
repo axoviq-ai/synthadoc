@@ -23,6 +23,7 @@ from synthadoc.cli._wiki import resolve_wiki, _raise_wiki_not_registered
 from synthadoc.core.backup_engine import (
     create_backup,
     mkdir_private,
+    mkdir_restored,
     short_wiki_name,
     read_manifest,
     validate_manifest,
@@ -90,6 +91,11 @@ def restore_cmd(
     target: Optional[str] = typer.Option(None, "--target", "-t", help="Parent directory for the restored wiki (default: same folder as the zip)"),
     port: Optional[int] = typer.Option(None, "--port", help="Override server port"),
     force: bool = typer.Option(False, "--force", help="Extract over a folder that already holds a wiki (files not in the backup stay)"),
+    skip_server_check: bool = typer.Option(
+        False, "--skip-server-check",
+        help="With --force: go ahead when the only sign of a server is a program answering on the "
+             "wiki's port, or a lock file this account cannot read. A server that holds the wiki's "
+             "lock is never skipped: stop it."),
 ) -> None:
     """Restore a wiki domain from a backup zip.
 
@@ -124,18 +130,30 @@ def restore_cmd(
     original_name: str = short_wiki_name(manifest["wiki_name"])
     wiki_name: str = name or original_name
 
+    # Where the wiki will be restored to (the folder is made further down)
+    planned_root = (Path(target.strip()).resolve() if target is not None
+                    else zip_path.parent) / wiki_name
+
     # Name conflict check
     registry = _read_registry()
     stale_port: int | None = None
     if wiki_name in registry:
         existing_path = registry[wiki_name]["path"]
         if Path(existing_path).exists():
-            E.cli_error(
-                E.WIKI_ALREADY_EXISTS,
-                f"Wiki '{wiki_name}' is already registered at {existing_path}.",
-                f"Use --name to choose a different name, or uninstall first:\n"
-                f"  synthadoc uninstall {wiki_name}",
-            )
+            if force and Path(existing_path).resolve() == planned_root.resolve():
+                # The wiki's own folder: this is what --force is for. Its port is its own.
+                raw_port = registry[wiki_name].get("port")
+                if raw_port:
+                    stale_port = int(raw_port)
+            else:
+                E.cli_error(
+                    E.WIKI_ALREADY_EXISTS,
+                    f"Wiki '{wiki_name}' is already registered at {existing_path}.",
+                    (f"To restore over that folder, add --force (stop its server first).\n"
+                     if Path(existing_path).resolve() == planned_root.resolve() else "")
+                    + f"Use --name to choose a different name, or uninstall first (this deletes "
+                      f"the wiki):\n  synthadoc uninstall {wiki_name}",
+                )
         else:
             raw_port = registry[wiki_name].get("port")
             if raw_port:
@@ -164,7 +182,7 @@ def restore_cmd(
     else:
         target_dir = Path(target.strip()).resolve()
     try:
-        target_dir.mkdir(parents=True, exist_ok=True)
+        mkdir_restored(target_dir)
     except OSError as exc:
         E.cli_error(
             E.WIKI_INVALID,
@@ -175,6 +193,16 @@ def restore_cmd(
     # Extracting over a wiki would mix old and new files, and overwrite audit.db under a running
     # server. Stop unless the person asks for it.
     existing = target_dir / wiki_name
+    if force and (existing / ".synthadoc" / "config.toml").exists():
+        kind, in_use = _server_using(existing)
+        if kind == "held" or (kind and not skip_server_check):
+            hint = ("Stop the server (synthadoc stop, or Ctrl+C where it runs), then run the "
+                    "restore again.")
+            if kind != "held":
+                hint += (" If you know no server is serving this wiki, add --skip-server-check "
+                         "to restore anyway (the wiki gets another port if this one is taken: "
+                         "pass --port N to keep it).")
+            E.cli_error(E.WIKI_ALREADY_EXISTS, f"Cannot restore over {existing}: {in_use}.", hint)
     if not force and (existing / ".synthadoc" / "config.toml").exists():
         E.cli_error(
             E.WIKI_ALREADY_EXISTS,
@@ -205,7 +233,12 @@ def restore_cmd(
 
     # Extract
     typer.echo(f"\nRestoring '{wiki_name}' to {target_dir / wiki_name} ...")
-    wiki_root = extract_backup(zip_path, target_dir, wiki_name)
+    mode_warnings: list[str] = []
+    wiki_root = extract_backup(zip_path, target_dir, wiki_name, on_warning=mode_warnings.append)
+    if mode_warnings:
+        what = (mode_warnings[0] if len(mode_warnings) == 1 else
+                f"The access of {len(mode_warnings)} files could not be set (first: {mode_warnings[0]})")
+        typer.echo(f"  Warning: {what} The files were restored; check who can read them.", err=True)
 
     # Rewrite config.toml
     config_path = wiki_root / ".synthadoc" / "config.toml"
@@ -226,21 +259,66 @@ def restore_cmd(
     _apply_schedules(wiki_root, wiki_name)
 
     # Auto-reinstall Obsidian plugin if it was present when the backup was made.
+    plugin_reinstalled = False
     if manifest.get("obsidian_plugin"):
         from synthadoc.cli.plugin import _install_plugin_into, _update_community_plugins, _PLUGIN_SRC, _DATAVIEW_ID, _PLUGIN_ID
         if _PLUGIN_SRC.exists():
-            _install_plugin_into(wiki_root)
-            _update_community_plugins(wiki_root, _DATAVIEW_ID, _PLUGIN_ID)
+            try:
+                _install_plugin_into(wiki_root)
+                _update_community_plugins(wiki_root, _DATAVIEW_ID, _PLUGIN_ID)
+                plugin_reinstalled = True
+            except OSError as exc:      # files of another account: the wiki itself is restored
+                typer.echo(f"  Warning: could not reinstall the Obsidian plugin ({exc.strerror or exc}). "
+                           f"Run: synthadoc plugin install -w {wiki_name}", err=True)
 
     typer.echo(f"\nOK Restored '{wiki_name}' on port {effective_port}")
     typer.echo(f"  Path: {wiki_root}")
-    if manifest.get("obsidian_plugin"):
+    if plugin_reinstalled:
         typer.echo(f"  OK Obsidian plugin reinstalled")
     typer.echo(f"\nNext steps:")
     typer.echo(f"  - Set your LLM API key in your shell environment")
     typer.echo(f"  - Start the server:   synthadoc serve -w {wiki_name}")
-    if manifest.get("obsidian_plugin"):
+    if plugin_reinstalled:
         typer.echo(f"  - Open the vault in Obsidian - plugin is ready")
+
+
+def _server_using(wiki_root: Path) -> tuple[str | None, str]:
+    """(kind, why) for a server that looks to be using *wiki_root*; (None, "") when nothing does.
+    kind is "held" (its lock is held: certain), "unknown" (the lock file cannot be opened, so
+    nobody can tell) or "port" (something answers on the wiki's port: it may be another program).
+    The port also catches a server from before the lock existed that runs on this machine. None of
+    this reaches a server the lock cannot be seen from (see synthadoc.core.server_lock), so a wiki
+    can still be in use when this finds nothing."""
+    from synthadoc.core.server_lock import server_lock_status
+    status = server_lock_status(wiki_root)
+    if status == "held":
+        return "held", "a server is running on this wiki (it holds .synthadoc/server.lock)"
+    if status == "unknown":
+        return "unknown", ("cannot tell whether a server is running: .synthadoc/server.lock "
+                           "exists and this account cannot open it")
+    port = _configured_port(wiki_root / ".synthadoc" / "config.toml")
+    if port is not None and _port_answers(port):
+        return "port", (f"something is answering on port {port}, this wiki's port. It may be the "
+                        f"wiki's server or another program")
+    return None, ""
+
+
+def _configured_port(config_path: Path) -> int | None:
+    import tomllib
+    try:
+        with open(config_path, "rb") as fh:
+            return int(tomllib.load(fh).get("server", {}).get("port"))
+    except (OSError, ValueError, TypeError, tomllib.TOMLDecodeError):
+        return None
+
+
+def _port_answers(port: int) -> bool:
+    import socket
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=0.5):
+            return True
+    except OSError:
+        return False
 
 
 def _read_backed_up_port(zip_path: Path) -> int:

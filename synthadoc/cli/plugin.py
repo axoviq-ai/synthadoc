@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
+import stat
 from pathlib import Path
 from typing import Optional
 
 import httpx
 import typer
 
+from synthadoc.core.backup_engine import mkdir_restored
 from synthadoc.cli._wiki import resolve_wiki, resolve_wiki_path, _read_registry, LOOPBACK_HOST, _fallback_wiki_root
 plugin_app = typer.Typer(name="plugin", help="Manage the Synthadoc Obsidian plugin.")
 
@@ -26,6 +29,34 @@ _OBSIDIAN_NEW_FILE_FOLDER = "wiki"
 
 _LOOPBACK_ADDRS = frozenset({"127.0.0.1", "::1", "localhost"})
 _ANY_IFACE_ADDRS = frozenset({"0.0.0.0", "::"})
+
+
+def _mode_of(path: Path) -> int:
+    return stat.S_IMODE(os.stat(path).st_mode)
+
+
+def _share_readable(path: Path) -> None:
+    """Take group and other write access off a file the commands wrote. A plain write follows the
+    umask, and under umask 0000 (``docker exec``) that leaves plugin code and settings writable by
+    every local account, whether the file is new or a template put it there. Access is never added:
+    a tighter mode (600) stays, and a chmod the system refuses is ignored."""
+    try:
+        current = _mode_of(path)
+        limited = current & ~0o022
+        if limited != current:
+            os.chmod(path, limited)
+    except OSError:
+        pass
+
+
+def _write_text(path: Path, text: str) -> None:
+    path.write_text(text, encoding="utf-8", newline="\n")
+    _share_readable(path)
+
+
+def _write_bytes(path: Path, data: bytes) -> None:
+    path.write_bytes(data)
+    _share_readable(path)
 
 
 def _write_plugin_data(wiki_path: Path, plugin_dir: Path) -> None:
@@ -64,13 +95,13 @@ def _write_plugin_data(wiki_path: Path, plugin_dir: Path) -> None:
             pass
 
     existing["serverUrl"] = server_url
-    data_json.write_text(json.dumps(existing, indent=2), encoding="utf-8", newline="\n")
+    _write_text(data_json, json.dumps(existing, indent=2))
 
 
 def _update_community_plugins(wiki_path: Path, *plugin_ids: str) -> None:
     """Add plugin IDs to .obsidian/community-plugins.json, creating the file if absent."""
     obsidian_dir = wiki_path / ".obsidian"
-    obsidian_dir.mkdir(parents=True, exist_ok=True)
+    mkdir_restored(obsidian_dir)
     cp_file = obsidian_dir / "community-plugins.json"
     enabled: list[str] = []
     if cp_file.exists():
@@ -86,7 +117,7 @@ def _update_community_plugins(wiki_path: Path, *plugin_ids: str) -> None:
             enabled.append(pid)
             changed = True
     if changed:
-        cp_file.write_text(json.dumps(enabled, indent=2), encoding="utf-8", newline="\n")
+        _write_text(cp_file, json.dumps(enabled, indent=2))
 
 
 def _install_dataview(wiki_path: Path) -> str:
@@ -97,16 +128,16 @@ def _install_dataview(wiki_path: Path) -> str:
     dest_dir = wiki_path / ".obsidian" / "plugins" / _DATAVIEW_ID
     if (dest_dir / "main.js").exists():
         return "skipped"
-    dest_dir.mkdir(parents=True, exist_ok=True)
+    mkdir_restored(dest_dir)
     try:
         for fname in ("main.js", "manifest.json"):
             r = httpx.get(f"{_DATAVIEW_RELEASE_URL}/{fname}", follow_redirects=True, timeout=30)
             r.raise_for_status()
-            (dest_dir / fname).write_bytes(r.content)
+            _write_bytes(dest_dir / fname, r.content)
         try:
             r = httpx.get(f"{_DATAVIEW_RELEASE_URL}/styles.css", follow_redirects=True, timeout=30)
             if r.status_code == 200:
-                (dest_dir / "styles.css").write_bytes(r.content)
+                _write_bytes(dest_dir / "styles.css", r.content)
         except Exception:
             pass
         return "installed"
@@ -123,7 +154,7 @@ def _set_reading_view_default(wiki_path: Path) -> bool:
     Idempotent - does not write if the setting is already correct.
     """
     obsidian_dir = wiki_path / ".obsidian"
-    obsidian_dir.mkdir(parents=True, exist_ok=True)
+    mkdir_restored(obsidian_dir)
     app_json = obsidian_dir / "app.json"
     config: dict = {}
     if app_json.exists():
@@ -143,7 +174,7 @@ def _set_reading_view_default(wiki_path: Path) -> bool:
     config[_OBSIDIAN_APP_JSON_KEY] = _OBSIDIAN_READING_VIEW
     config["newFileLocation"] = _OBSIDIAN_NEW_FILE_LOCATION
     config["newFileFolderPath"] = _OBSIDIAN_NEW_FILE_FOLDER
-    app_json.write_text(json.dumps(config, indent=2), encoding="utf-8", newline="\n")
+    _write_text(app_json, json.dumps(config, indent=2))
     return True
 
 
@@ -189,19 +220,21 @@ def _patch_workspace_reading_view(wiki_path: Path) -> bool:
 
     _patch(workspace)
     if changed:
-        ws_json.write_text(json.dumps(workspace, indent=2), encoding="utf-8", newline="\n")
+        _write_text(ws_json, json.dumps(workspace, indent=2))
     return changed
 
 
 def _install_plugin_into(wiki_path: Path) -> list[str]:
     """Copy plugin files into wiki_path and write data.json.  Returns copied filenames."""
     dest_dir = wiki_path / ".obsidian" / "plugins" / _PLUGIN_ID
-    dest_dir.mkdir(parents=True, exist_ok=True)
+    mkdir_restored(dest_dir)
     copied = []
     for filename in _PLUGIN_FILES:
         src = _PLUGIN_SRC / filename
         if src.exists():
-            shutil.copy2(src, dest_dir / filename)
+            # Content only: copy2 also sets the file times, which a file of another account refuses
+            shutil.copyfile(src, dest_dir / filename)
+            _share_readable(dest_dir / filename)
             copied.append(filename)
     if copied:
         _write_plugin_data(wiki_path, dest_dir)

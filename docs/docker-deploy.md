@@ -1349,7 +1349,7 @@ A backup made inside a container is named `synthadoc-backup-wiki-<date>-<time>.z
 sees the wiki as `/wiki`, so the file says `wiki`. Restore it into a **new** wiki folder with a
 one-off container (nothing needs to be running), then start a container on that folder as in
 [Step 4](#step-4--start-the-container). Name the wiki with `--name`; without it the restored folder
-is called `wiki`. Restore refuses a folder that already holds a wiki, so it cannot mix old and new files; to extract over one on purpose, stop its container and add `--force`. The backup's files replace the ones with the same name; files that are not in the backup stay.
+is called `wiki`. Restore refuses a folder that already holds a wiki, so it cannot mix old and new files; to extract over one on purpose, stop its container and add `--force`. The backup's files replace the ones with the same name; files that are not in the backup stay. Restore refuses with `--force` while a server is using the folder, which it sees through a lock file the server holds (two containers on one Linux host share it). Docker Desktop's file share may not carry that lock, so stop the container first either way. A restore run as another user (`--user`) can read the lock; if the lock file exists and it still cannot open it, it refuses, and `--skip-server-check` goes past that once you know the server is stopped. A restored file keeps the backup's access: an owner-only `config.toml` stays owner-only.
 
 **Windows:**
 ```bat
