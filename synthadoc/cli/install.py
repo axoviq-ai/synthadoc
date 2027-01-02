@@ -178,17 +178,18 @@ def _ask_for_description(description: Optional[str]) -> Optional[str]:
     return description
 
 
-def _write_scope(dest: Path, domain: str, description: Optional[str], domain_given: bool) -> bool:
-    """Write wiki/purpose.md for a wiki that was not made from a demo or template. Returns True
-    when no scope was set, so the caller can say how to set one."""
+def _write_scope(dest: Path, domain: str, description: Optional[str], domain_given: bool) -> str:
+    """Write wiki/purpose.md for a wiki that was not made from a demo or template. Returns how the
+    scope was set: "described", "label" (only --domain) or "none", so the caller can say how to
+    improve it."""
     purpose = dest / "wiki" / "purpose.md"
     if description:
         purpose.write_text(scoped_purpose(domain, description), encoding="utf-8", newline="\n")
-        return False
+        return "described"
     if not domain_given:
         purpose.write_text(no_scope_purpose(), encoding="utf-8", newline="\n")
-        return True
-    return False
+        return "none"
+    return "label"
 
 
 @app.command("install")
@@ -272,7 +273,7 @@ def install_cmd(
             "Edit wiki/purpose.md after the install, or install without --demo and --template.",
         )
     domain_given = domain is not None
-    no_scope = False
+    scope_state = "described"
     if not (demo or template):
         description = _ask_for_description(description)
 
@@ -343,7 +344,7 @@ def install_cmd(
                        f"Run: synthadoc audit backfill-citations -w {name}", err=True)
     else:
         init_wiki(dest, domain, port=effective_port)
-        no_scope = _write_scope(dest, domain, description, domain_given)
+        scope_state = _write_scope(dest, domain, description, domain_given)
 
     if template:
         # `guidelines` already resolved before init_wiki - ref is valid at this point
@@ -435,11 +436,16 @@ def install_cmd(
         else:
             typer.echo(f"  4. Ingest your sources:   synthadoc ingest <file>")
             typer.echo(f"  5. Generate index:        synthadoc scaffold")
-        if no_scope:
+        if scope_state == "none":
             typer.echo()
             typer.echo(f"No scope is set yet, so every source is accepted. To set one, edit "
                        f"{name}/wiki/purpose.md.")
             typer.echo(f"(A new wiki can take it at install: --description \"what this wiki is for\".)")
+        elif scope_state == "label":
+            typer.echo()
+            typer.echo(f"The scope is only the label \"{domain}\": sources are judged against that "
+                       f"alone. For a clearer scope, write a sentence or two in {name}/wiki/purpose.md")
+            typer.echo(f"(a new wiki can take it at install: --description \"what this wiki is for\".)")
 
     if template:
         typer.echo()

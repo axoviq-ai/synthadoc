@@ -15,7 +15,7 @@ NO_SCOPE_MARKER = "<!-- scope: not set -->"
 
 # A description with fewer words than this gets a hint. A word count cannot tell a clear
 # description from a vague one, so it only decides whether to mention it.
-SHORT_DESCRIPTION_WORDS = 6
+SHORT_DESCRIPTION_WORDS = 10
 
 SESSION_TRANSCRIPTS_LINE = ("Also accepted: AI coding session transcripts "
                             "(.jsonl files from Claude Code, Codex, Cursor).")

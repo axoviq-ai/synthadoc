@@ -27,4 +27,4 @@ def test_scoped_text_carries_domain_and_description():
 
 
 def test_short_means_fewer_than_the_threshold_of_words():
-    assert SHORT_DESCRIPTION_WORDS >= 3
+    assert SHORT_DESCRIPTION_WORDS == 10

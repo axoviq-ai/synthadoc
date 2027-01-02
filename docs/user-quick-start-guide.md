@@ -4163,7 +4163,7 @@ synthadoc status
 
 `--domain` is a separate, short label (48 characters at most) that goes into `config.toml` and the skill files `AGENTS.md`, `CLAUDE.md` and `GEMINI.md`. If you leave it out, it is made from the wiki name.
 
-If you give neither `--description` nor `--domain`, no scope is set: `purpose.md` says so and every source is accepted until you write one. At a terminal, install asks for the description (press Enter to skip); otherwise it prints a hint. It never stops the install. `--demo` and `--template` wikis come with their own scope and do not take `--description`.
+If you give neither `--description` nor `--domain`, no scope is set: `purpose.md` says so and every source is accepted until you write one. If the description is missing or under 10 words, install asks for one at a terminal (press Enter to skip) and otherwise prints a hint. A wiki given only `--domain` is told that its scope is just that label. None of this stops the install. `--demo` and `--template` wikis come with their own scope and do not take `--description`.
 
 ### 2. Start the server
 

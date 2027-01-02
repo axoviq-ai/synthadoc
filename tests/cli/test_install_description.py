@@ -91,6 +91,28 @@ def test_a_very_short_description_is_kept_with_a_hint(tmp_path):
     assert "short" in result.output.lower()
 
 
+def test_nine_words_is_still_short_and_ten_is_enough(tmp_path):
+    nine = "Notes on home solar panels and batteries for Ontario"            # 9 words
+    ten = "Notes on home solar panels and batteries for Ontario homes"       # 10 words
+    assert len(nine.split()) == 9 and len(ten.split()) == 10
+    assert "short" in _install(tmp_path, "--description", nine).output.lower()
+    import shutil; shutil.rmtree(tmp_path / "solar")
+    import synthadoc.cli.install as install_mod
+    install_mod._REGISTRY.unlink()
+    assert "short" not in _install(tmp_path, "--description", ten).output.lower()
+
+
+def test_domain_alone_says_the_scope_is_only_the_label(tmp_path):
+    result = _install(tmp_path, "--domain", "Home Solar")
+    assert result.exit_code == 0, result.output
+    assert "--description" in result.output and "Home Solar" in result.output
+
+
+def test_a_described_wiki_gets_no_scope_tip(tmp_path):
+    result = _install(tmp_path, "--domain", "Home Solar", "--description", DESCRIPTION)
+    assert "only" not in result.output.lower().split("next steps")[-1]
+
+
 def test_a_clear_description_gets_no_hint(tmp_path):
     result = _install(tmp_path, "--description", DESCRIPTION)
     assert "short" not in result.output.lower()
