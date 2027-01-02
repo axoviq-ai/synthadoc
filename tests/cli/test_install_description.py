@@ -192,3 +192,18 @@ def test_the_prompt_for_a_short_description_says_replace_not_add(tmp_path):
          patch("synthadoc.cli.install.typer.prompt", side_effect=ask):
         _install(tmp_path, "--description", "Solar notes")
     assert seen and "replace" in seen[0] and "Add" not in seen[0]
+
+
+def test_the_short_prompt_and_hint_say_how_short_and_how_long_it_should_be(tmp_path):
+    seen = []
+    def ask(question, **kw):
+        seen.append(question); return ""
+    with patch("synthadoc.cli.install._at_a_terminal", return_value=True), \
+         patch("synthadoc.cli.install.typer.prompt", side_effect=ask):
+        _install(tmp_path, "--description", "abcd")
+    assert "too short" in seen[0] and "1 word;" in seen[0] and "at least 10" in seen[0]
+
+
+def test_the_hint_without_a_terminal_says_how_short_and_how_long(tmp_path):
+    result = _install(tmp_path, "--description", "one two three")
+    assert "3 words" in result.output and "at least 10" in result.output
