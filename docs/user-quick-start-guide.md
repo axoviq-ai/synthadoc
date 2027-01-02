@@ -4160,7 +4160,7 @@ synthadoc use my-research
 synthadoc status
 ```
 
-**We recommend always giving `--description`.** Write one or two full sentences (at least 10 words) on what the wiki covers and what it leaves out. Install writes it into `wiki/purpose.md` as the wiki's scope, and ingest skips sources outside it, so a specific description keeps the wiki on topic and a vague one lets anything in. Install makes no model call.
+**We recommend always giving `--description`.** Write one or two full sentences (at least 10 words) on what the wiki covers and what it leaves out. A shorter description is refused, and nothing is installed: run it again with more words, or leave `--description` out to install with no scope. Install writes it into `wiki/purpose.md` as the wiki's scope, and ingest skips sources outside it, so a specific description keeps the wiki on topic and a vague one lets anything in. Install makes no model call.
 
 `--domain` is a separate, short label (48 characters at most) that goes into `config.toml` and the skill files `AGENTS.md`, `CLAUDE.md` and `GEMINI.md`. If you leave it out, it is made from the wiki name.
 

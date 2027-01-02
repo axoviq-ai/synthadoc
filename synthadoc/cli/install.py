@@ -160,25 +160,35 @@ def _at_a_terminal() -> bool:
     return sys.stdin.isatty() and sys.stdout.isatty()
 
 
-def _ask_for_description(description: Optional[str]) -> Optional[str]:
-    """Ask for, or hint about, a missing or very short description. Never blocks the install:
-    Enter (or no terminal) keeps what there is."""
-    words = len(description.split()) if description else 0
+def _refuse_if_short(description: str) -> None:
+    words = len(description.split())
     if words >= SHORT_DESCRIPTION_WORDS:
+        return
+    E.cli_error(
+        E.WIKI_INVALID,
+        f"The description is too short ({words} {'word' if words == 1 else 'words'}). "
+        f"It needs at least {SHORT_DESCRIPTION_WORDS} words: one or two sentences on what the "
+        "wiki covers and leaves out.",
+        "Run the install again with a fuller --description, or leave --description out to "
+        "install with no scope (you can write one later in wiki/purpose.md).",
+    )
+
+
+def _ask_for_description(description: Optional[str]) -> Optional[str]:
+    """The description to use, or None for no scope. A description that is given, or typed at the
+    prompt, must have enough words or the install stops before anything is created. Without a
+    description nothing blocks: at a terminal the person is asked once and Enter skips, and
+    without a terminal nothing is asked."""
+    if description:
+        _refuse_if_short(description)
         return description
     if _at_a_terminal():
-        question = (f"That description is too short ({words} {'word' if words == 1 else 'words'}). "
-                    f"It needs at least {SHORT_DESCRIPTION_WORDS} words. "
-                    "Type a fuller one to replace it, or press Enter to keep it"
-                    if description else
-                    "In one or two sentences, what is this wiki for? (Enter to skip)")
-        answer = " ".join(typer.prompt(question, default="", show_default=False).split())
-        return answer or description
-    if description:
-        typer.echo(f"Hint: that description is too short ({words} {'word' if words == 1 else 'words'}). "
-                   f"It needs at least {SHORT_DESCRIPTION_WORDS} words: a sentence or two on what "
-                   "the wiki covers and leaves out.", err=True)
-    return description
+        answer = " ".join(typer.prompt("In one or two sentences, what is this wiki for? "
+                                       "(Enter to skip)", default="", show_default=False).split())
+        if answer:
+            _refuse_if_short(answer)
+        return answer or None
+    return None
 
 
 def _write_scope(dest: Path, domain: Optional[str], description: Optional[str]) -> bool:
@@ -209,7 +219,7 @@ def install_cmd(
     description: Optional[str] = typer.Option(
         None, "--description",
         help=(
-            "Recommended. One or two full sentences (at least 10 words) on what the wiki covers "
+            "Recommended. One or two full sentences (at least 10 words; fewer is refused) on what the wiki covers "
             "and leaves out. It is the source for wiki/purpose.md, the wiki's scope: ingest skips "
             "sources outside it. Without it (and without --template) no scope is set, even with "
             "--domain, which is only a short label, and every source is accepted."

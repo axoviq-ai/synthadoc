@@ -52,8 +52,8 @@ def test_description_does_not_change_the_domain_label(tmp_path):
 
 
 def test_description_is_tidied_to_one_line(tmp_path):
-    _install(tmp_path, "--description", "  Solar panels\n  and   batteries for homes.  ")
-    assert "Solar panels and batteries for homes." in _purpose(tmp_path)
+    _install(tmp_path, "--description", "  Solar panels\n  and   batteries for homes, with sizing and grid rules.  ")
+    assert "Solar panels and batteries for homes, with sizing and grid rules." in _purpose(tmp_path)
 
 
 def test_no_domain_template_or_description_sets_no_scope(tmp_path):
@@ -86,22 +86,8 @@ def test_domain_alone_is_a_label_and_sets_no_scope(tmp_path):
     assert 'domain = "Home Solar"' in config      # it is still the wiki's label
 
 
-def test_a_very_short_description_is_kept_with_a_hint(tmp_path):
-    result = _install(tmp_path, "--description", "Solar power")
-    assert result.exit_code == 0, result.output
-    assert "Solar power" in _purpose(tmp_path)
-    assert "short" in result.output.lower()
 
 
-def test_nine_words_is_still_short_and_ten_is_enough(tmp_path):
-    nine = "Notes on home solar panels and batteries for Ontario"            # 9 words
-    ten = "Notes on home solar panels and batteries for Ontario homes"       # 10 words
-    assert len(nine.split()) == 9 and len(ten.split()) == 10
-    assert "short" in _install(tmp_path, "--description", nine).output.lower()
-    import shutil; shutil.rmtree(tmp_path / "solar")
-    import synthadoc.cli.install as install_mod
-    install_mod._REGISTRY.unlink()
-    assert "short" not in _install(tmp_path, "--description", ten).output.lower()
 
 
 def test_domain_alone_gets_the_no_scope_tip(tmp_path):
@@ -143,16 +129,8 @@ def test_at_a_terminal_enter_skips_and_never_blocks(tmp_path):
     assert scope_is_unset(_purpose(tmp_path))
 
 
-def test_at_a_terminal_a_short_description_can_be_extended_or_kept(tmp_path):
-    with patch("synthadoc.cli.install._at_a_terminal", return_value=True):
-        _install(tmp_path, "--description", "Solar power", input=DESCRIPTION + "\n")
-    assert DESCRIPTION in _purpose(tmp_path)
 
 
-def test_at_a_terminal_a_short_description_is_kept_on_enter(tmp_path):
-    with patch("synthadoc.cli.install._at_a_terminal", return_value=True):
-        _install(tmp_path, "--description", "Solar power", input="\n")
-    assert "Solar power" in _purpose(tmp_path)
 
 
 def test_a_clear_description_is_never_asked_about(tmp_path):
@@ -184,26 +162,34 @@ def test_a_name_derived_label_is_not_put_in_the_scope(tmp_path):
     assert "This wiki covers" not in _purpose(tmp_path)
 
 
-def test_the_prompt_for_a_short_description_says_replace_not_add(tmp_path):
-    seen = []
-    def ask(question, **kw):
-        seen.append(question); return ""
-    with patch("synthadoc.cli.install._at_a_terminal", return_value=True), \
-         patch("synthadoc.cli.install.typer.prompt", side_effect=ask):
-        _install(tmp_path, "--description", "Solar notes")
-    assert seen and "replace" in seen[0] and "Add" not in seen[0]
+def test_a_short_description_stops_the_install_and_creates_nothing(tmp_path):
+    result = _install(tmp_path, "--description", "abcd")
+    assert result.exit_code == 1
+    assert "too short (1 word)" in result.output and "needs at least 10 words" in result.output
+    assert "leave --description out" in result.output
+    assert not (tmp_path / "solar").exists()
+    import synthadoc.cli.install as install_mod
+    assert not install_mod._REGISTRY.exists()
 
 
-def test_the_short_prompt_and_hint_say_how_short_and_how_long_it_should_be(tmp_path):
-    seen = []
-    def ask(question, **kw):
-        seen.append(question); return ""
-    with patch("synthadoc.cli.install._at_a_terminal", return_value=True), \
-         patch("synthadoc.cli.install.typer.prompt", side_effect=ask):
-        _install(tmp_path, "--description", "abcd")
-    assert "too short" in seen[0] and "(1 word)" in seen[0] and "needs at least 10 words" in seen[0]
+def test_nine_words_is_refused_and_ten_is_enough(tmp_path):
+    nine = "Notes on home solar panels and batteries for Ontario"            # 9 words
+    ten = "Notes on home solar panels and batteries for Ontario homes"       # 10 words
+    assert len(nine.split()) == 9 and len(ten.split()) == 10
+    refused = _install(tmp_path, "--description", nine)
+    assert refused.exit_code == 1 and "(9 words)" in refused.output
+    assert not (tmp_path / "solar").exists()
+    assert _install(tmp_path, "--description", ten).exit_code == 0
 
 
-def test_the_hint_without_a_terminal_says_how_short_and_how_long(tmp_path):
-    result = _install(tmp_path, "--description", "one two three")
-    assert "(3 words)" in result.output and "needs at least 10 words" in result.output
+def test_a_short_answer_at_the_prompt_is_refused_too(tmp_path):
+    with patch("synthadoc.cli.install._at_a_terminal", return_value=True):
+        result = _install(tmp_path, input="Solar power\n")
+    assert result.exit_code == 1 and "too short (2 words)" in result.output
+    assert not (tmp_path / "solar").exists()
+
+
+def test_leaving_the_description_out_is_still_fine_and_sets_no_scope(tmp_path):
+    result = _install(tmp_path)
+    assert result.exit_code == 0 and scope_is_unset(_purpose(tmp_path))
+

@@ -643,7 +643,7 @@ synthadoc install my-market-wiki --target ~/wikis --template research/market-res
 synthadoc use my-market-wiki   # set as default — no -w needed from here on
 ```
 
-If none of the 30 templates fits, install without one and describe the wiki with `--description`. **We recommend always giving one**: it is the source for `wiki/purpose.md`, which sets the scope of the wiki, so write one or two full sentences (at least 10 words) on what it covers and what it leaves out:
+If none of the 30 templates fits, install without one and describe the wiki with `--description`. **We recommend always giving one**: it is the source for `wiki/purpose.md`, which sets the scope of the wiki, so write one or two full sentences (at least 10 words; a shorter one is refused) on what it covers and what it leaves out:
 
 ```bash
 synthadoc install my-wiki --target ~/wikis --description "What this wiki covers and what it leaves out, in one or two sentences"
