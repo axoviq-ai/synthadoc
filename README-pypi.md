@@ -649,7 +649,7 @@ If none of the 30 templates fits, install without one and describe the wiki with
 synthadoc install my-wiki --target ~/wikis --description "What this wiki covers and what it leaves out, in one or two sentences"
 ```
 
-The description is written into `wiki/purpose.md` as the wiki's scope: ingest skips sources outside it. `--domain` is only a short label (48 characters at most). Without `--description` no scope is set, even with `--domain`, and every source is accepted until you write one in `wiki/purpose.md`.
+The description is written into `wiki/purpose.md` as the wiki's scope: ingest skips sources outside it. `--domain` is only a short label (48 characters at most) and is optional: without it, the label is taken from the wiki name. Without `--description` no scope is set, even with `--domain`, and every source is accepted until you write one in `wiki/purpose.md`.
 
 → Full template catalog and per-category install commands: [synthadoc/templates/README.md](https://github.com/axoviq-ai/synthadoc/blob/main/synthadoc/templates/README.md)
 
