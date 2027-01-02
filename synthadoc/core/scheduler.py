@@ -156,6 +156,8 @@ def _creator_still_valid(creator: str, snapshot_scopes: frozenset, wiki_root: Pa
 def _op_scope_ok(parsed: ScheduledCommand, snapshot_scopes: frozenset) -> bool:
     from synthadoc.auth.scope_map import action_scope
     needed = action_scope(_ACTION_NAME[parsed.command])
+    if parsed.command == ("ingest",) and "--force" in parsed.flags:
+        return needed in snapshot_scopes and "operate" in snapshot_scopes   # as for a forced ingest anywhere else
     return needed in snapshot_scopes
 
 
@@ -179,6 +181,8 @@ def check_entry(entry: dict, wiki_root: Path) -> tuple[str, str]:
     if not _creator_still_valid(creator, scopes, wiki_root):
         return "suspended", "creator is no longer active or has been demoted"
     if not _op_scope_ok(parsed, scopes):
+        if parsed.command == ("ingest",) and "--force" in parsed.flags and "operate" not in scopes:
+            return "suspended", "a forced ingest needs the operate scope, which the creator's scopes do not include"
         return "suspended", "creator's scopes do not cover this op"
     return "ok", ""
 
