@@ -141,7 +141,7 @@ _SYSTEM_PROMPT = (
 _SCAFFOLD_PROMPT = """\
 Set up a knowledge wiki for the domain: {domain}
 
-{protected_section}Generate a scaffold with 5-8 categories appropriate for this domain.
+{scope_section}{protected_section}Generate a scaffold with 5-8 categories appropriate for this domain.
 
 Return ONLY valid JSON:
 {{
@@ -391,6 +391,7 @@ class ScaffoldAgent(BaseAgent):
         domain: str,
         protected_slugs: Optional[list[str]] = None,
         port: int = 7070,
+        scope_text: str = "",
     ) -> ScaffoldResult:
         """Public entry point.
 
@@ -400,14 +401,22 @@ class ScaffoldAgent(BaseAgent):
         so the job queue can mark it as retryable or permanently failed and
         preserve the original exception type (e.g. ``DailyQuotaExhaustedException``).
         """
-        return await self._run(domain, protected_slugs, port)
+        return await self._run(domain, protected_slugs, port, scope_text)
 
     async def _run(
         self,
         domain: str,
         protected_slugs: Optional[list[str]] = None,
         port: int = 7070,
+        scope_text: str = "",
     ) -> ScaffoldResult:
+        scope_section = ""
+        if scope_text.strip():
+            scope_section = (
+                "The owner wrote this about what the wiki covers and leaves out. Follow it, and "
+                "do not add categories or purpose text that go beyond it:\n"
+                f"{scope_text.strip()}\n\n"
+            )
         protected_section = ""
         slugs_instruction = ""
         if protected_slugs:
@@ -422,6 +431,7 @@ class ScaffoldAgent(BaseAgent):
 
         prompt = _SCAFFOLD_PROMPT.format(
             domain=domain,
+            scope_section=scope_section,
             protected_section=protected_section,
             slugs_instruction=slugs_instruction,
         )

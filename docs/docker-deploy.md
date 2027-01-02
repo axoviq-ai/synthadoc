@@ -194,17 +194,17 @@ docker run --rm -v ~/wikis:/wikis chenp/synthadoc:latest \
   synthadoc install my-market-wiki --target /wikis --template research/market-research
 ```
 
-**Option C — Custom domain wiki**: no template; provide a `--domain` description:
+**Option C — Custom domain wiki**: no template; describe the wiki with `--description`. We recommend always giving one: one or two full sentences (at least 10 words; a shorter one is refused) that become the wiki's scope in `wiki/purpose.md`. `--domain` is only a short label:
 
 **Windows:**
 ```bat
-docker run --rm -v "%USERPROFILE%\wikis:/wikis" chenp/synthadoc:latest synthadoc install my-wiki --target /wikis --domain "Your domain description"
+docker run --rm -v "%USERPROFILE%\wikis:/wikis" chenp/synthadoc:latest synthadoc install my-wiki --target /wikis --description "Your wiki's scope in one or two sentences"
 ```
 
 **Linux / macOS:**
 ```bash
 docker run --rm -v ~/wikis:/wikis chenp/synthadoc:latest \
-  synthadoc install my-wiki --target /wikis --domain "Your domain description"
+  synthadoc install my-wiki --target /wikis --description "Your wiki's scope in one or two sentences"
 ```
 
 Install makes no LLM call, so no API key is needed for this step. `/wikis` is only the path inside the one-off container; the wiki is created on the host at `~/wikis/<name>`.

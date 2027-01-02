@@ -43,12 +43,13 @@ The ingest agent decides autonomously whether each source should create a new pa
 ```bash
 synthadoc install aquaflow \
   --target ~/wikis \
-  --domain "Private equity M&A due diligence — LBO modeling, quality of earnings, covenant analysis, ESG, and legal DD"
+  --domain "Private Equity M&A" \
+  --description "Private equity M&A due diligence: LBO modeling, quality of earnings, covenant analysis, ESG, and legal DD"
 ```
 
 **Windows Command Prompt:**
 ```cmd
-synthadoc install aquaflow --target %USERPROFILE%\wikis --domain "Private equity M&A due diligence — LBO modeling, quality of earnings, covenant analysis, ESG, and legal DD"
+synthadoc install aquaflow --target %USERPROFILE%\wikis --domain "Private Equity M&A" --description "Private equity M&A due diligence: LBO modeling, quality of earnings, covenant analysis, ESG, and legal DD"
 ```
 
 **What this does:**
@@ -61,7 +62,7 @@ synthadoc install aquaflow --target %USERPROFILE%\wikis --domain "Private equity
 - Writes `AGENTS.md` with ingest and query guidelines for this domain
 - Registers the wiki so `synthadoc use aquaflow` makes it the default
 
-The `--domain` description is the single sentence the LLM uses to understand what belongs in this wiki. Write it as specifically as you can — it directly shapes ingest decisions and scaffold category names.
+The `--description` is written into `wiki/purpose.md` as the wiki's scope. Ingest reads it to decide what belongs in this wiki, so write it as specifically as you can. `--domain` is only a short label.
 
 ---
 

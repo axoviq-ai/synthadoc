@@ -3787,8 +3787,10 @@ Key differences from the demo:
   `synthadoc install <name> --target <dir> --template <category/template>`. You get starter pages and
   domain guidelines, a `ROUTING.md`, folders to drop sources into, review-before-publish turned on, and a
   `seeds.md` with ready-to-run ingest commands: open it first.
-- **No template fits?** `synthadoc install <name> --target <dir> --domain "<your domain>"` has the LLM
-  generate the scaffold for your domain at install time (index categories, AGENTS.md, CLAUDE.md, GEMINI.md, purpose.md)
+- **No template fits?** `synthadoc install <name> --target <dir> --description "<what the wiki is for>"`.
+  We recommend always giving a description: it is the source for `wiki/purpose.md`, the wiki's scope. Write one or
+  two full sentences (at least 10 words) on what the wiki covers and leaves out. Run `synthadoc scaffold` later to
+  build the index categories from what you ingest
 - Drop your own source files into `raw_sources/` and run batch ingest
 - Use web search to fill knowledge gaps as your wiki grows
 - Schedule nightly ingests and weekly scaffold refresh to keep it current automatically
@@ -4153,13 +4155,16 @@ This appendix walks through creating a wiki for your own domain — no demo temp
 ### 1. Install
 
 ```bash
-synthadoc install my-research --target ~/wikis --domain "My research domain"
+synthadoc install my-research --target ~/wikis --description "Papers and notes on battery chemistry: cell types, degradation, and recycling."
 synthadoc use my-research
 synthadoc status
 ```
 
-`--domain` is a free-text description of the subject area — the LLM uses it to generate
-domain-aware starter files: `wiki/index.md`, `wiki/purpose.md`, `AGENTS.md`, `CLAUDE.md`, and `GEMINI.md`.
+**We recommend always giving `--description`.** Write one or two full sentences (at least 10 words) on what the wiki covers and what it leaves out. A shorter description is refused, and nothing is installed: run it again with more words, or leave `--description` out to install with no scope. Install writes it into `wiki/purpose.md` as the wiki's scope, and ingest skips sources outside it, so a specific description keeps the wiki on topic and a vague one lets anything in. Install makes no model call.
+
+`--domain` is a separate, short label (48 characters at most) that goes into `config.toml` and the skill files `AGENTS.md`, `CLAUDE.md` and `GEMINI.md`. If you leave it out, it is made from the wiki name.
+
+Without `--description`, no scope is set, even if you give `--domain`: `purpose.md` says so and every source is accepted until you write one. A label is too thin to filter on, and it is often narrower than what the wiki ends up covering. If the description is missing or under 10 words, install asks for one at a terminal (press Enter to skip) and otherwise prints a hint. None of this stops the install. `--demo` and `--template` wikis come with their own scope and do not take `--description`.
 
 ### 2. Start the server
 

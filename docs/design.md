@@ -1302,7 +1302,7 @@ The CLI is a thin HTTP client — it posts jobs to the running server and polls 
 
 ```
 synthadoc
-├── install <name> --target <dir> [--demo] [--domain <str>] [--port <N>]
+├── install <name> --target <dir> [--demo] [--domain <str>] [--description <str>] [--port <N>]
 ├── uninstall <name>
 ├── scaffold [-w wiki]
 ├── list                                             — list every installed wiki
