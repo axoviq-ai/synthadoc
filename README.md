@@ -665,11 +665,13 @@ synthadoc install my-market-wiki --target ~/wikis --template research/market-res
 synthadoc use my-market-wiki   # set as default — no -w needed from here on
 ```
 
-If none of the 30 templates fits, install without one and provide a `--domain` description instead:
+If none of the 30 templates fits, install without one and describe the wiki with `--description`:
 
 ```bash
-synthadoc install my-wiki --target ~/wikis --domain "Your domain description"
+synthadoc install my-wiki --target ~/wikis --description "What this wiki covers and what it leaves out, in one or two sentences"
 ```
+
+The description is written into `wiki/purpose.md` as the wiki's scope: ingest skips sources outside it. `--domain` is only a short label (48 characters at most). With neither, no scope is set and every source is accepted until you write one in `wiki/purpose.md`.
 
 → Full template catalog and per-category install commands: [synthadoc/templates/README.md](synthadoc/templates/README.md)
 

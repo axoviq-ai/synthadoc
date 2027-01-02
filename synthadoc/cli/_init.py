@@ -2,6 +2,8 @@
 # Copyright (C) 2026 Paul Chen / axoviq.com
 from pathlib import Path
 
+from synthadoc.core.purpose import SESSION_TRANSCRIPTS_LINE
+
 _AGENT_INSTRUCTION_BODY = """\
 This wiki is managed by [Synthadoc](https://github.com/axoviq-ai/synthadoc).
 It covers: **{domain}**.
@@ -459,15 +461,13 @@ scan_interval_days = 7
 
 _GITIGNORE = ".synthadoc/\n__pycache__/\n*.pyc\n.env\n"
 
-_PURPOSE_MD = """\
-# Wiki Purpose
-
-This wiki covers: {domain}.
-
-Include: topics directly related to {domain}.
-Also accepted: AI coding session transcripts (.jsonl files from Claude Code, Codex, Cursor).
-Exclude: unrelated domains. When in doubt, ingest and review.
-"""
+_PURPOSE_MD = (
+    "# Wiki Purpose\n\n"
+    "This wiki covers: {domain}.\n\n"
+    "Include: topics directly related to {domain}.\n"
+    + SESSION_TRANSCRIPTS_LINE + "\n"
+    "Exclude: unrelated domains. When in doubt, ingest and review.\n"
+)
 
 _DASHBOARD_MD = """\
 ---

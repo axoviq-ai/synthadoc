@@ -671,6 +671,48 @@ async def test_purpose_md_filters_out_of_scope_source(tmp_wiki, mock_provider, c
     assert "scope" in result.skip_reason.lower()
 
 
+async def _decision_prompts(tmp_wiki, mock_provider, cache, purpose_text):
+    """Run one ingest and return the prompts that were sent to the model."""
+    import itertools
+    from synthadoc.providers.base import CompletionResponse
+
+    (tmp_wiki / "wiki" / "purpose.md").write_text(purpose_text, encoding="utf-8")
+    store = WikiStorage(tmp_wiki / "wiki")
+    search = HybridSearch(store, tmp_wiki / ".synthadoc" / "embeddings.db")
+    log = LogWriter(tmp_wiki / "wiki" / "log.md")
+    audit = AuditDB(tmp_wiki / ".synthadoc" / "audit.db")
+    await audit.init()
+    source = tmp_wiki / "raw_sources" / "cooking.md"
+    source.write_text("# Pasta Recipes\nHow to make carbonara.", encoding="utf-8")
+    entity_resp = CompletionResponse(
+        text='{"entities":["pasta"],"concepts":["cooking"],"tags":["food"]}',
+        input_tokens=5, output_tokens=5)
+    skip_resp = CompletionResponse(
+        text='{"reasoning":"x","action":"skip","target":"","new_slug":"","update_content":""}',
+        input_tokens=5, output_tokens=5)
+    mock_provider.complete.side_effect = itertools.cycle([entity_resp, skip_resp])
+    agent = IngestAgent(provider=mock_provider, store=store, search=search,
+                        log_writer=log, audit_db=audit, cache=cache, max_pages=15,
+                        wiki_root=tmp_wiki)
+    await agent.run(str(source))
+    return [str(c) for c in mock_provider.complete.call_args_list]
+
+
+@pytest.mark.asyncio
+async def test_a_wiki_with_no_scope_set_sends_no_scope_block(tmp_wiki, mock_provider, cache):
+    """A wiki whose purpose.md says no scope is set must not ask the model to filter on scope."""
+    from synthadoc.core.purpose import no_scope_purpose
+    prompts = await _decision_prompts(tmp_wiki, mock_provider, cache, no_scope_purpose())
+    assert not any("Wiki scope (from purpose.md)" in p for p in prompts)
+
+
+@pytest.mark.asyncio
+async def test_a_wiki_with_a_scope_sends_the_scope_block(tmp_wiki, mock_provider, cache):
+    prompts = await _decision_prompts(tmp_wiki, mock_provider, cache,
+                                      "This wiki covers AI and machine learning only.")
+    assert any("Wiki scope (from purpose.md)" in p for p in prompts)
+
+
 @pytest.mark.asyncio
 async def test_skip_records_ingest_in_audit_db(tmp_wiki, mock_provider, cache):
     """action=skip must still call record_ingest so the audit DB hash stays current.

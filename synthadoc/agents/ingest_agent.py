@@ -25,6 +25,7 @@ from synthadoc.agents.search_decompose_agent import SearchDecomposeAgent
 from synthadoc.agents.skill_agent import SkillAgent
 from synthadoc.core.cache import CACHE_VERSION, CacheManager, make_cache_key
 from synthadoc.agents.source_refresh import content_digest, refresh_listing_pages
+from synthadoc.core.purpose import scope_is_unset
 from synthadoc.core.source_names import claim_name
 from synthadoc.core.source_names import url_sidecar_name as _url_sidecar_name
 from synthadoc.core.source_guard import REFUSAL as _PROTECTED_REFUSAL, is_protected_source
@@ -1374,7 +1375,7 @@ class IngestAgent(BaseAgent):
         slugs = [r.slug for r in candidates]
         text_hash = hashlib.sha256(text.encode()).hexdigest()
         decision_prompt = _DECISION_PROMPT
-        if self._purpose:
+        if self._purpose and not scope_is_unset(self._purpose):
             purpose_block = (
                 f"Wiki scope (from purpose.md):\n{self._purpose}\n\n"
                 "action=\"skip\" means the source is completely OUTSIDE the wiki's domain "

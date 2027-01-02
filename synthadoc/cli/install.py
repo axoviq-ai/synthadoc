@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import shutil
+import sys
 from datetime import date
 from pathlib import Path
 from typing import Optional
@@ -13,6 +14,7 @@ import typer
 
 from synthadoc.cli._port import assign_wiki_port as _assign_wiki_port, _DEFAULT_PORT
 from synthadoc.cli._wiki import _normalise_wiki_name, extract_purpose_summary
+from synthadoc.core.purpose import SHORT_DESCRIPTION_WORDS, no_scope_purpose, scoped_purpose
 from synthadoc import errors as E
 from synthadoc.cli._ownership import cannot_write, not_writable_hint
 from synthadoc.core.citation_backfill import backfill_claim_citations
@@ -153,6 +155,42 @@ from synthadoc.cli.plugin import (  # noqa: E402
 
 
 
+def _at_a_terminal() -> bool:
+    """True when a person can be asked a question (also replaced in tests)."""
+    return sys.stdin.isatty() and sys.stdout.isatty()
+
+
+def _ask_for_description(description: Optional[str]) -> Optional[str]:
+    """Ask for, or hint about, a missing or very short description. Never blocks the install:
+    Enter (or no terminal) keeps what there is."""
+    words = len(description.split()) if description else 0
+    if words >= SHORT_DESCRIPTION_WORDS:
+        return description
+    if _at_a_terminal():
+        question = ("That description is short. Add a sentence or two, or press Enter to keep it"
+                    if description else
+                    "In one or two sentences, what is this wiki for? (Enter to skip)")
+        answer = " ".join(typer.prompt(question, default="", show_default=False).split())
+        return answer or description
+    if description:
+        typer.echo("Hint: that description is short. A sentence or two on what the wiki covers "
+                   "and leaves out makes a better scope.", err=True)
+    return description
+
+
+def _write_scope(dest: Path, domain: str, description: Optional[str], domain_given: bool) -> bool:
+    """Write wiki/purpose.md for a wiki that was not made from a demo or template. Returns True
+    when no scope was set, so the caller can say how to set one."""
+    purpose = dest / "wiki" / "purpose.md"
+    if description:
+        purpose.write_text(scoped_purpose(domain, description), encoding="utf-8", newline="\n")
+        return False
+    if not domain_given:
+        purpose.write_text(no_scope_purpose(), encoding="utf-8", newline="\n")
+        return True
+    return False
+
+
 @app.command("install")
 def install_cmd(
     name: str = typer.Argument(help="Name for the new wiki"),
@@ -164,6 +202,14 @@ def install_cmd(
             "Knowledge domain label written to config.toml and skill files "
             "(default: derived from --template slug, or from the wiki name). "
             f"Truncated to {_DOMAIN_MAX_LEN} chars at a word boundary when longer."
+        ),
+    ),
+    description: Optional[str] = typer.Option(
+        None, "--description",
+        help=(
+            "One or two sentences on what the wiki is for. Written into wiki/purpose.md as the "
+            "scope: ingest skips sources outside it. Without it (and without --domain or "
+            "--template) no scope is set and every source is accepted."
         ),
     ),
     port: Optional[int] = typer.Option(None, "--port", help="Server port (default: auto-detect from 7070)"),
@@ -217,6 +263,18 @@ def install_cmd(
             "--demo and --template cannot be used together.",
             "Use --demo for built-in demo wikis, or --template for a domain template.",
         )
+
+    description = " ".join(description.split()) if description else None
+    if description and (demo or template):
+        E.cli_error(
+            E.WIKI_INVALID,
+            "--description cannot be used with --demo or --template: they come with their own scope.",
+            "Edit wiki/purpose.md after the install, or install without --demo and --template.",
+        )
+    domain_given = domain is not None
+    no_scope = False
+    if not (demo or template):
+        description = _ask_for_description(description)
 
     # -- Domain resolution --------------------------------------------------------
     # Priority (highest to lowest):
@@ -285,6 +343,7 @@ def install_cmd(
                        f"Run: synthadoc audit backfill-citations -w {name}", err=True)
     else:
         init_wiki(dest, domain, port=effective_port)
+        no_scope = _write_scope(dest, domain, description, domain_given)
 
     if template:
         # `guidelines` already resolved before init_wiki - ref is valid at this point
@@ -376,6 +435,11 @@ def install_cmd(
         else:
             typer.echo(f"  4. Ingest your sources:   synthadoc ingest <file>")
             typer.echo(f"  5. Generate index:        synthadoc scaffold")
+        if no_scope:
+            typer.echo()
+            typer.echo(f"No scope is set yet, so every source is accepted. To set one, edit "
+                       f"{name}/wiki/purpose.md.")
+            typer.echo(f"(A new wiki can take it at install: --description \"what this wiki is for\".)")
 
     if template:
         typer.echo()
