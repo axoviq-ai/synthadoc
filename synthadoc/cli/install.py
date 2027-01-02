@@ -208,9 +208,10 @@ def install_cmd(
     description: Optional[str] = typer.Option(
         None, "--description",
         help=(
-            "One or two sentences on what the wiki is for. Written into wiki/purpose.md as the "
-            "scope: ingest skips sources outside it. Without it (and without --domain or "
-            "--template) no scope is set and every source is accepted."
+            "Recommended. One or two full sentences (at least 10 words) on what the wiki covers "
+            "and leaves out. It is the source for wiki/purpose.md, the wiki's scope: ingest skips "
+            "sources outside it. Without it (and without --domain or --template) no scope is set "
+            "and every source is accepted."
         ),
     ),
     port: Optional[int] = typer.Option(None, "--port", help="Server port (default: auto-detect from 7070)"),
@@ -227,7 +228,7 @@ def install_cmd(
 
     Examples:
 
-      synthadoc install my-research --target ~/wikis
+      synthadoc install my-research --target ~/wikis --description "Papers and notes on battery chemistry: cell types, degradation, and recycling."
 
       synthadoc install history-of-computing --target ~/wikis --demo
     """

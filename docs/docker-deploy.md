@@ -194,7 +194,7 @@ docker run --rm -v ~/wikis:/wikis chenp/synthadoc:latest \
   synthadoc install my-market-wiki --target /wikis --template research/market-research
 ```
 
-**Option C — Custom domain wiki**: no template; describe the wiki with `--description` (one or two sentences, written into `wiki/purpose.md` as the scope; `--domain` is only a short label):
+**Option C — Custom domain wiki**: no template; describe the wiki with `--description`. We recommend always giving one: one or two full sentences (at least 10 words) that become the wiki's scope in `wiki/purpose.md`. `--domain` is only a short label:
 
 **Windows:**
 ```bat

@@ -170,3 +170,8 @@ def test_registry_summary_reflects_the_description(tmp_path):
     _install(tmp_path, "--description", DESCRIPTION)
     entry = json.loads(install_mod._REGISTRY.read_text(encoding="utf-8"))["solar"]
     assert DESCRIPTION in entry["purpose_summary"]
+
+
+def test_help_recommends_the_description():
+    result = runner.invoke(app, ["install", "--help"])
+    assert "Recommended" in result.output and "purpose.md" in result.output

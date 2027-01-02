@@ -643,7 +643,7 @@ synthadoc install my-market-wiki --target ~/wikis --template research/market-res
 synthadoc use my-market-wiki   # set as default — no -w needed from here on
 ```
 
-If none of the 30 templates fits, install without one and describe the wiki with `--description`:
+If none of the 30 templates fits, install without one and describe the wiki with `--description`. **We recommend always giving one**: it is the source for `wiki/purpose.md`, which sets the scope of the wiki, so write one or two full sentences (at least 10 words) on what it covers and what it leaves out:
 
 ```bash
 synthadoc install my-wiki --target ~/wikis --description "What this wiki covers and what it leaves out, in one or two sentences"
@@ -752,11 +752,12 @@ For the full configuration reference — layer precedence, global vs. per-projec
 ### Setting up a wiki
 
 ```bash
-# Create a new wiki (LLM scaffold runs automatically; port is auto-assigned to avoid conflicts)
-synthadoc install my-wiki --target ~/wikis --domain "Machine Learning"
+# Create a new wiki (no LLM call; port is auto-assigned to avoid conflicts).
+# --description is recommended: it becomes the scope in wiki/purpose.md.
+synthadoc install my-wiki --target ~/wikis --description "Machine learning research notes: model architectures, training methods, and the papers behind them."
 
-# Pin a specific port manually
-synthadoc install my-wiki --target ~/wikis --domain "Machine Learning" --port 7071
+# Add a short label with --domain, and pin a specific port manually
+synthadoc install my-wiki --target ~/wikis --domain "Machine Learning" --description "Machine learning research notes: model architectures, training methods, and the papers behind them." --port 7071
 
 # Install the demo (includes pre-built pages and raw sources — no LLM call needed)
 synthadoc install history-of-computing --target ~/wikis --demo
