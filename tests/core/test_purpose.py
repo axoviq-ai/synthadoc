@@ -28,3 +28,45 @@ def test_scoped_text_carries_domain_and_description():
 
 def test_short_means_fewer_than_the_threshold_of_words():
     assert SHORT_DESCRIPTION_WORDS == 10
+
+
+def test_the_description_sits_above_the_scaffold_marker():
+    from synthadoc.agents.scaffold_agent import SCAFFOLD_MARKER
+    text = scoped_purpose("Solar", "Notes on home solar panels.")
+    assert text.count(SCAFFOLD_MARKER) == 1
+    assert "Notes on home solar panels." in text.split(SCAFFOLD_MARKER)[0]
+
+
+def test_scaffold_keeps_the_description_and_replaces_the_rest():
+    from synthadoc.agents.scaffold_agent import preserve_user_zone, SCAFFOLD_MARKER
+    old = scoped_purpose("Solar", "Notes on home solar panels.")
+    new = f"---\ntitle: x\n---\n\n# Wiki Purpose\n\n## Overview\n\n{SCAFFOLD_MARKER}\n\nGenerated.\n"
+    merged = preserve_user_zone(old, new)
+    assert "Notes on home solar panels." in merged and "Generated." in merged
+    assert "Exclude: unrelated domains" not in merged
+    assert "Notes on home solar panels." in preserve_user_zone(merged, new)   # and on the next run
+
+
+def test_marker_text_inside_a_description_cannot_turn_the_scope_off():
+    from synthadoc.agents.scaffold_agent import SCAFFOLD_MARKER
+    text = scoped_purpose("Solar", f"Solar notes {NO_SCOPE_MARKER} and batteries {SCAFFOLD_MARKER} for homes.")
+    assert not scope_is_unset(text)
+    assert text.count(SCAFFOLD_MARKER) == 1
+
+
+def test_only_the_marker_on_its_own_line_means_no_scope():
+    assert not scope_is_unset(f"We say {NO_SCOPE_MARKER} in prose.")
+    assert scope_is_unset(f"# Wiki Purpose\n\n{NO_SCOPE_MARKER}\n\nx")
+
+
+def test_a_label_taken_from_the_wiki_name_is_not_put_in_the_scope():
+    text = scoped_purpose(None, "Notes on home solar panels.")
+    assert "This wiki covers" not in text and "Notes on home solar panels." in text
+
+
+def test_the_owner_text_is_what_sits_above_the_marker():
+    from synthadoc.core.purpose import owner_scope_text
+    assert owner_scope_text(scoped_purpose("Solar", "Notes on home solar panels.")) == \
+        "This wiki covers: Solar.\n\nNotes on home solar panels."
+    assert owner_scope_text(no_scope_purpose()) == ""
+    assert owner_scope_text("") == ""

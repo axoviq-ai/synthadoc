@@ -167,7 +167,7 @@ def _ask_for_description(description: Optional[str]) -> Optional[str]:
     if words >= SHORT_DESCRIPTION_WORDS:
         return description
     if _at_a_terminal():
-        question = ("That description is short. Add a sentence or two, or press Enter to keep it"
+        question = ("That description is short. Type a fuller one to replace it, or press Enter to keep it"
                     if description else
                     "In one or two sentences, what is this wiki for? (Enter to skip)")
         answer = " ".join(typer.prompt(question, default="", show_default=False).split())
@@ -178,7 +178,7 @@ def _ask_for_description(description: Optional[str]) -> Optional[str]:
     return description
 
 
-def _write_scope(dest: Path, domain: str, description: Optional[str]) -> bool:
+def _write_scope(dest: Path, domain: Optional[str], description: Optional[str]) -> bool:
     """Write wiki/purpose.md for a wiki that was not made from a demo or template. Returns True
     when no scope was set. A domain label alone is too thin to filter sources on (it is often
     narrower than the wiki's real subject), so without a description nothing is filtered."""
@@ -286,6 +286,7 @@ def install_cmd(
     #        "acme-corp-legal"              → "Acme Corp Legal"
     #      This replaces the old "General" fallback so config.toml always holds
     #      a meaningful label even when no template is chosen.
+    domain_given = domain is not None
     if domain is None:
         if template:
             slug = template.split("/")[-1]  # last path component
@@ -342,7 +343,7 @@ def install_cmd(
                        f"Run: synthadoc audit backfill-citations -w {name}", err=True)
     else:
         init_wiki(dest, domain, port=effective_port)
-        no_scope = _write_scope(dest, domain, description)
+        no_scope = _write_scope(dest, domain if domain_given else None, description)
 
     if template:
         # `guidelines` already resolved before init_wiki - ref is valid at this point

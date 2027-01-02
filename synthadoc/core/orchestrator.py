@@ -791,6 +791,9 @@ class Orchestrator:
                 p.stem for p in wiki_dir.glob("*.md")
                 if p.stem not in LINT_SKIP_SLUGS
             ]
+            from synthadoc.core.purpose import owner_scope_text
+            _pp = self._root / "wiki" / "purpose.md"
+            owner_scope = owner_scope_text(_pp.read_text(encoding="utf-8")) if _pp.exists() else ""
             result = await ScaffoldAgent(
                 provider=make_provider("ingest", self._cfg),
                 max_tokens=self._cfg.agents.scaffold_max_tokens,
@@ -798,6 +801,7 @@ class Orchestrator:
                 domain=domain,
                 protected_slugs=protected_slugs or None,
                 port=self._cfg.server.port,
+                scope_text=owner_scope,
             )
 
             index_path = self._root / "wiki" / "index.md"

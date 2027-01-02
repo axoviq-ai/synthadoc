@@ -403,7 +403,7 @@ async def test_run_scaffold_excludes_meta_slugs_from_protected(tmp_wiki):
 
     captured_slugs: list[str] = []
 
-    async def fake_scaffold(self, domain, protected_slugs=None, port=7070):
+    async def fake_scaffold(self, domain, protected_slugs=None, port=7070, scope_text=""):
         captured_slugs.extend(protected_slugs or [])
         _agents = (
             "# AGENTS.md — Test Wiki\n\n## Domain Guidelines\n- Summarize.\n\n"

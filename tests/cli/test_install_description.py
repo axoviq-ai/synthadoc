@@ -177,3 +177,18 @@ def test_registry_summary_reflects_the_description(tmp_path):
 def test_help_recommends_the_description():
     result = runner.invoke(app, ["install", "--help"])
     assert "Recommended" in result.output and "purpose.md" in result.output
+
+
+def test_a_name_derived_label_is_not_put_in_the_scope(tmp_path):
+    _install(tmp_path, "--description", DESCRIPTION)
+    assert "This wiki covers" not in _purpose(tmp_path)
+
+
+def test_the_prompt_for_a_short_description_says_replace_not_add(tmp_path):
+    seen = []
+    def ask(question, **kw):
+        seen.append(question); return ""
+    with patch("synthadoc.cli.install._at_a_terminal", return_value=True), \
+         patch("synthadoc.cli.install.typer.prompt", side_effect=ask):
+        _install(tmp_path, "--description", "Solar notes")
+    assert seen and "replace" in seen[0] and "Add" not in seen[0]

@@ -807,3 +807,16 @@ def test_preserve_user_zone_single_marker_legacy_backward_compat():
     assert "Old overview." not in result
     assert "New bullet" in result
     assert "Old bullet" not in result
+
+
+async def test_the_owner_scope_text_is_given_to_the_model(tmp_path):
+    from unittest.mock import AsyncMock, MagicMock
+    from synthadoc.agents.scaffold_agent import ScaffoldAgent
+    provider = MagicMock()
+    provider.complete = AsyncMock(return_value=MagicMock(text="{}"))
+    try:
+        await ScaffoldAgent(provider).run(domain="Solar", scope_text="Only home solar, not utility scale.")
+    except Exception:
+        pass
+    prompt = provider.complete.await_args.kwargs["messages"][0].content
+    assert "Only home solar, not utility scale." in prompt
