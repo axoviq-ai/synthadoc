@@ -193,3 +193,12 @@ def test_leaving_the_description_out_is_still_fine_and_sets_no_scope(tmp_path):
     result = _install(tmp_path)
     assert result.exit_code == 0 and scope_is_unset(_purpose(tmp_path))
 
+
+def test_a_domain_given_on_the_command_line_is_never_asked_about_the_scope(tmp_path):
+    with patch("synthadoc.cli.install._at_a_terminal", return_value=True):
+        result = _install(tmp_path, "--domain", "Home Solar")     # no input: a prompt would abort
+    assert result.exit_code == 0, result.output
+    assert "what is this wiki for" not in result.output
+    assert scope_is_unset(_purpose(tmp_path))
+    assert "No scope is set yet" in result.output          # the tip still says how to set one
+

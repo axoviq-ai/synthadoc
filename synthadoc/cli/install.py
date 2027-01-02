@@ -174,15 +174,15 @@ def _refuse_if_short(description: str) -> None:
     )
 
 
-def _ask_for_description(description: Optional[str]) -> Optional[str]:
+def _ask_for_description(description: Optional[str], may_ask: bool = True) -> Optional[str]:
     """The description to use, or None for no scope. A description that is given, or typed at the
     prompt, must have enough words or the install stops before anything is created. Without a
     description nothing blocks: at a terminal the person is asked once and Enter skips, and
-    without a terminal nothing is asked."""
+    without a terminal, or when --domain was given (a deliberate short form), nothing is asked."""
     if description:
         _refuse_if_short(description)
         return description
-    if _at_a_terminal():
+    if may_ask and _at_a_terminal():
         answer = " ".join(typer.prompt("In one or two sentences, what is this wiki for? "
                                        "(Enter to skip)", default="", show_default=False).split())
         if answer:
@@ -286,7 +286,7 @@ def install_cmd(
         )
     no_scope = False
     if not (demo or template):
-        description = _ask_for_description(description)
+        description = _ask_for_description(description, may_ask=domain is None)
 
     # -- Domain resolution --------------------------------------------------------
     # Priority (highest to lowest):
