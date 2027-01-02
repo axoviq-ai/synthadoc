@@ -201,9 +201,9 @@ def test_the_short_prompt_and_hint_say_how_short_and_how_long_it_should_be(tmp_p
     with patch("synthadoc.cli.install._at_a_terminal", return_value=True), \
          patch("synthadoc.cli.install.typer.prompt", side_effect=ask):
         _install(tmp_path, "--description", "abcd")
-    assert "too short" in seen[0] and "1 word;" in seen[0] and "at least 10" in seen[0]
+    assert "too short" in seen[0] and "(1 word)" in seen[0] and "needs at least 10 words" in seen[0]
 
 
 def test_the_hint_without_a_terminal_says_how_short_and_how_long(tmp_path):
     result = _install(tmp_path, "--description", "one two three")
-    assert "3 words" in result.output and "at least 10" in result.output
+    assert "(3 words)" in result.output and "needs at least 10 words" in result.output

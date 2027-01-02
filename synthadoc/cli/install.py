@@ -167,17 +167,17 @@ def _ask_for_description(description: Optional[str]) -> Optional[str]:
     if words >= SHORT_DESCRIPTION_WORDS:
         return description
     if _at_a_terminal():
-        question = (f"That description is too short ({words} {'word' if words == 1 else 'words'}; "
-                    f"at least {SHORT_DESCRIPTION_WORDS} work best). "
+        question = (f"That description is too short ({words} {'word' if words == 1 else 'words'}). "
+                    f"It needs at least {SHORT_DESCRIPTION_WORDS} words. "
                     "Type a fuller one to replace it, or press Enter to keep it"
                     if description else
                     "In one or two sentences, what is this wiki for? (Enter to skip)")
         answer = " ".join(typer.prompt(question, default="", show_default=False).split())
         return answer or description
     if description:
-        typer.echo(f"Hint: that description is too short ({words} {'word' if words == 1 else 'words'}; "
-                   f"at least {SHORT_DESCRIPTION_WORDS} work best). A sentence or two on what the "
-                   "wiki covers and leaves out makes a better scope.", err=True)
+        typer.echo(f"Hint: that description is too short ({words} {'word' if words == 1 else 'words'}). "
+                   f"It needs at least {SHORT_DESCRIPTION_WORDS} words: a sentence or two on what "
+                   "the wiki covers and leaves out.", err=True)
     return description
 
 
