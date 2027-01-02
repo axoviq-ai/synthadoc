@@ -61,7 +61,7 @@ def test_no_domain_template_or_description_sets_no_scope(tmp_path):
     assert result.exit_code == 0, result.output
     text = _purpose(tmp_path)
     assert NO_SCOPE_MARKER in text and scope_is_unset(text)
-    assert "No scope has been set yet" in text
+    assert "Every source is accepted" in text
     assert "Exclude" not in text              # nothing is excluded until a scope is set
     assert "This wiki covers: Solar" not in text  # the name is not guessed into a scope
 
@@ -81,7 +81,7 @@ def test_domain_alone_is_a_label_and_sets_no_scope(tmp_path):
     _install(tmp_path, "--domain", "Home Solar")
     text = _purpose(tmp_path)
     assert scope_is_unset(text)
-    assert "Home Solar" not in text               # a label is too thin to filter on
+    assert "This wiki covers" not in text and "Include" not in text   # a label is too thin to filter on
     config = (tmp_path / "solar" / ".synthadoc" / "config.toml").read_text(encoding="utf-8")
     assert 'domain = "Home Solar"' in config      # it is still the wiki's label
 
@@ -201,4 +201,19 @@ def test_a_domain_given_on_the_command_line_is_never_asked_about_the_scope(tmp_p
     assert "what is this wiki for" not in result.output
     assert scope_is_unset(_purpose(tmp_path))
     assert "No scope is set yet" in result.output          # the tip still says how to set one
+
+
+def test_a_domain_given_alone_is_shown_as_the_title_but_is_not_a_scope(tmp_path):
+    _install(tmp_path, "--domain", "Home Solar")
+    text = _purpose(tmp_path)
+    assert text.startswith("# Wiki Purpose — Home Solar\n") and scope_is_unset(text)
+
+
+def test_a_name_derived_label_is_not_shown_in_a_no_scope_purpose(tmp_path):
+    assert _purpose_after(tmp_path).startswith("# Wiki Purpose\n")
+
+
+def _purpose_after(tmp_path):
+    _install(tmp_path)
+    return _purpose(tmp_path)
 

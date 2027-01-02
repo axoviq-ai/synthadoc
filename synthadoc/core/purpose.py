@@ -22,14 +22,18 @@ SESSION_TRANSCRIPTS_LINE = ("Also accepted: AI coding session transcripts "
                             "(.jsonl files from Claude Code, Codex, Cursor).")
 
 
-def no_scope_purpose() -> str:
+def no_scope_purpose(domain: Optional[str] = None) -> str:
+    """Purpose text for a wiki with no scope yet. The two comment lines are the instructions;
+    a person replaces them with their own sentences, which sit above the scaffold marker, so
+    scaffold keeps them. *domain* is shown as the title only: it is a label, not a scope."""
+    title = f"# Wiki Purpose — {domain}" if domain else "# Wiki Purpose"
     return (
-        "# Wiki Purpose\n\n"
-        f"{NO_SCOPE_MARKER}\n\n"
-        "No scope has been set yet, so every source is accepted.\n\n"
-        "To set one, write one or two sentences here about what this wiki is for and what it "
-        "leaves out, and delete the marker line above. From then on, sources outside that scope "
-        "are skipped.\n"
+        f"{title}\n\n"
+        f"{NO_SCOPE_MARKER}\n"
+        "<!-- Every source is accepted until a scope is written. Write one or two sentences here "
+        "about what this wiki covers and what it leaves out, then delete these two comment "
+        "lines. -->\n\n"
+        f"{_scaffold_marker()}\n"
     )
 
 

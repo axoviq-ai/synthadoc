@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026-2027 Paul Chen / axoviq.com
-from synthadoc.core.purpose import (NO_SCOPE_MARKER, SHORT_DESCRIPTION_WORDS, no_scope_purpose,
+from synthadoc.core.purpose import (NO_SCOPE_MARKER, SHORT_DESCRIPTION_WORDS, no_scope_purpose, owner_scope_text,
                                     scope_is_unset, scoped_purpose)
 
 
@@ -70,3 +70,35 @@ def test_the_owner_text_is_what_sits_above_the_marker():
         "This wiki covers: Solar.\n\nNotes on home solar panels."
     assert owner_scope_text(no_scope_purpose()) == ""
     assert owner_scope_text("") == ""
+
+
+_NEW_SCAFFOLD = "---\ntitle: x\n---\n\n# Wiki Purpose — X\n\n## Overview\n\n<!-- synthadoc:scaffold -->\n\nGenerated.\n"
+
+
+def _follow_the_instructions(text: str, sentence: str) -> str:
+    """What a person does: replace the two comment lines with their own sentence."""
+    kept = [ln for ln in text.splitlines() if not ln.startswith("<!-- scope: not set") and not ln.startswith("<!-- Every source")]
+    return "\n".join(kept).replace("# Wiki Purpose\n", f"# Wiki Purpose\n\n{sentence}\n", 1)
+
+
+def test_a_scope_written_into_the_no_scope_text_survives_scaffold():
+    from synthadoc.agents.scaffold_agent import preserve_user_zone
+    sentence = "Home mortgages: rates, terms and renewals in Ontario, not commercial lending."
+    written = _follow_the_instructions(no_scope_purpose(), sentence)
+    assert not scope_is_unset(written)
+    merged = preserve_user_zone(written, _NEW_SCAFFOLD)
+    assert sentence in merged and "Generated." in merged
+    assert sentence in preserve_user_zone(merged, _NEW_SCAFFOLD)
+    assert owner_scope_text(merged) == sentence
+
+
+def test_an_unset_scope_stays_unset_through_scaffold():
+    from synthadoc.agents.scaffold_agent import preserve_user_zone
+    merged = preserve_user_zone(no_scope_purpose(), _NEW_SCAFFOLD)
+    assert scope_is_unset(merged) and "Generated." in merged
+
+
+def test_the_no_scope_text_can_carry_the_label_as_a_title_only():
+    assert no_scope_purpose("home mortgage").startswith("# Wiki Purpose — home mortgage\n")
+    assert no_scope_purpose().startswith("# Wiki Purpose\n")
+    assert scope_is_unset(no_scope_purpose("home mortgage"))

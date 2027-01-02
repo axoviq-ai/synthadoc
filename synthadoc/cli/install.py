@@ -199,7 +199,7 @@ def _write_scope(dest: Path, domain: Optional[str], description: Optional[str]) 
     if description:
         purpose.write_text(scoped_purpose(domain, description), encoding="utf-8", newline="\n")
         return False
-    purpose.write_text(no_scope_purpose(), encoding="utf-8", newline="\n")
+    purpose.write_text(no_scope_purpose(domain), encoding="utf-8", newline="\n")
     return True
 
 
