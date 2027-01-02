@@ -77,11 +77,13 @@ def test_blank_description_counts_as_missing(tmp_path):
     assert scope_is_unset(_purpose(tmp_path))
 
 
-def test_domain_alone_keeps_the_existing_purpose(tmp_path):
+def test_domain_alone_is_a_label_and_sets_no_scope(tmp_path):
     _install(tmp_path, "--domain", "Home Solar")
     text = _purpose(tmp_path)
-    assert "This wiki covers: Home Solar." in text
-    assert not scope_is_unset(text)
+    assert scope_is_unset(text)
+    assert "Home Solar" not in text               # a label is too thin to filter on
+    config = (tmp_path / "solar" / ".synthadoc" / "config.toml").read_text(encoding="utf-8")
+    assert 'domain = "Home Solar"' in config      # it is still the wiki's label
 
 
 def test_a_very_short_description_is_kept_with_a_hint(tmp_path):
@@ -102,15 +104,15 @@ def test_nine_words_is_still_short_and_ten_is_enough(tmp_path):
     assert "short" not in _install(tmp_path, "--description", ten).output.lower()
 
 
-def test_domain_alone_says_the_scope_is_only_the_label(tmp_path):
+def test_domain_alone_gets_the_no_scope_tip(tmp_path):
     result = _install(tmp_path, "--domain", "Home Solar")
     assert result.exit_code == 0, result.output
-    assert "--description" in result.output and "Home Solar" in result.output
+    assert "No scope is set" in result.output and "--description" in result.output
 
 
 def test_a_described_wiki_gets_no_scope_tip(tmp_path):
     result = _install(tmp_path, "--domain", "Home Solar", "--description", DESCRIPTION)
-    assert "only" not in result.output.lower().split("next steps")[-1]
+    assert "No scope" not in result.output
 
 
 def test_a_clear_description_gets_no_hint(tmp_path):
