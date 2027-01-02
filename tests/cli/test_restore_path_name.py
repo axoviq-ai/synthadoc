@@ -6,6 +6,7 @@ Restore joins --target with that name, and an absolute name replaces the target:
 went to /wiki whatever --target said, as root-owned data in the container or a PermissionError.
 """
 import json
+import socket
 import zipfile
 from pathlib import Path
 from unittest.mock import patch
@@ -16,6 +17,17 @@ from synthadoc.cli.main import app
 from synthadoc.core.backup_engine import create_backup, read_manifest
 
 runner = CliRunner()
+
+
+def _free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+# A restore over an existing wiki refuses while something answers on that wiki's port, so the tests
+# must not use a fixed one: a server on the machine running them (the demo wiki's 7071) would fail them.
+PORT = _free_port()
 
 
 def _wiki(tmp_path: Path) -> Path:
@@ -37,7 +49,7 @@ def _restore(zip_path: Path, *extra: str):
          patch("synthadoc.cli.backup._write_registry"), \
          patch("synthadoc.cli.backup._get_reserved_ports", return_value=set()), \
          patch("synthadoc.cli.backup._apply_schedules"):
-        return runner.invoke(app, ["restore", str(zip_path), "--port", "7071", *extra])
+        return runner.invoke(app, ["restore", str(zip_path), "--port", str(PORT), *extra])
 
 
 def test_a_new_backup_records_the_short_name_not_the_path(tmp_path):
