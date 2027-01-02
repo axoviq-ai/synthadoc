@@ -339,6 +339,27 @@ def test_check_entry_distinguishes_suspended_reasons(tmp_path):
     assert "scope" in detail
 
 
+def test_a_scheduled_force_ingest_needs_operate_at_fire_time(tmp_path):
+    """Forcing an ingest publishes at once, so it needs operate everywhere else. A schedule
+    whose creator no longer holds operate must not keep forcing (write alone is not enough)."""
+    from synthadoc.core.scheduler import check_entry
+    url = "https://example.com/a"
+    for op, scopes, expected in [
+        (f"ingest {url} --force", {"write"}, "suspended"),
+        (f"ingest {url} --force", {"read", "write", "admin"}, "suspended"),
+        (f"ingest {url} --force", {"read", "write", "operate", "admin"}, "ok"),
+        (f"ingest {url}", {"write"}, "ok"),
+    ]:
+        root = tmp_path / f"{len(op)}-{len(scopes)}"
+        root.mkdir()
+        Scheduler(wiki="w", wiki_root=str(root), enforce=True).add(
+            op=op, cron="0 2 * * *", creator="local:local", scopes=frozenset(scopes))
+        state, detail = check_entry(_raw(root)[0], root)
+        assert state == expected, (op, scopes, state, detail)
+        if expected == "suspended":
+            assert "operate" in detail
+
+
 def test_schedule_list_includes_state_creator_scopes_and_tag(tmp_path):
     """Scheduler.list() must pass creator/scopes/tag through, not drop them."""
     sched = Scheduler(wiki="w", wiki_root=str(tmp_path), enforce=True)
